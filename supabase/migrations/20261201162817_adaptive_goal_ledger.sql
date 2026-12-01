@@ -15,16 +15,30 @@ create policy owner_read on public.automatic_goal_history for select to authenti
 
 -- Keep the existing optimized paging and restore implementations in place.
 alter function private.dataset_page(text,integer,integer) rename to dataset_page_before_automatic_goals;
-create function private.dataset_page(p_table text,p_offset integer,p_limit integer) returns jsonb
+create or replace function private.dataset_page(p_table text,p_offset integer,p_limit integer) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare u uuid:=private.owner(); result jsonb;
 begin
-  if p_table <> 'automaticGoalHistory' then
+  if p_table is null or p_table not in ('automaticGoalHistory','shots') then
     return private.dataset_page_before_automatic_goals(p_table,p_offset,p_limit);
   end if;
   if p_offset is null or p_limit is null or p_offset<0 or p_limit not between 1 and 1000 then raise exception 'Invalid page'; end if;
-  select coalesce(jsonb_agg(x.data order by x.club,x.equipment_id nulls first,x.revision),'[]'::jsonb) into result
-  from (select club,equipment_id,revision,data from public.automatic_goal_history where owner_id=u order by club,equipment_id nulls first,revision offset p_offset limit p_limit) x;
+  if p_table='shots' then
+    -- Page before joining reviews. A new owner's row count can be severely
+    -- underestimated until ANALYZE runs. Keep each lookup on the composite
+    -- review key instead of allowing an owner-wide nested-loop join.
+    with page as materialized (
+      select id,owner_id,session_id,payload from public.shots
+      where owner_id=u order by id offset p_offset limit p_limit
+    )
+    select coalesce(jsonb_agg(s.payload || jsonb_build_object('id',s.id,'sessionId',s.session_id,'review',r.state,'revision',r.revision) order by s.id),'[]'::jsonb) into result
+    from page s join lateral (
+      select state,revision from public.reviews r where r.owner_id=s.owner_id and r.shot_id=s.id offset 0
+    ) r on true;
+  else
+    select coalesce(jsonb_agg(x.data order by x.club,x.equipment_id nulls first,x.revision),'[]'::jsonb) into result
+    from (select club,equipment_id,revision,data from public.automatic_goal_history where owner_id=u order by club,equipment_id nulls first,revision offset p_offset limit p_limit) x;
+  end if;
   return result;
 end $$;
 revoke all on function private.dataset_page(text,integer,integer) from public, anon, authenticated;
