@@ -23,3 +23,18 @@ Use the C1 logarithmic consistency curve on the existing full-swing population, 
 ## Sources and examples
 
 The earlier proposals and comparison grids remain available in PR #110. The reproducible fixture is `docs/adr/adr-0006-worked-examples.mjs`.
+
+## Consistency calibration examples
+
+The production `ratings-3` curve is 100 at or below the role's excellent anchor and 0 at or above relative IQR 1.0. Between those points, score is `100 × (ln(1) − ln(relative IQR)) / (ln(1) − ln(excellent))`. The excellent anchors are 5% for driver and woods, and 4% for irons, hybrids and wedges. Zero IQR scores 100. Invalid relative IQR values are withheld. These anchors and the ceiling are provisional product constants, not validated statistical standards.
+
+The fixture generates these examples from the production scorer. Each synthetic population has 12 positive carries.
+
+| Synthetic 7i population | Median carry (m) | Relative IQR | Consistency |
+| --- | ---: | ---: | ---: |
+| Beginner | 80.0 | 54.7% | 18.7 |
+| Intermediate | 123.0 | 9.1% | 74.3 |
+| Experienced | 151.5 | 3.6% | 100.0 |
+| High variability | 30.0 | 245.8% | 0.0 |
+
+A relative IQR above 100% is possible, including when a developing golfer has many very short shots. The ceiling therefore creates a zero plateau for high-variability populations and should be assessed against broader real-world data. The example alone does not establish prevalence. The directional-control curve also has a zero plateau. For an iron, relative lateral P80 values of 18%, 25% and 40% each score zero. This warrants separate calibration using measured direction data. Directional scoring is unchanged here.

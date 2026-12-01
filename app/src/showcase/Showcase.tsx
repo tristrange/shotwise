@@ -340,7 +340,7 @@ export default function Showcase() {
             <div className="showcase-stack" style={{ width: '100%' }}>
               <Disclosure summary="How is the overall rating calculated?">
                 <p>
-                  A designed performance index (ratings-2) over four 0–100 categories — distance
+                  A designed performance index (ratings-3) over four 0–100 categories — distance
                   potential, consistency, directional control, reliability — with provisional
                   weights 20/25/30/25. It is not a validated skill or handicap measure.
                 </p>
@@ -379,7 +379,7 @@ export default function Showcase() {
         <h2 id="sc-clubs">Club cards</h2>
         <p className="section-note">
           The whole header row expands the card; the arrow icon opens the full profile. Ratings are computed
-          by the shared <code>ratings-2</code> domain module on the fixed premium-flat basis.
+          by the shared <code>ratings-3</code> domain module on the fixed premium-flat basis.
         </p>
         <div className="club-card-list">
           {rows.map((row, i) => (

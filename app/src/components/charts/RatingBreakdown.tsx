@@ -258,7 +258,7 @@ export function RatingBreakdown({
           distance {RATING_WEIGHTS.distancePotential * 100}%, consistency{' '}
           {RATING_WEIGHTS.consistency * 100}%, direction {RATING_WEIGHTS.directionalControl * 100}%,
           reliability {RATING_WEIGHTS.reliability * 100}%. Distance = min(100, 100 × P80 ÷ reference);
-          consistency and direction use provisional role-based anchors on relative spread; reliability =
+          consistency uses a logarithmic curve with provisional role-based anchors, direction uses provisional role-based anchors on relative spread; reliability =
           100 × (1 − mishit share). Computed on the fixed {RATING_BASIS} rating basis — changing the
           display basis never changes ratings or classification. Range-ball and premium measurements
           are never pooled. Anchors are provisional product constants, not population benchmarks.

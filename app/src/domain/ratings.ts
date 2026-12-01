@@ -19,11 +19,9 @@ import { filterCohort } from './recap';
 import { quantile } from './statistics';
 
 /**
- * Normalized club ratings (ADR-0005 v2, accepted 2026-11-25), versioned as
- * `ratings-2`. This module is the SINGLE calculation source for the rating
- * formulas: the documentation fixture `docs/adr/adr-0005-illustrative-scores.mjs`
- * imports these functions, and `ratings.test.ts` regression-tests the ADR §8
- * illustrative values through them, so app and docs cannot drift apart.
+ * Normalized club ratings, versioned as `ratings-3` (ADR-0005 and ADR-0006).
+ * The current consistency examples import this module as their calculation source.
+ * ADR-0005 retains its historical ratings-2 examples.
  *
  * Measurement bases (ADR-0005 §2, `rating-basis-1`):
  * - Classification keeps the canonical range-preferred basis (ADR-0001/A7);
@@ -42,7 +40,7 @@ import { quantile } from './statistics';
  * directional-control category is withheld from the composite and the launch
  * score is shown separately. Curvature is never treated as landing dispersion.
  */
-export const RATINGS_VERSION = 'ratings-2';
+export const RATINGS_VERSION = 'ratings-3';
 export const RATING_BASIS_POLICY_VERSION = 'rating-basis-1';
 
 /** Fixed rating measurement basis — see ADR-0005 §2. */
@@ -139,11 +137,16 @@ export function distanceScore(
   return Math.min(100, (100 * p80) / referenceM);
 }
 
-/** Consistency: role-anchored relative carry IQR (ADR-0005 §4.2). */
+/** Log-anchored relative carry IQR (ADR-0006). The ceiling is provisional. */
 export function consistencyScore(relIqr: number | null, role: ClubRole): number | null {
-  if (relIqr === null) return null;
-  const a = CONSISTENCY_ANCHORS[role];
-  return rampScore(relIqr, a.excellent, a.poor);
+  if (relIqr === null || !Number.isFinite(relIqr) || relIqr < 0) return null;
+  const excellent = CONSISTENCY_ANCHORS[role].excellent;
+  if (relIqr <= excellent) return 100;
+  const ceiling = 1;
+  if (relIqr >= ceiling) return 0;
+  return 100 * clamp01(
+    (Math.log(ceiling) - Math.log(relIqr)) / (Math.log(ceiling) - Math.log(excellent)),
+  );
 }
 
 /** Directional control: P80 |lateral| / median carry (ADR-0005 §4.3). */
