@@ -46,6 +46,12 @@ function latestBoundary(visits: Pick<Session, 'date' | 'time'>[]): Boundary {
   return { date, time: times.sort().at(-1)! };
 }
 
+function laterBoundary(a: Boundary, b: Boundary): Boundary {
+  if (a.date !== b.date) return a.date > b.date ? a : b;
+  if (a.time === null || b.time === null) return { date: a.date, time: null };
+  return a.time >= b.time ? a : b;
+}
+
 function evidenceFor(
   visits: { session: Session; carries: number[]; shotIds: string[] }[],
 ): Evidence[] {
@@ -85,9 +91,16 @@ export function proposeAutomaticGoals(
       assignment,
     ]),
   );
-  const resolved = resolveShots(data.shots, data.sessions, 'premium-flat');
+  const eligibleShots = data.shots.filter((shot) =>
+    sessions.has(shot.sessionId),
+  );
+  const resolved = resolveShots(
+    eligibleShots,
+    [...sessions.values()],
+    'premium-flat',
+  );
   const seriesByClub = new Map<string, Map<string | null, Series>>();
-  for (const shot of data.shots) {
+  for (const shot of eligibleShots) {
     const session = sessions.get(shot.sessionId);
     const assessment = resolved.get(shot.id);
     const carry = shot.measurements[BASES['premium-flat'].carry];
@@ -159,18 +172,25 @@ export function proposeAutomaticGoals(
           reason: 'established',
           status: 'established',
           recordedOn: today,
-          boundary: latestBoundary([
-            ...visits.map((visit) => visit.session),
+          boundary: laterBoundary(
+            latestBoundary(visits.map((visit) => visit.session)),
             active.boundary,
-          ]),
+          ),
           evidence: evidenceFor(visits),
         });
         continue;
       }
       if (active.status !== 'established') continue;
+      const consumed = new Set(
+        history.flatMap((event) =>
+          event.evidence.map((entry) => entry.sessionId),
+        ),
+      );
       const qualifying = visits.filter(
         ({ session, carries: values }) =>
-          values.length >= 10 && isAfter(session, active.boundary),
+          values.length >= 10 &&
+          !consumed.has(session.id) &&
+          isAfter(session, active.boundary),
       );
       qualifying.sort(
         (a, b) =>
@@ -297,17 +317,28 @@ export function historicalAutomaticGoal(
   shots: Shot[],
   session: Session,
 ): AutomaticGoalEvent | null {
-  const resolved = automaticGoalForShots(data, club, shots);
-  if (!resolved.goal) return null;
-  return (
-    data.automaticGoalHistory
-      .filter(
-        (event) =>
-          event.club === club &&
-          event.equipmentId === resolved.goal.equipmentId &&
-          event.recordedOn < session.date &&
-          isAfter(session, event.boundary),
-      )
-      .sort((a, b) => b.revision - a.revision)[0] ?? null
-  );
+  if (!shots.length) return null;
+  const identity = equipmentIdentityForShots(data, shots);
+  if (identity.kind === 'mixed' || identity.kind === 'partial') return null;
+  const equipmentId =
+    identity.kind === 'verified' ? identity.equipmentId : null;
+  const history = data.automaticGoalHistory
+    .filter((event) => event.club === club && event.equipmentId === equipmentId)
+    .sort((a, b) => b.revision - a.revision);
+  for (const event of history) {
+    if (event.reason === 'established' || event.recordedOn > session.date)
+      continue;
+    if (event.recordedOn === session.date) {
+      const isTrigger = event.evidence.some(
+        (entry) => entry.sessionId === session.id,
+      );
+      const precedesEvidence = event.evidence.every((entry) =>
+        isAfter(entry, session),
+      );
+      if (!isTrigger && !precedesEvidence) return null;
+      continue;
+    }
+    if (isAfter(session, event.boundary)) return event;
+  }
+  return null;
 }

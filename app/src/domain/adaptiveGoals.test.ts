@@ -144,4 +144,152 @@ describe('automatic goals', () => {
       historicalAutomaticGoal(data, '7i', data.shots.slice(0, 10), session),
     ).toBeNull();
   });
+  it('uses the goal in force before the visit and keeps triggering visits on the old target', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-02'),
+    );
+    const first = visit(data, '2026-01-03', 110);
+    visit(data, '2026-01-04', 110);
+    const last = visit(data, '2026-01-05', 110);
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-05'),
+    );
+    const later = visit(data, '2026-01-06', 110);
+    const shotsFor = (id: string) =>
+      data.shots.filter((shot) => shot.sessionId === id);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(first.id), first)?.valueM,
+    ).toBe(100);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(last.id), last)?.valueM,
+    ).toBe(100);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(later.id), later)?.valueM,
+    ).toBe(110);
+  });
+  it('does not move the establishment boundary backwards when a calibration visit is archived', () => {
+    const data = dataset();
+    visit(data, '2026-01-05', 100);
+    accept(data);
+    data.sessions[0]!.archived = true;
+    visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    expect(accept(data)[0]).toMatchObject({
+      reason: 'established',
+      boundary: { date: '2026-01-05', time: null },
+    });
+  });
+  it('does not reuse consumed visits after their dates are corrected', () => {
+    const data = dataset();
+    const first = visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    accept(data);
+    first.date = '2026-01-09';
+    for (const shot of data.shots.filter((shot) => shot.sessionId === first.id))
+      shot.measurements.flatCarryPremium = 140;
+    visit(data, '2026-01-10', 140);
+    visit(data, '2026-01-11', 140);
+    expect(accept(data)).toEqual([]);
+    visit(data, '2026-01-12', 140);
+    expect(accept(data)[0]).toMatchObject({ valueM: 140, reason: 'increase' });
+  });
+  it('withholds same-day historical targets when update timing is unknown', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-02'),
+    );
+    const trigger = visit(data, '2026-01-03', 110, 10, '09:00');
+    visit(data, '2026-01-04', 110, 10, '09:00');
+    visit(data, '2026-01-05', 110, 10, '09:00');
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-05'),
+    );
+    const after = visit(data, '2026-01-05', 110, 10, '10:00');
+    const shotsFor = (id: string) =>
+      data.shots.filter((shot) => shot.sessionId === id);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(trigger.id), trigger)
+        ?.valueM,
+    ).toBe(100);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(after.id), after),
+    ).toBeNull();
+  });
+  it('keeps a distinct timed establishment boundary and ignores future visits', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100, 10, '09:00');
+    accept(data);
+    visit(data, '2025-12-31', 100, 10, '09:00');
+    expect(accept(data)[0]).toMatchObject({
+      reason: 'established',
+      boundary: { date: '2026-01-01', time: '09:00' },
+    });
+    const future = visit(data, '2027-01-01', 300, 30);
+    expect(accept(data)).toEqual([]);
+    future.date = '2026-01-02';
+    expect(accept(data)).toEqual([]);
+  });
+  it('keeps series for physical replacements and resumes a previously used club', () => {
+    const data = dataset();
+    const original = makeEquipment();
+    const replacement = makeEquipment();
+    data.equipment.push(original, replacement);
+    const assignVisit = (date: string, value: number, equipmentId: string) => {
+      const session = visit(data, date, value);
+      for (const shot of data.shots.filter(
+        (item) => item.sessionId === session.id,
+      ))
+        data.equipmentAssignments.push({
+          shotId: shot.id,
+          equipmentId,
+          clubLabel: '7i',
+        });
+      return session;
+    };
+    const oldVisit = assignVisit('2026-01-01', 100, original.id);
+    accept(data);
+    const newVisit = assignVisit('2026-01-02', 120, replacement.id);
+    accept(data);
+    const returnVisit = assignVisit('2026-01-03', 110, original.id);
+    accept(data);
+    const shotsFor = (id: string) =>
+      data.shots.filter((shot) => shot.sessionId === id);
+    expect(
+      automaticGoalForShots(data, '7i', shotsFor(oldVisit.id)),
+    ).toMatchObject({ goal: { valueM: 100, equipmentId: original.id } });
+    expect(
+      automaticGoalForShots(data, '7i', shotsFor(newVisit.id)),
+    ).toMatchObject({ goal: { valueM: 120, equipmentId: replacement.id } });
+    expect(
+      automaticGoalForShots(data, '7i', shotsFor(returnVisit.id)),
+    ).toMatchObject({ goal: { valueM: 100, equipmentId: original.id } });
+  });
+  it('preserves an existing goal after review exclusions and archiving', () => {
+    const data = dataset();
+    const first = visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    accept(data);
+    first.archived = true;
+    for (const shot of data.shots.filter((item) => item.sessionId !== first.id))
+      shot.review.contact = 'mishit';
+    expect(accept(data)).toEqual([]);
+    expect(data.automaticGoalHistory[0]).toMatchObject({
+      valueM: 100,
+      revision: 1,
+    });
+  });
+  it('calculates calibration using only active history through today', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100, 15);
+    const original = proposeAutomaticGoals(data, '2026-01-01');
+    visit(data, '2027-01-01', 350, 50);
+    const archived = visit(data, '2026-01-01', 350, 50);
+    archived.archived = true;
+    expect(proposeAutomaticGoals(data, '2026-01-01')).toEqual(original);
+  });
 });
