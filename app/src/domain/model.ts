@@ -244,12 +244,77 @@ export const userReferenceValueSchema = z.object({
 });
 export type UserReferenceValueRecord = z.infer<typeof userReferenceValueSchema>;
 /** revision is null to create and the expected integer revision to update. */
-export const userReferenceValueSaveInputSchema = userReferenceValueSchema.extend(
-  { revision: userReferenceValueSchema.shape.revision.nullable() },
-);
+export const userReferenceValueSaveInputSchema =
+  userReferenceValueSchema.extend({
+    revision: userReferenceValueSchema.shape.revision.nullable(),
+  });
 export type UserReferenceValueSaveInput = z.infer<
   typeof userReferenceValueSaveInputSchema
 >;
+export const automaticGoalEventSchema = z
+  .object({
+    club: z.string().trim().min(1).max(30),
+    equipmentId: idSchema.nullable(),
+    revision: z.number().int().positive().max(2_147_483_647),
+    valueM: z.number().finite().int().positive(),
+    reason: z.enum(['initial', 'established', 'increase']),
+    status: z.enum(['provisional', 'established']),
+    recordedOn: dateSchema,
+    formulaVersion: z.literal('adaptive-1'),
+    boundary: z.object({ date: dateSchema, time: sessionSchema.shape.time }),
+    evidence: z
+      .array(
+        z
+          .object({
+            sessionId: idSchema,
+            shotIds: z.array(idSchema).min(1).max(20000),
+            date: dateSchema,
+            time: sessionSchema.shape.time,
+            n: z.number().int().positive().max(20000),
+            p80: z.number().finite().positive(),
+          })
+          .refine(
+            (value) =>
+              value.shotIds.length === value.n &&
+              new Set(value.shotIds.map((id) => id.toLowerCase())).size ===
+                value.n,
+            'Evidence shot IDs must match the sample count',
+          ),
+      )
+      .min(1)
+      .max(20000),
+  })
+  .superRefine((event, ctx) => {
+    const { evidence, boundary, recordedOn, reason, status } = event;
+    const total = evidence.reduce((sum, visit) => sum + visit.n, 0);
+    const invalidBoundary =
+      boundary.date > recordedOn ||
+      evidence.some(
+        (visit) =>
+          visit.date > boundary.date ||
+          (visit.date === boundary.date &&
+            boundary.time !== null &&
+            (visit.time === null || visit.time > boundary.time)),
+      );
+    const invalidCount =
+      total < 10 ||
+      (reason !== 'initial' && status !== 'established') ||
+      (reason === 'initial' && status === 'provisional' && evidence.length >= 2 && total >= 20) ||
+      new Set(evidence.map((visit) => visit.sessionId.toLowerCase())).size !==
+        evidence.length ||
+      (status === 'established' &&
+        reason !== 'increase' &&
+        (evidence.length < 2 || total < 20)) ||
+      (reason === 'increase' &&
+        (evidence.length !== 3 || evidence.some((visit) => visit.n < 10)));
+    if (invalidBoundary || invalidCount)
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Invalid automatic goal evidence',
+      });
+  });
+export type AutomaticGoalEvent = z.infer<typeof automaticGoalEventSchema>;
+
 export const datasetSchema = z.object({
   version: z.number().int().nonnegative(),
   sessions: z.array(sessionSchema),
@@ -260,6 +325,7 @@ export const datasetSchema = z.object({
   equipmentAssignments: z.array(equipmentAssignmentSchema),
   // Optional so backups written before this field existed still parse.
   userReferenceValues: z.array(userReferenceValueSchema).default([]),
+  automaticGoalHistory: z.array(automaticGoalEventSchema).default([]),
 });
 export type Dataset = z.infer<typeof datasetSchema>;
 export const emptyDataset: Dataset = {
@@ -271,6 +337,7 @@ export const emptyDataset: Dataset = {
   equipment: [],
   equipmentAssignments: [],
   userReferenceValues: [],
+  automaticGoalHistory: [],
 };
 export const basisSchema = z.enum([
   'premium-flat',
