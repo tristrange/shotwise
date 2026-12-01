@@ -3818,6 +3818,9 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // Personal reference (user-entered): add with validation, persist, edit.
   const personal = card.locator('.personal-reference');
   await expect(personal).toContainText('Automatic carry goal');
+  await personal.getByText('Automatic goal history', { exact: true }).click();
+  await expect(personal).toContainText('Initial P90');
+  await expect(personal).toContainText('equipment unverified');
   await personal
     .getByRole('button', { name: 'Set custom carry goal' })
     .click();

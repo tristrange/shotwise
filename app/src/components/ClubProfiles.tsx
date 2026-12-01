@@ -1044,7 +1044,8 @@ export function ClubProfileCard({
               <caption>
                 {history.length} {history.length === 1 ? 'session' : 'sessions'} on
                 the Progress cohort ·{' '}
-                <a href="#progress">Open carry charts in Progress</a>
+                <a href="#progress">Open carry charts in Progress</a>. Visit attainment needs ten
+                eligible carries and an automatic goal known before that visit.
               </caption>
               <thead>
                 <tr>

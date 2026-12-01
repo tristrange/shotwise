@@ -378,22 +378,9 @@ function distancePopulationShots(
 }
 
 /**
- * Resolve the distance reference for a club, in priority order (ADR-0005
- * §4.5): (1) basis-compatible personal goal; (2) automatic historical personal
- * potential; (3) external benchmark (link-only today, so usually absent).
- * Reference types are never mixed and ratings based on different reference
- * concepts are never presented as directly equivalent. No reference → null
- * (the distance category is withheld; measured P80 is still reported).
- *
- * The record's rating metadata is respected, not just stored: only `goal`
- * records are a personal reference ('observed' and 'historical-potential'
- * records are distinct concepts — the automatic historical potential below is
- * the governed path for that concept), a basis-incompatible or `unknown`-basis
- * record never applies, and an `equipmentId`-tagged record applies only when
- * that equipment is the single current assignment of the club's DISTANCE
- * population (the full swings with measured carries that the P80 comes
- * from) — mixed or unverifiable populations withhold it. The statistic and
- * recorded-on date are carried through so the UI can label them.
+ * A compatible custom goal takes precedence over the persisted automatic goal.
+ * An equipment-specific goal requires a fully assigned, homogeneous distance
+ * population. With no goal, an independent historical potential can apply.
  */
 export function resolveRatingReference(
   club: string,
@@ -775,7 +762,7 @@ export function automaticGoalUnavailable(result: ReturnType<typeof automaticGoal
 /** Each visit uses its own strong-strike P80 and the automatic target known before that visit. */
 export function historicalAutomaticAttainment(data: Dataset, club: string, today: string) {
   const results = new Map<string, { goalM: number; score: number }>();
-  if (!data.automaticGoalHistory?.some(event => event.club === club)) return results;
+  if (!data.automaticGoalHistory.some(event => event.club === club)) return results;
   const bySession = new Map<string, Shot[]>();
   for (const shot of distancePopulationShots(data, { mode: 'all', today, intent: 'all', contact: 'all' }, club)) {
     const group = bySession.get(shot.sessionId);
