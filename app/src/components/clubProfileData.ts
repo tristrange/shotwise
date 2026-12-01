@@ -54,6 +54,7 @@ export type ClubProfileView = {
   scores: CategoryScores;
   rating: ClubRating | null;
   historicalAttainment: ReturnType<typeof historicalAutomaticAttainment>;
+  goalHistory: Dataset['automaticGoalHistory'];
   /** Selected-cohort launch-monitor metrics (same population as the Overview card). */
   speed: { median: number | null; n: number; missing: number };
   launch: { median: number | null; n: number; missing: number };
@@ -182,6 +183,7 @@ export function clubProfileViews(
       scores: categoryScores(data, basis, query, club, profile),
       rating: ratingsByClub.get(club) ?? null,
       historicalAttainment: historicalAutomaticAttainment(data, club, query.today),
+      goalHistory: data.automaticGoalHistory.filter(event => event.club === club),
       speed: metricStats(clubShots, fields.speed),
       launch: metricStats(clubShots, fields.launch),
       apex: metricStats(clubShots, fields.apex),

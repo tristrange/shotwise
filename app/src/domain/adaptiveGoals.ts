@@ -323,19 +323,18 @@ export function historicalAutomaticGoal(
   const equipmentId =
     identity.kind === 'verified' ? identity.equipmentId : null;
   const history = data.automaticGoalHistory
-    .filter((event) => event.club === club && event.equipmentId === equipmentId)
-    .sort((a, b) => b.revision - a.revision);
-  for (const event of history) {
-    if (event.reason === 'established' || event.recordedOn > session.date)
-      continue;
+    .filter(event => event.club === club && event.equipmentId === equipmentId && event.reason !== 'established')
+    .sort((a, b) => a.revision - b.revision);
+  // A later date correction cannot make the visit outlive its own decision.
+  const triggerIndex = history.findIndex(event =>
+    event.evidence.some(visit => visit.sessionId === session.id),
+  );
+  const prior = triggerIndex === -1 ? history : history.slice(0, triggerIndex);
+  for (const event of prior.reverse()) {
+    if (event.recordedOn > session.date) continue;
     if (event.recordedOn === session.date) {
-      const isTrigger = event.evidence.some(
-        (entry) => entry.sessionId === session.id,
-      );
-      const precedesEvidence = event.evidence.every((entry) =>
-        isAfter(entry, session),
-      );
-      if (!isTrigger && !precedesEvidence) return null;
+      const beforeDecision = event.evidence.some(entry => isAfter(entry, session));
+      if (!beforeDecision) return null;
       continue;
     }
     if (isAfter(session, event.boundary)) return event;

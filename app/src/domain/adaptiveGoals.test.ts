@@ -169,6 +169,8 @@ describe('automatic goals', () => {
     expect(
       historicalAutomaticGoal(data, '7i', shotsFor(later.id), later)?.valueM,
     ).toBe(110);
+    last.date = '2026-01-08';
+    expect(historicalAutomaticGoal(data, '7i', shotsFor(last.id), last)?.valueM).toBe(100);
   });
   it('does not move the establishment boundary backwards when a calibration visit is archived', () => {
     const data = dataset();

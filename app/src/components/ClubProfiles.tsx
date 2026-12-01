@@ -283,6 +283,7 @@ function DispersionSection({
  */
 function PersonalReference({
   automatic,
+  history,
   club,
   values,
   equipment,
@@ -292,6 +293,7 @@ function PersonalReference({
   autoEdit = false,
 }: {
   automatic?: ClubRating['distancePotential']['automatic'];
+  history: Dataset['automaticGoalHistory'];
   club: string;
   values: UserReferenceValueRecord[];
   equipment: Equipment[];
@@ -423,6 +425,24 @@ function PersonalReference({
           {' · '}premium-flat · recorded {automatic.calibration.recordedOn}
           {automatic.equipment === 'unverified' && ' · equipment unverified'}
         </p>
+      )}
+      {history.length > 0 && (
+        <Disclosure summary="Automatic goal history">
+          <ul>
+            {history.map(event => {
+              const physical = equipment.find(item => item.id === event.equipmentId);
+              const reason = { initial: 'Initial P90', established: 'Evidence established', increase: 'Sustained increase' }[event.reason];
+              const carries = event.evidence.reduce((total, visit) => total + visit.n, 0);
+              return (
+                <li key={`${event.equipmentId}:${event.revision}`}>
+                  {event.recordedOn} · {reason} · {event.valueM} m · {carries} carries across{' '}
+                  {event.evidence.length} {event.evidence.length === 1 ? 'visit' : 'visits'}
+                  {' · '}{physical ? equipmentDisplayName(physical) : 'equipment unverified'}
+                </li>
+              );
+            })}
+          </ul>
+        </Disclosure>
       )}
       {!editing && error && <p role="alert">{error}</p>}
       {own.length > 0 &&
@@ -1004,6 +1024,7 @@ export function ClubProfileCard({
       <PersonalReference
         club={club}
         automatic={rating?.distancePotential.automatic}
+        history={view.goalHistory}
         values={referenceValues}
         equipment={equipmentList}
         onSave={onSaveReference}

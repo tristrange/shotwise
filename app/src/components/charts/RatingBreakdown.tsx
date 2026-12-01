@@ -34,8 +34,8 @@ const statisticLabels = {
 export function automaticGoalDescription(automatic: ClubRating['distancePotential']['automatic']) {
   if (!automatic.goal) return automaticGoalUnavailable(automatic);
   const overlap = {
-    'self-referenced': 'self-referenced',
-    partial: 'partial calibration overlap',
+    'self-referenced': 'self-referenced · provisional attainment',
+    partial: 'partial calibration overlap · provisional attainment',
     independent: 'independent of calibration shots',
   }[automatic.overlap];
   const equipment = automatic.equipment === 'unverified' ? ' · equipment unverified' : '';

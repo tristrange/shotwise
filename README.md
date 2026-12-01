@@ -57,7 +57,7 @@ Gapping compares neighbouring medians. A gap of 0–10 m or a reversed gap is fl
 
 Premium flat carry is the default display basis and is labelled as an estimate. The selected basis determines which measurements a chart uses. Missing premium measurements stay missing. Quantiles use R7 interpolation. Sample SD requires two values, IQR four, and P10–P90 ten.
 
-Strong-strike potential is the 80th percentile (P80) of eligible full-swing carries with at least ten usable carries. Club ratings use a fixed premium-flat basis and show their category coverage and evidence strength. They are a provisional personal performance index. Compatible personal references are optional. See [the rating methodology](docs/adr/0005-ratings-proposal.md).
+Strong-strike potential is the 80th percentile (P80) of eligible full-swing carries with at least ten usable carries. Club ratings use a fixed premium-flat basis and show their category coverage and evidence strength. They are a provisional personal performance index. Your first automatic carry goal is the P90 of at least ten eligible carries. Open a club profile to see its goal history, set a custom carry goal, or return to automatic. The rating labels overlap with the calibration shots. See [the rating methodology](docs/adr/0005-ratings-proposal.md) and [adaptive goals and consistency](docs/adr/0006-adaptive-distance-goals.md).
 
 Reviewed-only figures use your saved manual decisions. The main analytics use the resolved assessment, which may include automatic classifications when manual decisions are absent. Intent, contact, club and exclusions are tracked separately. See [assessment precedence and safeguards](docs/adr/0001-shot-assessment-precedence.md).
 
@@ -91,7 +91,7 @@ Database tests use local PostgreSQL only. SQL tests roll back; concurrent tests 
 
 ## Back up and deploy
 
-Settings exports a versioned JSON backup containing original files, session metadata, review history, equipment, assignments and personal references. Store it privately. Restore validates original files and references and requires an empty account. Archive sessions when you want to hide them without deleting source data.
+Settings exports a versioned JSON backup containing original files, session metadata, review history, equipment, assignments, personal references and automatic carry-goal history. Store it privately. Restore validates original files and references and requires an empty account. Archive sessions when you want to hide them without deleting source data.
 
 The public app is hosted on GitHub Pages. Its sign-in and shot history use a separate Supabase project; public account registration is disabled.
 

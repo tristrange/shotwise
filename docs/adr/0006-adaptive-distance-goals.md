@@ -16,9 +16,9 @@ The immutable per-series revision ledger is also the active state: the last revi
 
 ## What the golfer sees
 
-Recent and All-time show current-goal attainment for their respective distance populations. Label initial calibration overlap, partial overlap and independent evidence. Establishment preserves the original P90 calibration. An increased target uses the sustained median of visit P80s. Session-specific historical evaluation may only use a goal from before the visit and strictly after its calibration boundary in visit order; triggering visits retain the prior target. Withhold when timing is unresolved or no goal was in force. No historical overall rating series is reconstructed.
+Recent and All-time show current-goal attainment for their respective distance populations. Label initial calibration overlap, partial overlap and independent evidence. Establishment preserves the original P90 calibration. An increased target uses the sustained median of visit P80s. Session-specific historical evaluation compares a visit with the automatic goal already in force. The visit must be strictly after that goal’s calibration boundary. A trigger visit keeps the prior target. The ledger records the decision date, so a separate visit on that date with unresolved timing can have no historical comparison. Manual references have no historical revision ledger and are excluded from this column. Withhold when timing is unresolved or no goal was in force. No historical overall rating series is reconstructed.
 
-Use the C1 logarithmic consistency curve on the existing full-swing population, including mishits, with the existing minimum evidence and role-specific excellent anchors. The initial proposed upper anchor is relative IQR 1.0; see the production-derived worked examples for calibration and limitations. Keep semantic category colours.
+Use the C1 logarithmic consistency curve on the existing full-swing population, including mishits, with the existing minimum evidence and role-specific excellent anchors. The upper anchor is relative IQR 1.0. The examples below show the resulting zero plateau. Keep semantic category colours.
 
 ## Sources and examples
 
