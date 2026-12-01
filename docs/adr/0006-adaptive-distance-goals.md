@@ -38,3 +38,17 @@ The fixture generates these examples from the production scorer. Each synthetic 
 | High variability | 30.0 | 245.8% | 0.0 |
 
 A relative IQR above 100% is possible, including when a developing golfer has many very short shots. The ceiling therefore creates a zero plateau for high-variability populations and should be assessed against broader real-world data. The example alone does not establish prevalence. The directional-control curve also has a zero plateau. For an iron, relative lateral P80 values of 18%, 25% and 40% each score zero. This warrants separate calibration using measured direction data. Directional scoring is unchanged here.
+
+## Adaptive goal worked example
+
+The fixture calls the production proposal function after each addition and records the resulting decision before continuing. Each visit uses constant synthetic carries, so its P80 equals the stated distance.
+
+| Evidence added | Result |
+| --- | --- |
+| One visit, 9 carries | No goal |
+| One more carry at 130 m | 130 m, provisional |
+| Another visit, 10 carries at 140 m | 130 m, established |
+| Two visits at 125 m, one exceptional visit at 160 m | Unchanged at 130 m |
+| Three recent visits at 134, 135 and 136 m | Increased to 135 m |
+| Same snapshot, retried | Unchanged at 135 m |
+| Late import before the recorded boundary | Unchanged at 135 m |

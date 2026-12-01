@@ -214,6 +214,8 @@ describe('ADR-0006 worked examples', () => {
     expect(output).toContain(RATINGS_VERSION);
     expect(output).toContain('| Beginner | 12 | 80.0 | 54.7% | 18.7 |');
     expect(output).toContain('| High variability | 12 | 30.0 | 245.8% | 0.0 |');
+    expect(output).toContain('| Three recent visits at 134, 135 and 136 m | 135 m, increase, established |');
+    expect(output).toContain('| Late import before the recorded boundary | unchanged at 135 m |');
   });
 });
 
