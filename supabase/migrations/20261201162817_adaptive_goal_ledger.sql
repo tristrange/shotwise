@@ -88,7 +88,15 @@ begin
   eid:=(p->>'equipmentId')::uuid;
   if eid is not null and not exists(select 1 from public.equipment where owner_id=u and id=eid) then raise exception 'Invalid automatic goal equipment'; end if;
   if exists(select 1 from jsonb_array_elements(p->'evidence') e where not exists(select 1 from public.sessions s where s.owner_id=u and s.id=(e->>'sessionId')::uuid)) then raise exception 'Invalid automatic goal session'; end if;
-  if exists(select 1 from jsonb_array_elements(p->'evidence') e cross join lateral jsonb_array_elements_text(e->'shotIds') sid where not exists(select 1 from public.shots s where s.owner_id=u and s.id=sid::uuid and s.session_id=(e->>'sessionId')::uuid)) then raise exception 'Invalid automatic goal shot'; end if;
+  -- Keep membership validation linear in the evidence and owner history even
+  -- before PostgreSQL has row-count statistics for a large new import.
+  if exists (
+    select sid::uuid, (visit->>'sessionId')::uuid
+    from jsonb_array_elements(p->'evidence') visit
+    cross join lateral jsonb_array_elements_text(visit->'shotIds') sid
+    except
+    select s.id, s.session_id from public.shots s where s.owner_id=u
+  ) then raise exception 'Invalid automatic goal shot'; end if;
   select data into old from public.automatic_goal_history where owner_id=u and club=p->>'club' and equipment_id is not distinct from eid order by revision desc limit 1;
   if old is null then
     if (p->>'revision')::integer<>1 or p->>'reason'<>'initial' then raise exception 'Automatic goal conflict'; end if;
