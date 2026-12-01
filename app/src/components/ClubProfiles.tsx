@@ -1060,26 +1060,26 @@ export function ClubProfileCard({
                 {history.map((point) => {
                   const attainment = view.historicalAttainment.get(point.session.id);
                   return (
-                  <tr key={point.session.id}>
-                    <td>
-                      <a href={sessionHref(point.session.id)}>
-                        {visitLabel(point.session)}
-                      </a>
-                    </td>
-                    <td>
-                      {point.median === null ? 'No carry' : `${fmt(point.median)} m`}
-                    </td>
-                    <td>
-                      {point.iqr === null ? 'Needs 4 measured' : `${fmt(point.iqr)} m`}
-                    </td>
-                    <td>
-                      {point.n} / {point.missing}{' '}
-                      {point.n < 10 && point.n > 0 && (
-                        <Badge tone="warn">Sample limited</Badge>
-                      )}
-                    </td>
-                    <td>{attainment ? `${fmt(attainment.score)}% of ${attainment.goalM} m` : 'Unavailable'}</td>
-                  </tr>
+                    <tr key={point.session.id}>
+                      <td>
+                        <a href={sessionHref(point.session.id)}>
+                          {visitLabel(point.session)}
+                        </a>
+                      </td>
+                      <td>
+                        {point.median === null ? 'No carry' : `${fmt(point.median)} m`}
+                      </td>
+                      <td>
+                        {point.iqr === null ? 'Needs 4 measured' : `${fmt(point.iqr)} m`}
+                      </td>
+                      <td>
+                        {point.n} / {point.missing}{' '}
+                        {point.n < 10 && point.n > 0 && (
+                          <Badge tone="warn">Sample limited</Badge>
+                        )}
+                      </td>
+                      <td>{attainment ? `${fmt(attainment.score)}% of ${attainment.goalM} m` : 'Unavailable'}</td>
+                    </tr>
                   );
                 })}
               </tbody>

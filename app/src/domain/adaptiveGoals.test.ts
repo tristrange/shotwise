@@ -39,6 +39,14 @@ function dataset() {
 }
 
 describe('automatic goals', () => {
+  it('initializes other clubs when the export also contains a label longer than the reference field', () => {
+    const data = dataset();
+    const first = visit(data, today, 130);
+    visit(data, today, 140);
+    for (const shot of data.shots.filter(shot => shot.sessionId === first.id))
+      shot.recordedClub = 'Imported name exceeding thirty characters';
+    expect(accept(data).map(event => event.club)).toEqual(['7i']);
+  });
   it('initializes at 10 measurements and freezes on establishment', () => {
     const data = dataset();
     visit(data, '2026-01-01', 100, 9);

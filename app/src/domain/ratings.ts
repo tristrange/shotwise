@@ -753,6 +753,7 @@ export function clubRatings(
 
 export function automaticGoalUnavailable(result: ReturnType<typeof automaticGoalForShots>): string {
   if (!result.goal) {
+    if (result.reason === 'long-label') return 'Carry goals support club labels up to 30 characters';
     if (result.reason === 'mixed-equipment') return 'Different physical clubs in this distance population';
     if (result.reason === 'partial-equipment') return 'Only some carries have a current equipment assignment';
   }

@@ -115,7 +115,8 @@ export function proposeAutomaticGoals(
     )
       continue;
     const club = resolvedClub(assessment);
-    if (isUnknownClub(club)) continue;
+    // Raw imports accept longer labels than the personal reference contract.
+    if (isUnknownClub(club) || club.length > 30) continue;
     const equipmentId = equipmentForShot(shot, assignments);
     const byEquipment =
       seriesByClub.get(club) ?? new Map<string | null, Series>();
@@ -264,7 +265,7 @@ export type AutomaticGoalResolution =
     }
   | {
       goal: null;
-      reason: 'no-shots' | 'partial-equipment' | 'mixed-equipment' | 'no-goal';
+      reason: 'no-shots' | 'partial-equipment' | 'mixed-equipment' | 'no-goal' | 'long-label';
     };
 
 /** Resolve against the exact eligible carry shots used by the rating. */
@@ -274,6 +275,7 @@ export function automaticGoalForShots(
   shots: Shot[],
 ): AutomaticGoalResolution {
   if (!shots.length) return { goal: null, reason: 'no-shots' };
+  if (club.length > 30) return { goal: null, reason: 'long-label' };
   const identity = equipmentIdentityForShots(data, shots);
   if (identity.kind === 'mixed')
     return { goal: null, reason: 'mixed-equipment' };
