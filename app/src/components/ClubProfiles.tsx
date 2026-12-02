@@ -27,7 +27,7 @@ import {
   type CategoryScore,
   type CategoryScores,
 } from '../domain/scores';
-import { RATING_BASIS, weakestEvidence } from '../domain/ratings';
+import { RATINGS_VERSION, RATING_BASIS, weakestEvidence, type ClubRating } from '../domain/ratings';
 import type { AnalysisSettings } from '../domain/analytics';
 import { equipmentDisplayName } from '../domain/equipment';
 import { BASES, type Basis, type Dataset } from '../domain/model';
@@ -223,7 +223,7 @@ function CategoryScoresDisclosure({ scores }: { scores: CategoryScores }) {
           Scores are raw measurements from your own shots on the selected basis, each with its
           sample size; categories with too little data show “not enough data” rather than a
           guess. The normalized 0–100 category ratings and overall composite live in the rating
-          breakdown above (ADR-0005, ratings-2); these raw measurements are the evidence behind
+          breakdown above (ADR-0005 and ADR-0006, {RATINGS_VERSION}); these raw measurements are the evidence behind
           them. Methodology version {CATEGORY_SCORES_VERSION}.
         </p>
       </Disclosure>
@@ -282,6 +282,8 @@ function DispersionSection({
  * carry. Shown for every basis — it is the user's own number.
  */
 function PersonalReference({
+  automatic,
+  history,
   club,
   values,
   equipment,
@@ -290,6 +292,8 @@ function PersonalReference({
   error,
   autoEdit = false,
 }: {
+  automatic?: ClubRating['distancePotential']['automatic'];
+  history: Dataset['automaticGoalHistory'];
   club: string;
   values: UserReferenceValueRecord[];
   equipment: Equipment[];
@@ -326,7 +330,7 @@ function PersonalReference({
     setMetric(m);
     setValueM(existing ? String(existing.valueM) : '');
     setNote(existing?.note ?? '');
-    setRefBasis(existing?.basis ?? 'unknown');
+    setRefBasis(existing?.basis ?? (m === 'carry' ? RATING_BASIS : 'unknown'));
     setSource(existing?.source ?? 'manual');
     setRefType(existing?.referenceType ?? 'goal');
     setStatistic(existing?.statistic ?? 'other');
@@ -374,6 +378,19 @@ function PersonalReference({
     }
   };
 
+  const remove = async (id: string, revision: number) => {
+    setBusy(true);
+    try {
+      await onDelete(id, revision);
+      setEditing(null);
+      setBaseline(null);
+    } catch {
+      // The repository conflict or network error is displayed by the parent.
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // Deep link (?reference=edit): open the editor once and scroll to it. The
   // timeout lets the profile card's heading scroll (parent effect) run first.
   // startEdit lives in a ref so the effect only depends on autoEdit.
@@ -401,6 +418,33 @@ function PersonalReference({
       ref={sectionRef}
     >
       <span className="ds-field-label">Personal reference</span>
+      {automatic?.goal && (
+        <p>
+          Automatic carry goal <strong>{automatic.goal.valueM} m</strong> · {automatic.goal.status}
+          {' · '}{automatic.calibration.reason === 'increase' ? 'median of visit P80s' : 'P90'}
+          {' · '}premium-flat · recorded {automatic.calibration.recordedOn}
+          {automatic.equipment === 'unverified' && ' · equipment unverified'}
+        </p>
+      )}
+      {history.length > 0 && (
+        <Disclosure summary="Automatic goal history">
+          <ul>
+            {history.map(event => {
+              const physical = equipment.find(item => item.id === event.equipmentId);
+              const reason = { initial: 'Initial P90', established: 'Evidence established', increase: 'Sustained increase' }[event.reason];
+              const carries = event.evidence.reduce((total, visit) => total + visit.n, 0);
+              return (
+                <li key={`${event.equipmentId}:${event.revision}`}>
+                  {event.recordedOn} · {reason} · {event.valueM} m · {carries} carries across{' '}
+                  {event.evidence.length} {event.evidence.length === 1 ? 'visit' : 'visits'}
+                  {' · '}{physical ? equipmentDisplayName(physical) : 'equipment unverified'}
+                </li>
+              );
+            })}
+          </ul>
+        </Disclosure>
+      )}
+      {!editing && error && <p role="alert">{error}</p>}
       {own.length > 0 &&
         !editing &&
         own.map((v) => {
@@ -425,6 +469,11 @@ function PersonalReference({
                 <Button variant="secondary" small onClick={() => startEdit(v.metric)}>
                   Edit
                 </Button>
+                {v.metric === 'carry' && v.referenceType === 'goal' && (
+                  <Button variant="secondary" small disabled={busy} onClick={() => void remove(v.id, v.revision)}>
+                    Return to automatic
+                  </Button>
+                )}
               </p>
               {v.metric === 'total' && (
                 <p className="context">
@@ -434,11 +483,11 @@ function PersonalReference({
             </div>
           );
         })}
-      {!editing && own.length === 0 && (
+      {!editing && !own.some(v => v.metric === 'carry') && (
         <p>
-          No personal reference for {club} yet.{' '}
+          {automatic?.goal ? '' : `No personal carry reference for ${club} yet.`}{' '}
           <Button variant="secondary" small onClick={() => startEdit('carry')}>
-            Add personal reference
+            Set custom carry goal
           </Button>
         </p>
       )}
@@ -562,12 +611,7 @@ function PersonalReference({
                 variant="secondary"
                 small
                 disabled={busy}
-                onClick={() =>
-                  void onDelete(baseline.id, baseline.revision).then(() => {
-                    setEditing(null);
-                    setBaseline(null);
-                  })
-                }
+                onClick={() => void remove(baseline.id, baseline.revision)}
               >
                 Delete
               </Button>
@@ -858,7 +902,7 @@ export function ClubProfileCard({
           <p className="context">Not compared: {view.benchmark.comparison.reason}.</p>
         ) : (
           <p className="context">
-            No personal carry reference for {club} yet — add one below to benchmark this club.
+            Add a custom carry reference below to compare measurements on this display basis.
           </p>
         )}
         <BenchmarkReferences club={club} basis={basis} />
@@ -979,6 +1023,8 @@ export function ClubProfileCard({
 
       <PersonalReference
         club={club}
+        automatic={rating?.distancePotential.automatic}
+        history={view.goalHistory}
         values={referenceValues}
         equipment={equipmentList}
         onSave={onSaveReference}
@@ -998,7 +1044,8 @@ export function ClubProfileCard({
               <caption>
                 {history.length} {history.length === 1 ? 'session' : 'sessions'} on
                 the Progress cohort ·{' '}
-                <a href="#progress">Open carry charts in Progress</a>
+                <a href="#progress">Open carry charts in Progress</a>. Visit attainment needs ten
+                eligible carries and an automatic goal known before that visit.
               </caption>
               <thead>
                 <tr>
@@ -1006,30 +1053,35 @@ export function ClubProfileCard({
                   <th>Median carry</th>
                   <th>Carry spread (IQR)</th>
                   <th>Measured / missing</th>
+                  <th>Visit P80 vs prior automatic goal (premium-flat)</th>
                 </tr>
               </thead>
               <tbody>
-                {history.map((point) => (
-                  <tr key={point.session.id}>
-                    <td>
-                      <a href={sessionHref(point.session.id)}>
-                        {visitLabel(point.session)}
-                      </a>
-                    </td>
-                    <td>
-                      {point.median === null ? 'No carry' : `${fmt(point.median)} m`}
-                    </td>
-                    <td>
-                      {point.iqr === null ? 'Needs 4 measured' : `${fmt(point.iqr)} m`}
-                    </td>
-                    <td>
-                      {point.n} / {point.missing}{' '}
-                      {point.n < 10 && point.n > 0 && (
-                        <Badge tone="warn">Sample limited</Badge>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {history.map((point) => {
+                  const attainment = view.historicalAttainment.get(point.session.id);
+                  return (
+                    <tr key={point.session.id}>
+                      <td>
+                        <a href={sessionHref(point.session.id)}>
+                          {visitLabel(point.session)}
+                        </a>
+                      </td>
+                      <td>
+                        {point.median === null ? 'No carry' : `${fmt(point.median)} m`}
+                      </td>
+                      <td>
+                        {point.iqr === null ? 'Needs 4 measured' : `${fmt(point.iqr)} m`}
+                      </td>
+                      <td>
+                        {point.n} / {point.missing}{' '}
+                        {point.n < 10 && point.n > 0 && (
+                          <Badge tone="warn">Sample limited</Badge>
+                        )}
+                      </td>
+                      <td>{attainment ? `${fmt(attainment.score)}% of ${attainment.goalM} m` : 'Unavailable'}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

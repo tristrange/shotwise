@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import {
+  automaticGoalEventSchema,
   datasetSchema,
   equipmentAssignmentPreviewSchema,
   equipmentSaveInputSchema,
@@ -10,7 +11,11 @@ import {
   userReferenceValueSchema,
 } from '../domain/model';
 import { loadConsistent } from './snapshot';
-import type { Backend, Repository } from './contracts';
+import {
+  AutomaticGoalConflict,
+  type Backend,
+  type Repository,
+} from './contracts';
 import type { Database } from './database.types';
 
 export function createRepository(client: SupabaseClient<Database>): Repository {
@@ -20,6 +25,10 @@ export function createRepository(client: SupabaseClient<Database>): Repository {
   ): Promise<unknown> {
     const { data, error } = await client.rpc(name, parameters);
     if (error) {
+      if (error.message.includes('Automatic goal conflict'))
+        throw new AutomaticGoalConflict(
+          'Automatic goal changed on another device.',
+        );
       if (
         error.message.includes('revision') ||
         error.message.includes('conflict')
@@ -34,10 +43,16 @@ export function createRepository(client: SupabaseClient<Database>): Repository {
         error.message.includes('statement timeout')
       ) {
         if (name === 'commit_import')
-          throw new Error('Import timed out before saving. Retry or choose a smaller export.');
+          throw new Error(
+            'Import timed out before saving. Retry or choose a smaller export.',
+          );
         if (name === 'restore_backup')
-          throw new Error('Restore timed out before saving. Keep your backup file and retry.');
-        throw new Error('Shotwise timed out waiting for the server. Try again.');
+          throw new Error(
+            'Restore timed out before saving. Keep your backup file and retry.',
+          );
+        throw new Error(
+          'Shotwise timed out waiting for the server. Try again.',
+        );
       }
       if (
         error.message.includes('Failed to fetch') ||
@@ -86,9 +101,7 @@ export function createRepository(client: SupabaseClient<Database>): Repository {
     saveEquipment: async (input) =>
       equipmentSchema.parse(
         await rpc('save_equipment', {
-          p_equipment: z
-            .json()
-            .parse(equipmentSaveInputSchema.parse(input)),
+          p_equipment: z.json().parse(equipmentSaveInputSchema.parse(input)),
         }),
       ),
     assignEquipment: async (input) => {
@@ -107,7 +120,19 @@ export function createRepository(client: SupabaseClient<Database>): Repository {
         }),
       ),
     deleteUserReferenceValue: async (id, expectedRevision) => {
-      await rpc('delete_reference_value', { p_id: id, p_revision: expectedRevision });
+      await rpc('delete_reference_value', {
+        p_id: id,
+        p_revision: expectedRevision,
+      });
+    },
+    appendAutomaticGoals: async (expectedVersion, events, expectedOwner) => {
+      await rpc('append_automatic_goals', {
+        p_expected_version: expectedVersion,
+        p_events: z
+          .json()
+          .parse(z.array(automaticGoalEventSchema).parse(events)),
+        p_expected_owner: z.uuid().parse(expectedOwner),
+      });
     },
     restore: async (dataset) => {
       await rpc('restore_backup', {

@@ -4,6 +4,7 @@ import { csvFixture } from '../src/domain/fixtures';
 import { parseCsv } from '../src/domain/csv';
 import { parseBackup, serializeBackup } from '../src/domain/backup';
 import { localToday, shiftDate } from '../src/domain/model';
+import { proposeAutomaticGoals } from '../src/domain/adaptiveGoals';
 import { createRepository } from '../src/data/repository';
 import type { Database } from '../src/data/database.types';
 import { localStack } from '../tests/local';
@@ -151,6 +152,12 @@ try {
   });
 
   // 3. Export the backup through the normal snapshot path.
+  const snapshot = await source.repository.load();
+  const goalStart = performance.now();
+  const events = proposeAutomaticGoals(snapshot, today);
+  assert(events.length === 1, 'expected one backfilled 7i goal');
+  await source.repository.appendAutomaticGoals(snapshot.version, events, source.id);
+  log('automatic-goal-backfill', { ms: Math.round(performance.now() - goalStart) });
   const exportStart = performance.now();
   const dataset = await source.repository.load();
   const backupText = serializeBackup(dataset);
@@ -174,6 +181,10 @@ try {
     const restored = await destination.repository.load();
     log('backup-restore', { ms: restoreMs });
     assert(restored.version === 1, 'restored version');
+    assert(
+      JSON.stringify(restored.automaticGoalHistory) === JSON.stringify(dataset.automaticGoalHistory),
+      'restored automatic goal differs from the original history',
+    );
     assert(restored.sessions.length === 106, 'restored session count');
     assert(restored.shots.length === 3000 + 105 * 120, 'restored shot count');
     assert(restored.imports.length === 106, 'restored import count');

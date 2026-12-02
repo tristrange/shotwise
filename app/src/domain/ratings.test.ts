@@ -111,14 +111,20 @@ describe('ADR-0005 §4 pure scoring functions (regression fixtures from §8)', (
     expect(distanceScore(200, null)).toBeNull();
   });
 
-  it('consistency: owner’s worked example — 7i median 120, IQR 10 → 79.4 (v1 gave 0)', () => {
-    expect(consistencyScore(10 / 120, 'hybrid-iron')).toBeCloseTo(79.4, 1);
-    expect(consistencyScore(0.04, 'hybrid-iron')).toBe(100);
-    expect(consistencyScore(0.25, 'hybrid-iron')).toBe(0);
-    expect(consistencyScore(0.05, 'driver-wood')).toBe(100);
-    expect(consistencyScore(0.3, 'driver-wood')).toBe(0);
-    expect(consistencyScore(0.2, 'driver-wood')).toBeCloseTo(40, 5);
-    expect(consistencyScore(null, 'wedge')).toBeNull();
+  it('consistency: logarithmic curve handles boundaries and decreases monotonically', () => {
+    for (const role of ['driver-wood', 'hybrid-iron', 'wedge'] as const) {
+      expect(consistencyScore(0, role)).toBe(100);
+      expect(consistencyScore(1, role)).toBe(0);
+      expect(consistencyScore(2, role)).toBe(0);
+      expect(consistencyScore(null, role)).toBeNull();
+      expect(consistencyScore(-1, role)).toBeNull();
+      expect(consistencyScore(NaN, role)).toBeNull();
+      expect(consistencyScore(Infinity, role)).toBeNull();
+      const scores = [0.05, 0.1, 0.25, 0.4, 0.75, 1].map((x) => consistencyScore(x, role)!);
+      expect(scores.every((score, i) => i === 0 || score < scores[i - 1]!)).toBe(true);
+    }
+    expect(consistencyScore(10 / 120, 'hybrid-iron')).toBeCloseTo(77.2, 1);
+    expect(consistencyScore(0.25, 'hybrid-iron')).toBeCloseTo(43.1, 1);
   });
 
   it('direction: P80 lateral anchors; launch is a separate display-only score', () => {
@@ -193,8 +199,24 @@ describe('ADR-0005 fixture consistency (shared calculation source)', () => {
     for (const anchor of ['79.4', '47.4', '91.0', '99.6', '84.4', '94.4', '103.7%', '93.6 (prov. 3/4)']) {
       expect(out).toContain(anchor);
     }
-    expect(out).toContain(RATINGS_VERSION);
+    expect(out).toContain('ratings-2');
   }, 90000);
+});
+
+describe('ADR-0006 worked examples', () => {
+  it('prints the documented consistency examples using the production curve', () => {
+    const appRoot = fileURLToPath(new URL('../..', import.meta.url));
+    const output = execFileSync(
+      process.execPath,
+      ['--import', 'tsx', '../docs/adr/adr-0006-worked-examples.mjs'],
+      { cwd: appRoot, encoding: 'utf8', timeout: 60000 },
+    );
+    expect(output).toContain(RATINGS_VERSION);
+    expect(output).toContain('| Beginner | 12 | 80.0 | 54.7% | 18.7 |');
+    expect(output).toContain('| High variability | 12 | 30.0 | 245.8% | 0.0 |');
+    expect(output).toContain('| Three recent visits at 134, 135 and 136 m | 135 m, increase, established |');
+    expect(output).toContain('| Late import before the recorded boundary | unchanged at 135 m |');
+  });
 });
 
 describe('clubRating on the fixed premium-flat rating basis', () => {

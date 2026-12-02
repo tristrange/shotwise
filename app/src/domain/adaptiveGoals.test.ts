@@ -1,0 +1,305 @@
+import { describe, expect, it } from 'vitest';
+import {
+  automaticGoalForShots,
+  equipmentIdentityForShots,
+  historicalAutomaticGoal,
+  proposeAutomaticGoals,
+} from './adaptiveGoals';
+import { makeEquipment, makeSession, makeShot } from './fixtures';
+import { emptyDataset, type Dataset, type Session } from './model';
+
+const today = '2026-12-01';
+function visit(
+  data: Dataset,
+  date: string,
+  value: number,
+  count = 10,
+  time: string | null = null,
+): Session {
+  const session = makeSession({ date, time });
+  data.sessions.push(session);
+  for (let i = 0; i < count; i++)
+    data.shots.push(
+      makeShot({
+        sessionId: session.id,
+        rowIndex: i + 1,
+        measurements: { flatCarryPremium: value },
+        review: { intent: 'full', contact: 'typical' },
+      }),
+    );
+  return session;
+}
+function accept(data: Dataset) {
+  const events = proposeAutomaticGoals(data, today);
+  data.automaticGoalHistory.push(...events);
+  return events;
+}
+function dataset() {
+  return structuredClone(emptyDataset);
+}
+
+describe('automatic goals', () => {
+  it('initializes other clubs when the export also contains a label longer than the reference field', () => {
+    const data = dataset();
+    const first = visit(data, today, 130);
+    visit(data, today, 140);
+    for (const shot of data.shots.filter(shot => shot.sessionId === first.id))
+      shot.recordedClub = 'Imported name exceeding thirty characters';
+    expect(accept(data).map(event => event.club)).toEqual(['7i']);
+  });
+  it('initializes at 10 measurements and freezes on establishment', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100, 9);
+    expect(accept(data)).toEqual([]);
+    visit(data, '2026-01-02', 120, 1);
+    const [initial] = accept(data);
+    expect(initial).toMatchObject({
+      valueM: 102,
+      status: 'provisional',
+      reason: 'initial',
+    });
+    expect(accept(data)).toEqual([]);
+    visit(data, '2026-01-03', 140, 10);
+    const [established] = accept(data);
+    expect(established).toMatchObject({
+      valueM: 102,
+      status: 'established',
+      reason: 'established',
+      revision: 2,
+    });
+    expect(accept(data)).toEqual([]);
+  });
+  it('uses the latest three qualifying visits, consumes evidence and never lowers goals', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 130);
+    visit(data, '2026-01-02', 130);
+    expect(accept(data)[0]).toMatchObject({
+      valueM: 130,
+      status: 'established',
+    });
+    visit(data, '2026-01-03', 80);
+    visit(data, '2026-01-04', 80);
+    visit(data, '2026-01-05', 150);
+    expect(accept(data)).toEqual([]);
+    visit(data, '2026-01-06', 134);
+    visit(data, '2026-01-07', 135);
+    visit(data, '2026-01-08', 136);
+    expect(accept(data)[0]).toMatchObject({
+      valueM: 135,
+      reason: 'increase',
+      revision: 2,
+    });
+    expect(accept(data)).toEqual([]);
+    visit(data, '2025-12-31', 300, 30);
+    expect(accept(data)).toEqual([]);
+  });
+  it('withholds an ambiguous cutoff and consumes an untimed latest day conservatively', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    accept(data);
+    visit(data, '2026-01-03', 120);
+    visit(data, '2026-01-03', 120, 10, '12:00');
+    visit(data, '2026-01-04', 120);
+    visit(data, '2026-01-05', 120);
+    expect(accept(data)).toEqual([]);
+    visit(data, '2026-01-06', 120);
+    expect(accept(data)[0]).toMatchObject({
+      valueM: 120,
+      boundary: { date: '2026-01-06', time: null },
+    });
+    visit(data, '2026-01-06', 150, 10, '18:00');
+    expect(accept(data)).toEqual([]);
+  });
+  it('tracks separate equipment and labels incomplete and conflicting populations', () => {
+    const data = dataset();
+    const session = visit(data, '2026-01-01', 100, 30);
+    const first = makeEquipment();
+    const second = makeEquipment();
+    data.equipment.push(first, second);
+    for (const [i, shot] of data.shots.entries())
+      if (i < 20)
+        data.equipmentAssignments.push({
+          shotId: shot.id,
+          equipmentId: i < 10 ? first.id : second.id,
+          clubLabel: '7i',
+        });
+    expect(accept(data)).toHaveLength(3);
+    expect(automaticGoalForShots(data, '7i', data.shots)).toMatchObject({
+      reason: 'mixed-equipment',
+    });
+    expect(
+      automaticGoalForShots(
+        data,
+        '7i',
+        data.shots.slice(0, 10).concat(data.shots.slice(20)),
+      ),
+    ).toMatchObject({ reason: 'partial-equipment' });
+    expect(equipmentIdentityForShots(data, data.shots.slice(0, 10))).toEqual({
+      kind: 'verified',
+      equipmentId: first.id,
+    });
+    expect(
+      automaticGoalForShots(data, '7i', data.shots.slice(0, 10)),
+    ).toMatchObject({
+      goal: { equipmentId: first.id },
+      overlap: 'self-referenced',
+    });
+    expect(
+      automaticGoalForShots(data, '7i', data.shots.slice(0, 5)),
+    ).toMatchObject({ overlap: 'partial' });
+    expect(
+      historicalAutomaticGoal(data, '7i', data.shots.slice(0, 10), session),
+    ).toBeNull();
+  });
+  it('uses the goal in force before the visit and keeps triggering visits on the old target', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-02'),
+    );
+    const first = visit(data, '2026-01-03', 110);
+    visit(data, '2026-01-04', 110);
+    const last = visit(data, '2026-01-05', 110);
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-05'),
+    );
+    const later = visit(data, '2026-01-06', 110);
+    const shotsFor = (id: string) =>
+      data.shots.filter((shot) => shot.sessionId === id);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(first.id), first)?.valueM,
+    ).toBe(100);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(last.id), last)?.valueM,
+    ).toBe(100);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(later.id), later)?.valueM,
+    ).toBe(110);
+    last.date = '2026-01-08';
+    expect(historicalAutomaticGoal(data, '7i', shotsFor(last.id), last)?.valueM).toBe(100);
+  });
+  it('does not move the establishment boundary backwards when a calibration visit is archived', () => {
+    const data = dataset();
+    visit(data, '2026-01-05', 100);
+    accept(data);
+    data.sessions[0]!.archived = true;
+    visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    expect(accept(data)[0]).toMatchObject({
+      reason: 'established',
+      boundary: { date: '2026-01-05', time: null },
+    });
+  });
+  it('does not reuse consumed visits after their dates are corrected', () => {
+    const data = dataset();
+    const first = visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    accept(data);
+    first.date = '2026-01-09';
+    for (const shot of data.shots.filter((shot) => shot.sessionId === first.id))
+      shot.measurements.flatCarryPremium = 140;
+    visit(data, '2026-01-10', 140);
+    visit(data, '2026-01-11', 140);
+    expect(accept(data)).toEqual([]);
+    visit(data, '2026-01-12', 140);
+    expect(accept(data)[0]).toMatchObject({ valueM: 140, reason: 'increase' });
+  });
+  it('withholds same-day historical targets when update timing is unknown', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-02'),
+    );
+    const trigger = visit(data, '2026-01-03', 110, 10, '09:00');
+    visit(data, '2026-01-04', 110, 10, '09:00');
+    visit(data, '2026-01-05', 110, 10, '09:00');
+    data.automaticGoalHistory.push(
+      ...proposeAutomaticGoals(data, '2026-01-05'),
+    );
+    const after = visit(data, '2026-01-05', 110, 10, '10:00');
+    const shotsFor = (id: string) =>
+      data.shots.filter((shot) => shot.sessionId === id);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(trigger.id), trigger)
+        ?.valueM,
+    ).toBe(100);
+    expect(
+      historicalAutomaticGoal(data, '7i', shotsFor(after.id), after),
+    ).toBeNull();
+  });
+  it('keeps a distinct timed establishment boundary and ignores future visits', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100, 10, '09:00');
+    accept(data);
+    visit(data, '2025-12-31', 100, 10, '09:00');
+    expect(accept(data)[0]).toMatchObject({
+      reason: 'established',
+      boundary: { date: '2026-01-01', time: '09:00' },
+    });
+    const future = visit(data, '2027-01-01', 300, 30);
+    expect(accept(data)).toEqual([]);
+    future.date = '2026-01-02';
+    expect(accept(data)).toEqual([]);
+  });
+  it('keeps series for physical replacements and resumes a previously used club', () => {
+    const data = dataset();
+    const original = makeEquipment();
+    const replacement = makeEquipment();
+    data.equipment.push(original, replacement);
+    const assignVisit = (date: string, value: number, equipmentId: string) => {
+      const session = visit(data, date, value);
+      for (const shot of data.shots.filter(
+        (item) => item.sessionId === session.id,
+      ))
+        data.equipmentAssignments.push({
+          shotId: shot.id,
+          equipmentId,
+          clubLabel: '7i',
+        });
+      return session;
+    };
+    const oldVisit = assignVisit('2026-01-01', 100, original.id);
+    accept(data);
+    const newVisit = assignVisit('2026-01-02', 120, replacement.id);
+    accept(data);
+    const returnVisit = assignVisit('2026-01-03', 110, original.id);
+    accept(data);
+    const shotsFor = (id: string) =>
+      data.shots.filter((shot) => shot.sessionId === id);
+    expect(
+      automaticGoalForShots(data, '7i', shotsFor(oldVisit.id)),
+    ).toMatchObject({ goal: { valueM: 100, equipmentId: original.id } });
+    expect(
+      automaticGoalForShots(data, '7i', shotsFor(newVisit.id)),
+    ).toMatchObject({ goal: { valueM: 120, equipmentId: replacement.id } });
+    expect(
+      automaticGoalForShots(data, '7i', shotsFor(returnVisit.id)),
+    ).toMatchObject({ goal: { valueM: 100, equipmentId: original.id } });
+  });
+  it('preserves an existing goal after review exclusions and archiving', () => {
+    const data = dataset();
+    const first = visit(data, '2026-01-01', 100);
+    visit(data, '2026-01-02', 100);
+    accept(data);
+    first.archived = true;
+    for (const shot of data.shots.filter((item) => item.sessionId !== first.id))
+      shot.review.contact = 'mishit';
+    expect(accept(data)).toEqual([]);
+    expect(data.automaticGoalHistory[0]).toMatchObject({
+      valueM: 100,
+      revision: 1,
+    });
+  });
+  it('calculates calibration using only active history through today', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 100, 15);
+    const original = proposeAutomaticGoals(data, '2026-01-01');
+    visit(data, '2027-01-01', 350, 50);
+    const archived = visit(data, '2026-01-01', 350, 50);
+    archived.archived = true;
+    expect(proposeAutomaticGoals(data, '2026-01-01')).toEqual(original);
+  });
+});

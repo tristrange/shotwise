@@ -134,7 +134,10 @@ const owner = randomUUID(),
   raceOwner = randomUUID(),
   sourceOwner = randomUUID(),
   backupOwner = randomUUID(),
-  timeoutOwner = randomUUID();
+  timeoutOwner = randomUUID(),
+  goalBackupOwner = randomUUID(),
+  goalOwner = randomUUID(),
+  badRestoreOwner = randomUUID();
 try {
   const input = fixture('first');
   const importSql = `select public.commit_import(${literal(input)});`;
@@ -372,13 +375,78 @@ try {
       afterTimeout.events.length === 0,
     'forced timeout left partial data behind',
   );
+  requireResult(await query(`insert into auth.users(id) values ('${goalOwner}'),('${goalBackupOwner}'),('${badRestoreOwner}');`), 'create goal test users');
+  for (let visit = 1; visit <= 5; visit++) {
+    const csv = ['Shot #,Club,Carry Dist. Range (m)', ...Array.from({ length: 10 }, (_, i) => `${i + 1},7i,${110 + visit + i}`)].join('\n');
+    const goalInput = { ...fixture('first'), date: `2026-11-0${visit}`, preview: parseWithClient(csv) };
+    requireResult(await query(asOwner(goalOwner, `select public.commit_import(${literal(goalInput)});`)), `goal fixture visit ${visit}`);
+  }
+  const goalSource = JSON.parse(requireResult(await query(asOwner(goalOwner, snapshotSql)), 'read goal source'));
+  const evidence = goalSource.sessions.sort((a, b) => a.date.localeCompare(b.date)).map((session) => {
+    const shotIds = goalSource.shots.filter((shot) => shot.sessionId === session.id).map((shot) => shot.id);
+    return { sessionId: session.id, shotIds, date: session.date, time: session.time, n: shotIds.length, p80: 140 };
+  });
+  const initialGoal = {
+    club: '7i', equipmentId: null, revision: 1, valueM: 120,
+    reason: 'initial', status: 'provisional', recordedOn: '2026-11-16',
+    formulaVersion: 'adaptive-1', boundary: { date: evidence[0].date, time: null },
+    evidence: [evidence[0]],
+  };
+  const appendGoal = (event, version, user = goalOwner) =>
+    asOwner(goalOwner, `select public.append_automatic_goals(${version},${literal([event])},'${user}');`);
+  const raceGoals = await Promise.all([
+    query(appendGoal(initialGoal, goalSource.version)),
+    query(appendGoal(initialGoal, goalSource.version)),
+  ]);
+  assert(raceGoals.filter((r) => r.ok).length === 1 &&
+    raceGoals.filter((r) => !r.ok && r.stderr.includes('Automatic goal conflict')).length === 1,
+    'Concurrent goal updates must produce one success and one conflict');
+  const goalVersion = goalSource.version + 1;
+  const foreign = await query(appendGoal(initialGoal, goalVersion, backupOwner));
+  assert(!foreign.ok && foreign.stderr.includes('Owner conflict'), 'Wrong signed-in owner was accepted');
+  const directWrite = await query(asOwner(goalOwner, `delete from public.automatic_goal_history;`));
+  assert(!directWrite.ok, 'Direct ledger deletion was accepted');
+  const isolation = requireResult(await query(asOwner(backupOwner, `select public.dataset_page('automaticGoalHistory',0,100);`)), 'read other owner ledger');
+  assert(isolation === '[]', 'Ledger leaked to another owner');
+  const upgraded = { ...initialGoal, revision: 2, reason: 'established', status: 'established', boundary: { date: evidence[1].date, time: null }, evidence: evidence.slice(0, 2) };
+  requireResult(await query(appendGoal(upgraded, goalVersion)), 'establish goal');
+  const increase = { ...upgraded, revision: 3, reason: 'increase', valueM: 140, boundary: { date: evidence[4].date, time: null }, evidence: evidence.slice(2) };
+  for (const [label, invalid] of [
+    ['decrease', { ...increase, valueM: 119 }],
+    ['fractional goal', { ...increase, valueM: 140.5 }],
+    ['reused visit', { ...increase, evidence: [evidence[1], evidence[3], evidence[4]] }],
+    ['duplicate visit', { ...increase, evidence: [evidence[2], evidence[3], evidence[3]] }],
+    ['early boundary', { ...increase, boundary: { date: evidence[2].date, time: null } }],
+  ]) {
+    const bad = await query(appendGoal(invalid, goalVersion + 1));
+    assert(!bad.ok, `Invalid ${label} was accepted`);
+  }
+  requireResult(await query(appendGoal(increase, goalVersion + 1)), 'increase goal');
+  const manual = { id: randomUUID(), club: '7i', metric: 'carry', valueM: 145, note: null, revision: null };
+  requireResult(await query(asOwner(goalOwner, `select public.save_reference_value(${literal(manual)});`)), 'save manual goal');
+  const references = JSON.parse(requireResult(await query(asOwner(goalOwner, `select public.dataset_page('userReferenceValues',0,100);`)), 'read manual goal'));
+  const goals = JSON.parse(requireResult(await query(asOwner(goalOwner, `select public.dataset_page('automaticGoalHistory',0,100);`)), 'read ledger'));
+  assert(goals.length === 3 && goals[0].valueM === 120 && goals[1].valueM === 120 && references.length === 1, 'Manual and automatic goals did not coexist');
+  const goalBackup = { ...goalSource, userReferenceValues: references, automaticGoalHistory: goals };
+  requireResult(await query(asOwner(goalBackupOwner, `select public.restore_backup(${literal(goalBackup)});`)), 'restore goal history');
+  const restoredGoals = JSON.parse(requireResult(await query(asOwner(goalBackupOwner, `select public.dataset_page('automaticGoalHistory',0,100);`)), 'read restored ledger'));
+  assert(JSON.stringify(restoredGoals) === JSON.stringify(goals), 'Goal history did not round-trip');
+  const invalidBackup = { ...goalBackup, automaticGoalHistory: [goals[1]] };
+  const invalidRestore = await query(asOwner(badRestoreOwner, `select public.restore_backup(${literal(invalidBackup)});`));
+  assert(!invalidRestore.ok, 'Backup with missing initial history was accepted');
+  const stateAfterBadRestore = JSON.parse(requireResult(await query(asOwner(badRestoreOwner, snapshotSql)), 'read rejected goal backup'));
+  assert(stateAfterBadRestore.version === 0 && stateAfterBadRestore.sessions.length === 0, 'Invalid goal backup left partial data');
+  requireResult(await query(`delete from auth.users where id='${goalBackupOwner}';`), 'delete goal owner');
+  const remaining = requireResult(await query(`select count(*) from public.automatic_goal_history where owner_id='${goalBackupOwner}';`), 'read deleted owner ledger');
+  assert(remaining === '0', 'Deleting auth user did not delete goal history');
+
   console.log(
     'Concurrent import, review, restore/import, and CSV provenance tests passed.',
   );
 } finally {
-  const owners = `'${owner}','${raceOwner}','${sourceOwner}','${backupOwner}','${timeoutOwner}'`;
+  const owners = `'${owner}','${raceOwner}','${sourceOwner}','${backupOwner}','${timeoutOwner}','${goalBackupOwner}','${goalOwner}','${badRestoreOwner}'`;
   const cleanup = await query(
-    `delete from public.review_events where owner_id in (${owners}); delete from public.reviews where owner_id in (${owners}); delete from public.shots where owner_id in (${owners}); delete from public.imports where owner_id in (${owners}); delete from public.sessions where owner_id in (${owners}); delete from private.versions where owner_id in (${owners});`,
+    `delete from public.user_reference_values where owner_id in (${owners}); delete from public.automatic_goal_history where owner_id in (${owners}); delete from public.review_events where owner_id in (${owners}); delete from public.reviews where owner_id in (${owners}); delete from public.shots where owner_id in (${owners}); delete from public.imports where owner_id in (${owners}); delete from public.sessions where owner_id in (${owners}); delete from private.versions where owner_id in (${owners}); delete from auth.users where id in (${owners});`,
   );
   requireResult(cleanup, 'clean up concurrent test data');
 }

@@ -1,7 +1,7 @@
 import { metricStats, selectCohort, type AnalysisQuery } from './analytics';
 import { isFullSwingResolved, resolveShots, resolvedClub, type ResolvedShot } from './assessment';
 import { referenceBasisCompatible } from './benchmarks';
-import { assignmentStatus } from './equipment';
+import { automaticGoalForShots, equipmentIdentityForShots, historicalAutomaticGoal } from './adaptiveGoals';
 import {
   BASES,
   clubOrder,
@@ -19,11 +19,9 @@ import { filterCohort } from './recap';
 import { quantile } from './statistics';
 
 /**
- * Normalized club ratings (ADR-0005 v2, accepted 2026-11-25), versioned as
- * `ratings-2`. This module is the SINGLE calculation source for the rating
- * formulas: the documentation fixture `docs/adr/adr-0005-illustrative-scores.mjs`
- * imports these functions, and `ratings.test.ts` regression-tests the ADR §8
- * illustrative values through them, so app and docs cannot drift apart.
+ * Normalized club ratings, versioned as `ratings-3` (ADR-0005 and ADR-0006).
+ * The current consistency examples import this module as their calculation source.
+ * ADR-0005 retains its historical ratings-2 examples.
  *
  * Measurement bases (ADR-0005 §2, `rating-basis-1`):
  * - Classification keeps the canonical range-preferred basis (ADR-0001/A7);
@@ -42,7 +40,7 @@ import { quantile } from './statistics';
  * directional-control category is withheld from the composite and the launch
  * score is shown separately. Curvature is never treated as landing dispersion.
  */
-export const RATINGS_VERSION = 'ratings-2';
+export const RATINGS_VERSION = 'ratings-3';
 export const RATING_BASIS_POLICY_VERSION = 'rating-basis-1';
 
 /** Fixed rating measurement basis — see ADR-0005 §2. */
@@ -139,11 +137,16 @@ export function distanceScore(
   return Math.min(100, (100 * p80) / referenceM);
 }
 
-/** Consistency: role-anchored relative carry IQR (ADR-0005 §4.2). */
+/** Log-anchored relative carry IQR (ADR-0006). The ceiling is provisional. */
 export function consistencyScore(relIqr: number | null, role: ClubRole): number | null {
-  if (relIqr === null) return null;
-  const a = CONSISTENCY_ANCHORS[role];
-  return rampScore(relIqr, a.excellent, a.poor);
+  if (relIqr === null || !Number.isFinite(relIqr) || relIqr < 0) return null;
+  const excellent = CONSISTENCY_ANCHORS[role].excellent;
+  if (relIqr <= excellent) return 100;
+  const ceiling = 1;
+  if (relIqr >= ceiling) return 0;
+  return 100 * clamp01(
+    (Math.log(ceiling) - Math.log(relIqr)) / (Math.log(ceiling) - Math.log(excellent)),
+  );
 }
 
 /** Directional control: P80 |lateral| / median carry (ADR-0005 §4.3). */
@@ -257,6 +260,7 @@ export function weakestEvidence(levels: EvidenceLevel[]): EvidenceLevel | null {
 
 export type RatingReferenceType =
   | 'personal-goal'
+  | 'automatic-goal'
   | 'historical-potential'
   | 'external-benchmark';
 
@@ -267,7 +271,7 @@ export type RatingReference = {
   /** 'exact' when the reference basis equals the rating basis, 'family' for a family-level match. */
   match: 'exact' | 'family';
   /** The statistic the reference number represents, when recorded — kept visible so a median goal is never read as a P80 goal. */
-  statistic: ReferenceStatistic | null;
+  statistic: ReferenceStatistic | 'p90' | 'median-visit-p80' | null;
   /** ISO date the reference was recorded on, when known (display only). */
   recordedOn: string | null;
   label: string;
@@ -374,70 +378,26 @@ function distancePopulationShots(
 }
 
 /**
- * Equipment identity of the club's DISTANCE population: the single physical
- * club with a CURRENT assignment on the shots that contribute to the distance
- * rating. A reference tagged with an `equipmentId` applies only when that
- * equipment is what those shots were hit with — a shot that contributes
- * nothing to the distance rating (e.g. a partial) can never authorize a
- * reference measured with different equipment. Returns null when the
- * population is mixed (more than one physical club) or unverifiable (none
- * currently assigned); an equipment-tagged reference is then withheld, never
- * silently applied.
- */
-function distanceEquipmentId(
-  data: Dataset,
-  query: AnalysisQuery,
-  club: string,
-  distanceShots?: Shot[],
-): string | null {
-  const shots = distanceShots ?? distancePopulationShots(data, query, club);
-  const assignmentByShot = new Map(
-    data.equipmentAssignments.map((a) => [a.shotId, a]),
-  );
-  const ids = new Set<string>();
-  for (const shot of shots) {
-    const assignment = assignmentByShot.get(shot.id);
-    if (assignment && assignmentStatus(shot, assignment) === 'current')
-      ids.add(assignment.equipmentId);
-  }
-  return ids.size === 1 ? [...ids][0]! : null;
-}
-
-/**
- * Resolve the distance reference for a club, in priority order (ADR-0005
- * §4.5): (1) basis-compatible personal goal; (2) automatic historical personal
- * potential; (3) external benchmark (link-only today, so usually absent).
- * Reference types are never mixed and ratings based on different reference
- * concepts are never presented as directly equivalent. No reference → null
- * (the distance category is withheld; measured P80 is still reported).
- *
- * The record's rating metadata is respected, not just stored: only `goal`
- * records are a personal reference ('observed' and 'historical-potential'
- * records are distinct concepts — the automatic historical potential below is
- * the governed path for that concept), a basis-incompatible or `unknown`-basis
- * record never applies, and an `equipmentId`-tagged record applies only when
- * that equipment is the single current assignment of the club's DISTANCE
- * population (the full swings with measured carries that the P80 comes
- * from) — mixed or unverifiable populations withhold it. The statistic and
- * recorded-on date are carried through so the UI can label them.
+ * A compatible custom goal takes precedence over the persisted automatic goal.
+ * An equipment-specific goal requires a fully assigned, homogeneous distance
+ * population. With no goal, an independent historical potential can apply.
  */
 export function resolveRatingReference(
   club: string,
   data: Dataset,
   query: AnalysisQuery,
   references: UserReferenceValueRecord[] = data.userReferenceValues,
-  distanceShots?: Shot[],
+  distanceShots = distancePopulationShots(data, query, club),
+  automatic = automaticGoalForShots(data, club, distanceShots),
 ): RatingReference | null {
-  let distanceEquipment: string | null | undefined;
-  const equipmentMatches = (equipmentId: string | null): boolean => {
-    if (equipmentId === null) return true;
-    if (distanceEquipment === undefined)
-      distanceEquipment = distanceEquipmentId(data, query, club, distanceShots);
-    return distanceEquipment === equipmentId;
+  const equipmentMatches = (id: string | null) => {
+    if (id === null) return true;
+    const identity = equipmentIdentityForShots(data, distanceShots);
+    return identity.kind === 'verified' && identity.equipmentId === id;
   };
   const personal = references.find(
     (r) =>
-      r.club === club &&
+      r.club.trim().toLowerCase() === club.trim().toLowerCase() &&
       r.metric === 'carry' &&
       r.referenceType === 'goal' &&
       ratingReferenceMatch(r.basis) !== null &&
@@ -458,6 +418,18 @@ export function resolveRatingReference(
           : 'Personal goal (family-level basis match)',
     };
   }
+  if (automatic.goal) {
+    return {
+      type: 'automatic-goal',
+      valueM: automatic.goal.valueM,
+      basis: RATING_BASIS,
+      match: 'exact',
+      statistic: automatic.calibration.reason === 'increase' ? 'median-visit-p80' : 'p90',
+      recordedOn: automatic.calibration.recordedOn,
+      label: 'Automatic carry goal',
+    };
+  }
+  if (automatic.reason === 'mixed-equipment' || automatic.reason === 'partial-equipment') return null;
   const historical = historicalPersonalPotential(data, club, query);
   if (historical !== null) {
     return {
@@ -513,6 +485,7 @@ export type ClubRating = {
   distancePotential: CategoryRating & {
     p80: number | null;
     reference: RatingReference | null;
+    automatic: ReturnType<typeof automaticGoalForShots>;
   };
   consistency: CategoryRating & {
     iqr: number | null;
@@ -587,18 +560,21 @@ export function clubRating(
   const strongCarries = strongShots.map((s) => s.measurements[key] as number);
   const p80 = potentialCarry(strongCarries);
   // Equipment identity is validated against the very shots that set the P80.
+  const automatic = automaticGoalForShots(data, club, strongShots);
   const reference = resolveRatingReference(
     club,
     data,
     query,
     references,
     strongShots,
+    automatic,
   );
   const distanceVisits = visitsOf(strongShots);
   const distance: ClubRating['distancePotential'] = {
     score: distanceScore(p80, reference?.valueM ?? null),
     p80,
     reference,
+    automatic,
     n: strongCarries.length,
     visits: distanceVisits,
     evidence: evidenceLevel(strongCarries.length, distanceVisits),
@@ -606,7 +582,7 @@ export function clubRating(
       p80 === null
         ? `Needs ${MIN_RATING_SAMPLES.distancePotential} measured carries on the ${BASES[RATING_BASIS].label} rating basis`
         : reference === null
-          ? 'No compatible reference — distance rating withheld (measured potential shown)'
+          ? automaticGoalUnavailable(automatic)
           : null,
   };
 
@@ -773,4 +749,35 @@ export function clubRatings(
     .sort((a, b) => clubOrder(a) - clubOrder(b) || a.localeCompare(b))
     .map((club) => clubRating(data, query, club, references)!)
     .filter((r) => r !== null);
+}
+
+export function automaticGoalUnavailable(result: ReturnType<typeof automaticGoalForShots>): string {
+  if (!result.goal) {
+    if (result.reason === 'long-label') return 'Carry goals support club labels up to 30 characters';
+    if (result.reason === 'mixed-equipment') return 'Different physical clubs in this distance population';
+    if (result.reason === 'partial-equipment') return 'Only some carries have a current equipment assignment';
+  }
+  return 'No compatible distance reference';
+}
+
+/** Each visit uses its own strong-strike P80 and the automatic target known before that visit. */
+export function historicalAutomaticAttainment(data: Dataset, club: string, today: string) {
+  const results = new Map<string, { goalM: number; score: number }>();
+  if (!data.automaticGoalHistory.some(event => event.club === club)) return results;
+  const bySession = new Map<string, Shot[]>();
+  for (const shot of distancePopulationShots(data, { mode: 'all', today, intent: 'all', contact: 'all' }, club)) {
+    const group = bySession.get(shot.sessionId);
+    if (group) group.push(shot);
+    else bySession.set(shot.sessionId, [shot]);
+  }
+  for (const session of data.sessions) {
+    const shots = bySession.get(session.id);
+    if (!shots || session.date > today) continue;
+    const event = historicalAutomaticGoal(data, club, shots, session);
+    if (!event) continue;
+    const p80 = potentialCarry(shots.map(shot => shot.measurements.flatCarryPremium!));
+    const score = distanceScore(p80, event.valueM);
+    if (score !== null) results.set(session.id, { goalM: event.valueM, score });
+  }
+  return results;
 }

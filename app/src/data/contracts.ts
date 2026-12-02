@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from './database.types';
 import type { CsvPreview } from '../domain/csv';
 import type {
+  AutomaticGoalEvent,
   Dataset,
   Equipment,
   EquipmentAssignmentPreview,
@@ -28,6 +29,8 @@ export type ReviewChange = {
   review: Review;
 };
 export type RevisionInput = { shotId: string; expectedRevision: number };
+export class AutomaticGoalConflict extends Error {}
+
 export interface Repository {
   load(): Promise<Dataset>;
   importCsv(
@@ -42,6 +45,11 @@ export interface Repository {
     input: UserReferenceValueSaveInput,
   ): Promise<UserReferenceValueRecord>;
   deleteUserReferenceValue(id: string, expectedRevision: number): Promise<void>;
+  appendAutomaticGoals(
+    expectedVersion: number,
+    events: AutomaticGoalEvent[],
+    expectedOwner: string,
+  ): Promise<void>;
   restore(dataset: Dataset): Promise<void>;
 }
 export type Backend =

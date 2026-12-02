@@ -32,3 +32,18 @@ Compatibility matrix:
 | New client | works — `loadConsistent` treats collections the old RPC rejects with `Invalid table` as empty (`OPTIONAL_TABLES` in `app/src/data/snapshot.ts`) | works |
 
 Newer clients must never *require* a new collection to load history. Writes to a new RPC from an old client fail loudly (e.g. the two-argument `delete_reference_value`), which is safe: no silent data loss. Backups taken from a tab opened before a schema change restore fine — restore treats missing collections as empty and validates present ones. Refresh open Shotwise tabs before downloading a backup that should include the new collections.
+
+## Adaptive goal ledger deployment
+
+After reviewing the migration `20261201162817_adaptive_goal_ledger.sql`, apply it to a disposable local Supabase stack and run `npm run test:db` against that stack. From the repository root, with the reviewed branch checked out and Supabase CLI v3 installed, set `SHOTWISE_PROJECT_REF` to the intended project ref and run:
+
+```sh
+npx --prefix app supabase migration list --remote="$SHOTWISE_PROJECT_REF"
+npx --prefix app supabase db push --remote="$SHOTWISE_PROJECT_REF" --dry-run --skip-vault
+npx --prefix app supabase db push --remote="$SHOTWISE_PROJECT_REF" --skip-vault
+npx --prefix app supabase migration list --remote="$SHOTWISE_PROJECT_REF"
+```
+
+Confirm the dry run contains the expected reviewed migrations before the push. Apply the migration to the hosted database first, confirm `dataset_page('automaticGoalHistory', 0, 1)` and `append_automatic_goals` are available for an authenticated account, then merge the frontend. The frontend and database deploy independently. Keep the existing optimized import and restore migration in the sequence.
+
+The ledger is owner-scoped and client writes use the owner lock, expected dataset version and sequential per-club and equipment revisions. The final event is the active automatic goal. A conflict rejects the whole batch. Manual reference rows remain separate. Restore requires an empty account and restores all ledger events in the same transaction as the original dataset. Backup format v3 requires the ledger field, and this client reads legacy v1 and v2 backups with an empty ledger. A v3 backup cannot be opened by the older client. Refresh older open tabs before downloading, since they cannot include ledger history.

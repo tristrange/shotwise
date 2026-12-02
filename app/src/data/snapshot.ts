@@ -7,7 +7,8 @@ type Table =
   | 'events'
   | 'equipment'
   | 'equipmentAssignments'
-  | 'userReferenceValues';
+  | 'userReferenceValues'
+  | 'automaticGoalHistory';
 /**
  * Collections added after the client's minimum supported RPC schema. A newer
  * client loading against an older deployed database must still read history:
@@ -15,7 +16,10 @@ type Table =
  * supabase/migrations/20261120003439_equipment_persistence.sql), which is
  * treated as an empty collection (the dataset schema defaults them to []).
  */
-const OPTIONAL_TABLES: ReadonlySet<Table> = new Set(['userReferenceValues']);
+const OPTIONAL_TABLES: ReadonlySet<Table> = new Set([
+  'userReferenceValues',
+  'automaticGoalHistory',
+]);
 export async function loadConsistent(source: {
   version(): Promise<number>;
   page(table: Table, offset: number, limit: number): Promise<unknown[]>;
@@ -51,6 +55,7 @@ export async function loadConsistent(source: {
       equipment,
       equipmentAssignments,
       userReferenceValues,
+      automaticGoalHistory,
     ] = await Promise.all([
       read('sessions'),
       read('shots'),
@@ -59,6 +64,7 @@ export async function loadConsistent(source: {
       read('equipment'),
       read('equipmentAssignments'),
       read('userReferenceValues'),
+      read('automaticGoalHistory'),
     ]);
     const after = await source.version();
     if (version === after)
@@ -71,6 +77,7 @@ export async function loadConsistent(source: {
         equipment,
         equipmentAssignments,
         userReferenceValues,
+        automaticGoalHistory,
       });
   }
   throw new Error(

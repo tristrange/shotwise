@@ -164,6 +164,7 @@ export function syntheticDataset(): Dataset {
     events: [],
     equipment: [],
     equipmentAssignments: [],
+    automaticGoalHistory: [],
     userReferenceValues: CLUB_SPECS.filter((c) => c.reference !== undefined).map((c) => ({
       id: fixtureId(),
       club: c.club,

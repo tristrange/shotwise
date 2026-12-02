@@ -1,12 +1,17 @@
 import { z } from 'zod';
-import { datasetSchema, parsedShotSchema, type Dataset } from './model';
+import {
+  automaticGoalEventSchema,
+  datasetSchema,
+  parsedShotSchema,
+  type Dataset,
+} from './model';
 import { fromBase64, PARSER_VERSION, parseCsv } from './csv';
 
 export function serializeBackup(dataset: Dataset): string {
   return JSON.stringify(
     {
       format: 'shotwise',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       dataset,
     },
@@ -23,34 +28,47 @@ export async function parseBackup(text: string): Promise<Dataset> {
   } catch {
     throw new Error('This file is not valid JSON. Choose a Shotwise backup.');
   }
-  // v2 requires the equipment collections; a legacy v1 envelope maps them to empty.
+  // V3 requires the ledger. Legacy v1 and v2 backups receive an empty ledger.
   const current = z
     .object({
       format: z.literal('shotwise'),
-      version: z.literal(2),
-      dataset: datasetSchema,
+      version: z.literal(3),
+      dataset: datasetSchema.extend({
+        automaticGoalHistory: z.array(automaticGoalEventSchema),
+      }),
     })
     .safeParse(value);
   let data: Dataset;
   if (current.success) {
     data = current.data.dataset;
   } else {
-    const legacy = z
+    const v2 = z
       .object({
         format: z.literal('shotwise'),
-        version: z.literal(1),
-        dataset: datasetSchema
-          .omit({ equipment: true, equipmentAssignments: true })
-          .strict(),
+        version: z.literal(2),
+        dataset: datasetSchema.omit({ automaticGoalHistory: true }),
       })
       .safeParse(value);
-    if (!legacy.success)
-      throw new Error('Unsupported backup version or invalid Shotwise data.');
-    data = {
-      ...legacy.data.dataset,
-      equipment: [],
-      equipmentAssignments: [],
-    };
+    if (v2.success) {
+      data = { ...v2.data.dataset, automaticGoalHistory: [] };
+    } else {
+      const legacy = z
+        .object({
+          format: z.literal('shotwise'),
+          version: z.literal(1),
+          dataset: datasetSchema
+            .omit({ equipment: true, equipmentAssignments: true })
+            .strict(),
+        })
+        .safeParse(value);
+      if (!legacy.success)
+        throw new Error('Unsupported backup version or invalid Shotwise data.');
+      data = {
+        ...legacy.data.dataset,
+        equipment: [],
+        equipmentAssignments: [],
+      };
+    }
   }
   for (const rows of [
     data.sessions,
@@ -76,9 +94,89 @@ export async function parseBackup(text: string): Promise<Dataset> {
     ).size !== data.userReferenceValues.length
   )
     throw new Error('Backup contains duplicate club reference values.');
+  const goalKeys = new Set<string>();
+  for (const event of data.automaticGoalHistory) {
+    const key = JSON.stringify([event.club, event.equipmentId, event.revision]);
+    if (goalKeys.has(key))
+      throw new Error('Backup contains duplicate automatic goal revisions.');
+    goalKeys.add(key);
+  }
   const sessions = new Set(data.sessions.map((s) => s.id));
   const shots = new Map(data.shots.map((s) => [s.id, s]));
   const equipment = new Set(data.equipment.map((e) => e.id));
+  const goalSeries = new Map<string, typeof data.automaticGoalHistory>();
+  for (const event of data.automaticGoalHistory) {
+    const key = JSON.stringify([event.club, event.equipmentId]);
+    const events = goalSeries.get(key) ?? [];
+    events.push(event);
+    goalSeries.set(key, events);
+    if (
+      (event.equipmentId !== null && !equipment.has(event.equipmentId)) ||
+      event.evidence.some(
+        (visit) =>
+          !sessions.has(visit.sessionId) ||
+          visit.shotIds.some(
+            (id) => shots.get(id)?.sessionId !== visit.sessionId,
+          ),
+      )
+    )
+      throw new Error('Backup has broken automatic goal references.');
+  }
+  for (const events of goalSeries.values()) {
+    events.sort((a, b) => a.revision - b.revision);
+    const usedVisits = new Set<string>();
+    for (let index = 0; index < events.length; index++) {
+      const event = events[index]!;
+      const previous = events[index - 1];
+      const later = (
+        visit: { date: string; time: string | null },
+        boundary: { date: string; time: string | null },
+      ) =>
+        visit.date > boundary.date ||
+        (visit.date === boundary.date &&
+          visit.time !== null &&
+          boundary.time !== null &&
+          visit.time > boundary.time);
+      if (
+        event.revision !== index + 1 ||
+        (!previous && event.reason !== 'initial')
+      )
+        throw new Error('Backup has an invalid automatic goal revision.');
+      if (previous) {
+        const sameBoundary =
+          JSON.stringify(event.boundary) === JSON.stringify(previous.boundary);
+        const laterBoundary =
+          later(event.boundary, previous.boundary) ||
+          (event.boundary.date === previous.boundary.date &&
+            event.boundary.time === null &&
+            previous.boundary.time !== null);
+        const established =
+          event.reason === 'established' &&
+          previous.status === 'provisional' &&
+          event.status === 'established' &&
+          event.valueM === previous.valueM;
+        const sortedP80 = event.evidence
+          .map((visit) => visit.p80)
+          .sort((a, b) => a - b);
+        const median = sortedP80[1];
+        const increase =
+          event.reason === 'increase' &&
+          previous.status === 'established' &&
+          event.status === 'established' &&
+          median !== undefined &&
+          median >= previous.valueM + Math.max(3, previous.valueM * 0.03) &&
+          event.valueM === Math.round(median) &&
+          event.evidence.every(
+            (visit) =>
+              !usedVisits.has(visit.sessionId.toLowerCase()) &&
+              later(visit, previous.boundary),
+          );
+        if ((!sameBoundary && !laterBoundary) || (!established && !increase))
+          throw new Error('Backup has an invalid automatic goal transition.');
+      }
+      for (const visit of event.evidence) usedVisits.add(visit.sessionId.toLowerCase());
+    }
+  }
   if (
     data.imports.length !== sessions.size ||
     new Set(data.imports.map((i) => i.sessionId)).size !== sessions.size

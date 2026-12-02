@@ -116,7 +116,11 @@ it('rejects case variants of the same shot in one equipment preview', () => {
 describe('portable private backups', () => {
   it('accepts unchanged raw cells whose keys were reordered by PostgreSQL jsonb', async () => {
     const session = makeSession();
-    const preview = await parseCsv(new TextEncoder().encode(csvFixture([{}])));
+    const preview = await parseCsv(
+      new TextEncoder().encode(
+        csvFixture([{}]),
+      ),
+    );
     const source = preview.shots[0];
     if (!source) throw new Error('Missing fixture shot');
     const shot = makeShot({
@@ -133,6 +137,7 @@ describe('portable private backups', () => {
       equipment: [],
       equipmentAssignments: [],
       userReferenceValues: [],
+      automaticGoalHistory: [],
     };
     expect((await parseBackup(serializeBackup(data))).shots[0]?.id).toBe(
       shot.id,
@@ -151,6 +156,7 @@ describe('portable private backups', () => {
       equipment: [],
       equipmentAssignments: [],
       userReferenceValues: [],
+      automaticGoalHistory: [],
     };
     const restored = await parseBackup(serializeBackup(dataset));
     expect(restored.shots[0]?.id).toBe(shot.id);
@@ -172,6 +178,7 @@ describe('portable private backups', () => {
           equipment: [],
           equipmentAssignments: [],
           userReferenceValues: [],
+          automaticGoalHistory: [],
         }),
       ),
     ).rejects.toThrow();
@@ -179,20 +186,23 @@ describe('portable private backups', () => {
 });
 
 describe('equipment backups', () => {
-  async function baseDataset(): Promise<{
+  async function baseDataset(count = 1): Promise<{
     dataset: Dataset;
     shot: Dataset['shots'][number];
   }> {
     const session = makeSession();
-    const preview = await parseCsv(new TextEncoder().encode(csvFixture([{}])));
+    const preview = await parseCsv(new TextEncoder().encode(csvFixture(Array.from({ length: count }, () => ({})))));
     const source = preview.shots[0];
     if (!source) throw new Error('Missing fixture shot');
-    const shot = makeShot({ ...source, sessionId: session.id });
+    const shots = preview.shots.map((row) =>
+      makeShot({ ...row, sessionId: session.id }),
+    );
+    const shot = shots[0]!;
     return {
       dataset: {
         version: 1,
         sessions: [session],
-        shots: [shot],
+        shots,
         imports: [
           { id: crypto.randomUUID(), sessionId: session.id, ...preview },
         ],
@@ -200,6 +210,7 @@ describe('equipment backups', () => {
         equipment: [],
         equipmentAssignments: [],
         userReferenceValues: [],
+        automaticGoalHistory: [],
       },
       shot,
     };
@@ -217,10 +228,46 @@ describe('equipment backups', () => {
       equipment: [club],
       equipmentAssignments: [assignment],
     });
-    expect(JSON.parse(text).version).toBe(2);
+    expect(JSON.parse(text).version).toBe(3);
     const restored = await parseBackup(text);
     expect(restored.equipment).toEqual([club]);
     expect(restored.equipmentAssignments).toEqual([assignment]);
+  });
+  it('preserves automatic goal history in v3 and accepts legacy v2', async () => {
+    const { dataset } = await baseDataset(10);
+    const session = dataset.sessions[0]!;
+    const event = {
+      club: '7i',
+      equipmentId: null,
+      revision: 1,
+      valueM: 120,
+      reason: 'initial' as const,
+      status: 'provisional' as const,
+      recordedOn: session.date,
+      formulaVersion: 'adaptive-1' as const,
+      boundary: { date: session.date, time: session.time },
+      evidence: [
+        {
+          sessionId: session.id,
+          shotIds: dataset.shots.map((shot) => shot.id),
+          date: session.date,
+          time: session.time,
+          n: 10,
+          p80: 110,
+        },
+      ],
+    };
+    const text = serializeBackup({ ...dataset, automaticGoalHistory: [event] });
+    expect((await parseBackup(text)).automaticGoalHistory).toEqual([event]);
+    const v2 = { format: 'shotwise', version: 2, dataset: { ...dataset } };
+    expect(
+      (await parseBackup(JSON.stringify(v2))).automaticGoalHistory,
+    ).toEqual([]);
+    const v3 = JSON.parse(text);
+    delete v3.dataset.automaticGoalHistory;
+    await expect(parseBackup(JSON.stringify(v3))).rejects.toThrow(
+      'Unsupported backup version',
+    );
   });
   it('maps legacy v1 envelopes to empty equipment collections', async () => {
     const { dataset } = await baseDataset();
@@ -271,6 +318,7 @@ describe('equipment backups', () => {
       equipment: [club, { ...club }],
       equipmentAssignments: [],
       userReferenceValues: [],
+      automaticGoalHistory: [],
     });
     await expect(parseBackup(duplicate)).rejects.toThrow('duplicate');
     const orphanEquipment = serializeBackup({
@@ -357,8 +405,11 @@ describe('repository error mapping', () => {
         equipment: [],
         equipmentAssignments: [],
         userReferenceValues: [],
+        automaticGoalHistory: [],
       }),
-    ).rejects.toThrow('Restore timed out before saving. Keep your backup file and retry.');
+    ).rejects.toThrow(
+      'Restore timed out before saving. Keep your backup file and retry.',
+    );
     await expect(repo.load()).rejects.toThrow(
       'Shotwise timed out waiting for the server. Try again.',
     );

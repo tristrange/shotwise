@@ -24,7 +24,8 @@ import {
 } from 'lucide-react';
 import type { Session as AuthSession } from '@supabase/supabase-js';
 import { backend } from './data/repository';
-import { emptyDataset, idSchema, type Dataset } from './domain/model';
+import { reconcileGoals } from './data/reconcileGoals';
+import { emptyDataset, idSchema, localToday, type Dataset } from './domain/model';
 import { parseBackup, serializeBackup } from './domain/backup';
 import { Analysis } from './components/Analysis';
 import { Sessions } from './components/Sessions';
@@ -224,14 +225,19 @@ export default function App() {
   useScrollReveal(`${page}:${data.sessions.length}:${data.shots.length}`);
   const identity = useRef<string | null>(null);
   const generation = useRef(0);
+  const [goalsPending, setGoalsPending] = useState(false);
   const refresh = useCallback(async () => {
     if (backend.kind !== 'configured' || !identity.current) return;
     const user = identity.current;
     const request = ++generation.current;
     try {
       const result = await backend.repository.load();
-      if (identity.current === user && generation.current === request) {
-        setData(result);
+      const isCurrent = () => identity.current === user && generation.current === request;
+      if (!isCurrent()) return;
+      const goals = await reconcileGoals(backend.repository, result, user, localToday(), isCurrent);
+      if (isCurrent()) {
+        setData(goals.data);
+        setGoalsPending(goals.pending);
         setError('');
         setLoading(false);
       }
@@ -257,6 +263,7 @@ export default function App() {
         identity.current = user;
         generation.current++;
         setData(emptyDataset);
+        setGoalsPending(false);
         setAnalysisSettings(initialAnalysisSettings);
         setSession(next);
         if (user) void Promise.resolve().then(refresh);
@@ -453,6 +460,12 @@ export default function App() {
               <p role="alert">{error}</p>
               <button onClick={() => void refresh()}>Try again</button>
             </div>
+          )}
+          {goalsPending && !loading && !error && (
+            <p className="panel" role="status">
+              Your sessions are available. Automatic carry goals are waiting to sync.{' '}
+              <button onClick={() => void refresh()}>Retry goal sync</button>
+            </p>
           )}
           {loading && !error && (
             <div className="panel">Loading your sessions…</div>

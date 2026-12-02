@@ -287,8 +287,8 @@ test('toggles automatic mishits across stats without changing reviews', async ({
     allowSameDay: false,
     preview: await parseCsv(new TextEncoder().encode(csvFixture(rows))),
   });
-  const original = await account.repository.load();
   await login(page, account);
+  const original = await account.repository.load();
   const clubs = page.getByRole('list', { name: 'Your clubs' });
   const driver = clubs
     .getByRole('listitem')
@@ -1825,8 +1825,8 @@ test('explains unusual iron shots and keeps review decisions explicit and revers
       ),
     ),
   });
-  const before = await account.repository.load();
   await login(page, account);
+  const before = await account.repository.load();
   await nav(page, 'Review');
   const focused = page.getByRole('region', {
     name: 'Focused shot',
@@ -2149,6 +2149,43 @@ test('keeps the focused draft through busy, failure and retry states', async ({
   await undo.click();
   await expect(row(22)).toContainText('unknown · uncertain · included');
   await expect(current).toContainText('Row 22 · Shot #22');
+});
+
+test('a saved CSV survives a goal-sync failure and retry uses its original shots', async ({
+  page, account,
+}, testInfo) => {
+  await login(page, account);
+  await nav(page, testInfo.project.name === 'phone-webkit' ? 'Sessions' : 'Sessions & import');
+  const endpoint = '**/rest/v1/rpc/append_automatic_goals';
+  await page.route(endpoint, route => route.fulfill({
+    status: 503,
+    contentType: 'application/json',
+    body: JSON.stringify({ message: 'Temporary outage' }),
+  }));
+  const rows = Array.from({ length: 25 }, (_, i) => ({
+    Club: '7i',
+    'Flat Carry Dist. Premium (m)': String(137 + i % 4),
+    'Flat Carry Dist. Range (m)': String(130 + i % 4),
+    'Ball Speed (kph)': '160',
+  }));
+  await page.getByLabel('Choose CSV files').setInputFiles({
+    name: `shots_${localToday()}.csv`,
+    mimeType: 'text/csv',
+    buffer: Buffer.from(csvFixture(rows)),
+  });
+  await page.getByRole('button', { name: 'Import valid files' }).click();
+  await expect(page.getByText('Imported successfully.', { exact: true })).toBeVisible();
+  const retry = page.getByRole('button', { name: 'Retry goal sync' });
+  await expect(retry).toBeVisible();
+  const saved = await account.repository.load();
+  expect(saved.automaticGoalHistory).toHaveLength(0);
+  expect(saved.imports).toHaveLength(1);
+  await page.unroute(endpoint);
+  await retry.click();
+  await expect(retry).toBeHidden();
+  const retried = await account.repository.load();
+  expect(retried.imports).toEqual(saved.imports);
+  expect(retried.automaticGoalHistory).toHaveLength(1);
 });
 
 test('imports, reviews, corrects, undoes and syncs without losing originals', async ({
@@ -3325,6 +3362,7 @@ test('previews, applies and exactly undoes a ten-row club correction without tou
   account,
 }, testInfo) => {
   const date = await seedClubCorrection(account);
+  await openCorrectionSession(page, account, testInfo);
   const before = await account.repository.load();
   const appliedIds = new Set(
     before.shots
@@ -3334,7 +3372,6 @@ test('previews, applies and exactly undoes a ten-row club correction without tou
       .map((shot) => shot.id),
   );
   expect(appliedIds.size).toBe(10);
-  await openCorrectionSession(page, account, testInfo);
 
   // Record writes issued by the page: preview and cancel must be read-only.
   let writes = 0;
@@ -3717,7 +3754,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await expect(gapMetric).toContainText('m');
   // No personal reference yet: the benchmark section says so instead of a bar.
   await expect(card).toContainText(
-    'No personal carry reference for 7i yet — add one below to benchmark this club',
+    'Add a custom carry reference below to compare measurements on this display basis',
   );
 
   // Optional external references: collapsed by default, link-out only, with
@@ -3761,31 +3798,31 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // rating breakdown — the disclosure points there instead of denying it.
   await expect(methodology).toContainText('ADR-0005');
 
-  // Normalized ratings (ADR-0005, ratings-2): the breakdown shows the overall
+  // Normalized ratings (ADR-0005, ratings-3): the breakdown shows the overall
   // composite and the four category bars; the ADR-0004 raw-metric within-bag
   // standings are removed.
   const rating = card.locator('.rating-breakdown');
   await expect(rating.locator('.rating-overall')).toContainText('Overall');
   await expect(rating.locator('.rating-row').first()).toContainText('Distance');
   await expect(rating.locator('.rating-row')).toHaveCount(4);
-  // No compatible reference: the distance row names it and links straight to
-  // this club's reference editor (?reference=edit), not just the profile.
-  await expect(rating.locator('.rating-row').first()).toContainText(
-    'no compatible distance reference',
-  );
-  await expect(
-    rating.getByRole('link', { name: 'set a personal reference' }),
-  ).toHaveAttribute('href', '#clubs/7i?reference=edit');
+  // Signing in backfills eligible history without another import.
+  const distanceRow = rating.locator('.rating-row').first();
+  await expect(distanceRow).toContainText('automatic goal');
+  await expect(distanceRow).toContainText('partial calibration overlap');
+  const beforeOverride = await distanceRow.innerText();
   await expect(scores).not.toContainText('clubs in your bag');
   const ratingMethodology = rating.locator('details');
   await ratingMethodology.locator('summary').click();
-  await expect(ratingMethodology).toContainText('ratings-2');
+  await expect(ratingMethodology).toContainText('ratings-3');
 
   // Personal reference (user-entered): add with validation, persist, edit.
   const personal = card.locator('.personal-reference');
-  await expect(personal).toContainText('No personal reference for 7i yet');
+  await expect(personal).toContainText('Automatic carry goal');
+  await personal.getByText('Automatic goal history', { exact: true }).click();
+  await expect(personal).toContainText('Initial P90');
+  await expect(personal).toContainText('equipment unverified');
   await personal
-    .getByRole('button', { name: 'Add personal reference' })
+    .getByRole('button', { name: 'Set custom carry goal' })
     .click();
   await personal.getByLabel(/Value \(m\)/).fill('0');
   await personal.getByRole('button', { name: 'Save' }).click();
@@ -3798,12 +3835,20 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await expect(personal).toContainText(
     'Personal reference (user-entered): 142 m carry',
   );
+  await expect(distanceRow).toContainText('personal goal 142 m');
+  await personal.getByRole('button', { name: 'Return to automatic' }).click();
+  await expect(distanceRow).toHaveText(beforeOverride, { useInnerText: true });
+  await personal.getByRole('button', { name: 'Set custom carry goal' }).click();
+  await personal.getByLabel(/Value \(m\)/).fill('142');
+  await personal.getByLabel(/Note/).fill('Fitting session');
+  await personal.getByRole('button', { name: 'Save' }).click();
   await expect(personal).toContainText('Fitting session');
   await personal.getByRole('button', { name: 'Edit' }).click();
   await personal.getByLabel(/Value \(m\)/).fill('145');
   // Rating metadata is editable: type, statistic, recorded-on date and the
   // physical club the reference was measured with.
   await personal.getByLabel(/^Type/).selectOption('observed');
+  await personal.getByLabel(/^Basis/).selectOption('unknown');
   await personal.getByLabel(/^Statistic/).selectOption('p80');
   await personal.getByLabel(/Recorded on/).fill('2026-11-20');
   await personal.getByLabel(/^Equipment/).selectOption(fitted.id);
@@ -4464,7 +4509,7 @@ async function equipmentNamed(account: Account, name: string) {
   );
 }
 
-test('registers, edits and retires bag clubs with overlapping labels and round-trips through reload and v2 backup', async ({
+test('registers, edits and retires bag clubs with overlapping labels and round-trips through reload and backup', async ({
   page,
   account,
 }) => {
@@ -4577,7 +4622,7 @@ test('registers, edits and retires bag clubs with overlapping labels and round-t
     .click();
   const backupText = await readFile(await (await downloaded).path(), 'utf8');
   const dataset = await account.repository.load();
-  expect(JSON.parse(backupText).version).toBe(2);
+  expect(JSON.parse(backupText).version).toBe(3);
   const roundTrip = await parseBackup(backupText);
   expect(roundTrip.equipment).toEqual(dataset.equipment);
   expect(roundTrip.equipmentAssignments).toEqual(dataset.equipmentAssignments);

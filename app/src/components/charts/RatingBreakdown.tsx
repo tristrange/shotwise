@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   MIN_RATING_SAMPLES,
+  automaticGoalUnavailable,
   RATINGS_VERSION,
   RATING_BASIS,
   RATING_WEIGHTS,
@@ -19,9 +20,27 @@ type RatingReferenceType = NonNullable<
 >['type'];
 const REFERENCE_LABEL: Record<RatingReferenceType, string> = {
   'personal-goal': 'personal goal',
+  'automatic-goal': 'automatic goal',
   'historical-potential': 'historical personal potential',
   'external-benchmark': 'external benchmark',
 };
+
+const statisticLabels = {
+  ...REFERENCE_STATISTIC_LABEL,
+  p90: 'P90',
+  'median-visit-p80': 'median of three visit P80s',
+};
+
+export function automaticGoalDescription(automatic: ClubRating['distancePotential']['automatic']) {
+  if (!automatic.goal) return automaticGoalUnavailable(automatic);
+  const overlap = {
+    'self-referenced': 'self-referenced · provisional attainment',
+    partial: 'partial calibration overlap · provisional attainment',
+    independent: 'independent of calibration shots',
+  }[automatic.overlap];
+  const equipment = automatic.equipment === 'unverified' ? ' · equipment unverified' : '';
+  return `${automatic.goal.status} · ${overlap}${equipment}`;
+}
 
 const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const percent = new Intl.NumberFormat(undefined, { style: 'percent' });
@@ -46,7 +65,7 @@ function withheldReason(id: CategoryId, cat: CategoryRating): string | null {
     case 'distancePotential':
       return (cat as ClubRating['distancePotential']).p80 === null
         ? 'insufficient eligible carry measurements'
-        : 'no compatible distance reference';
+        : automaticGoalUnavailable((cat as ClubRating['distancePotential']).automatic).toLowerCase();
     case 'consistency':
       return 'insufficient eligible carry measurements';
     case 'directionalControl': {
@@ -67,6 +86,7 @@ function withheldReason(id: CategoryId, cat: CategoryRating): string | null {
 function withheldDetail(id: CategoryId, cat: CategoryRating): string | null {
   const reason = withheldReason(id, cat);
   if (!reason) return null;
+  if (id === 'distancePotential' && (cat as ClubRating['distancePotential']).p80 !== null) return reason;
   // A missing carry denominator is counted on the carry population (shown in
   // the consistency line of this help), not on the lateral sample count.
   if (
@@ -135,7 +155,8 @@ export function RatingBreakdown({
           P80 {decimal.format(d.p80)} m
           {d.reference
             ? ` vs ${REFERENCE_LABEL[d.reference.type]} ${decimal.format(d.reference.valueM)} m`
-            : ' · no compatible distance reference'}
+            : ` · ${automaticGoalUnavailable(d.automatic).toLowerCase()}`}
+          {d.reference?.type === 'automatic-goal' && ` · ${automaticGoalDescription(d.automatic)}`}
         </>
       ) : (
         withheldReason('distancePotential', d)
@@ -189,7 +210,7 @@ export function RatingBreakdown({
             Ratings use the fixed {RATING_BASIS} rating basis ({RATINGS_VERSION}) — changing
             the display basis never changes them.
           </p>
-          <p>Distance — {meta(d)}{d.reference && <> · reference: {REFERENCE_LABEL[d.reference.type]} {decimal.format(d.reference.valueM)} m{d.reference.statistic && d.reference.statistic !== 'other' ? ` (${REFERENCE_STATISTIC_LABEL[d.reference.statistic]})` : ''}{d.reference.match === 'family' ? ' · family-level basis' : ''}{d.reference.recordedOn ? ` · recorded ${d.reference.recordedOn}` : ''}</>}{!d.reference && d.p80 !== null && <> · no compatible reference</>}{withheldDetail('distancePotential', d) && <> · withheld: {withheldDetail('distancePotential', d)}</>}</p>
+          <p>Distance — {meta(d)}{d.reference && <> · reference: {REFERENCE_LABEL[d.reference.type]} {decimal.format(d.reference.valueM)} m{d.reference.statistic && d.reference.statistic !== 'other' ? ` (${statisticLabels[d.reference.statistic]})` : ''}{d.reference.match === 'family' ? ' · family-level basis' : ''}{d.reference.recordedOn ? ` · recorded ${d.reference.recordedOn}` : ''}</>}{!d.reference && d.p80 !== null && <> · no compatible reference</>}{withheldDetail('distancePotential', d) && <> · withheld: {withheldDetail('distancePotential', d)}</>}</p>
           <p>Consistency — {meta(c)}{withheldDetail('consistency', c) && <> · withheld: {withheldDetail('consistency', c)}</>}</p>
           <p>
             Direction — {meta(dir)}
@@ -237,7 +258,7 @@ export function RatingBreakdown({
           distance {RATING_WEIGHTS.distancePotential * 100}%, consistency{' '}
           {RATING_WEIGHTS.consistency * 100}%, direction {RATING_WEIGHTS.directionalControl * 100}%,
           reliability {RATING_WEIGHTS.reliability * 100}%. Distance = min(100, 100 × P80 ÷ reference);
-          consistency and direction use provisional role-based anchors on relative spread; reliability =
+          consistency uses a logarithmic curve with provisional role-based anchors, direction uses provisional role-based anchors on relative spread; reliability =
           100 × (1 − mishit share). Computed on the fixed {RATING_BASIS} rating basis — changing the
           display basis never changes ratings or classification. Range-ball and premium measurements
           are never pooled. Anchors are provisional product constants, not population benchmarks.

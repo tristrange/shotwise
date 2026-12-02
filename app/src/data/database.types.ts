@@ -246,6 +246,7 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      append_automatic_goals: { Args: { p_expected_version: number; p_events: Json; p_expected_owner: string }; Returns: undefined };
       apply_reviews: { Args: { p_changes: Json }; Returns: undefined };
       assign_equipment: { Args: { p_preview: Json }; Returns: undefined };
       commit_import: { Args: { p_input: Json }; Returns: Json };
