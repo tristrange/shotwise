@@ -428,13 +428,15 @@ function PersonalReference({
           <ul>
             {history.map(event => {
               const physical = equipment.find(item => item.id === event.equipmentId);
-              const reason = { initial: 'Initial P90', established: 'Evidence established', increase: 'Sustained increase', recalibration: 'Evidence-quality recalibration' }[event.reason];
+              const reason = { initial: 'Initial P90', established: 'Evidence established', increase: 'Sustained increase', recalibration: 'Evidence-quality recalibration', constraint: 'Ordering constraint' }[event.reason];
               const carries = event.evidence.reduce((total, visit) => total + visit.n, 0);
               return (
                 <li key={`${event.equipmentId}:${event.revision}`}>
                   {event.recordedOn} · {reason} · {event.valueM} m · {carries} carries across{' '}
                   {event.evidence.length} {event.evidence.length === 1 ? 'visit' : 'visits'}
                   {' · '}{physical ? equipmentDisplayName(physical) : 'equipment unverified'}
+                  {event.unconstrainedValueM !== undefined &&
+                    ` · independent estimate ${event.unconstrainedValueM} m preserved`}
                   {isConventionalWedge(event.club) && ' · inactive (conventional wedge)'}
                 </li>
               );

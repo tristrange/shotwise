@@ -259,7 +259,12 @@ export const automaticGoalEventSchema = z
     valueM: z.number().finite().int().positive(),
     // 'recalibration' (ADR-0007 §1): an explicit evidence-quality correction of
     // an established goal — the only reason whose value may decrease.
-    reason: z.enum(['initial', 'established', 'increase', 'recalibration']),
+    // 'constraint' (ADR-0007 §2): an explicit ordering-driven adjustment that
+    // raises an established goal to satisfy the iron-chain monotonicity; the
+    // independent estimate is preserved in unconstrainedValueM.
+    reason: z.enum(['initial', 'established', 'increase', 'recalibration', 'constraint']),
+    /** Present when a constraint adjustment changed the independently estimated value. */
+    unconstrainedValueM: z.number().int().positive().optional(),
     status: z.enum(['provisional', 'established']),
     recordedOn: dateSchema,
     formulaVersion: z.literal('adaptive-1'),
@@ -307,6 +312,7 @@ export const automaticGoalEventSchema = z
       (status === 'established' &&
         reason !== 'increase' &&
         reason !== 'recalibration' &&
+        reason !== 'constraint' &&
         (evidence.length < 2 || total < 20)) ||
       (reason === 'increase' &&
         (evidence.length !== 3 || evidence.some((visit) => visit.n < 10)));
