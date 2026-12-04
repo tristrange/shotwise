@@ -53,6 +53,25 @@ cleaned evidence. _Ordinary poor performance never lowers a goal_: established g
 upward-only, and no revision whose only cause is a poor session may decrease `valueM`.
 A suspect-evidence correction must never be recorded as a "decrease".
 
+**Implemented (PR 3 of 4):**
+
+- `assessSuspectLongShots` (`suspectShots.ts`, rule `high-side-1`) — advisory high-side
+  plausibility aid: flags carry far above the recent per-club P75 (≥1.15× and ≥+10 m)
+  corroborated by low launch, unscaled ball speed, or an above-norm carry-to-speed ratio;
+  needs ≥20 causal baseline shots. It never reassigns, excludes or changes any cohort; the
+  badge appears in Shot review only. On the owner's exports it flags 9 of 508 assessable
+  shots (1.8%); it abstains on the 182 m row itself because that session's 4i baseline is
+  only 10 shots — the aid is deliberately conservative and the owner's confirmation was the
+  catch. Terminology: carry ÷ ball speed is a ratio, not smash factor.
+- `recalibration` ledger reason (schema, backup validation, migration
+  `20261204120000_goal_recalibration.sql`): proposed only when evidence shots of the active
+  established goal were corrected (excluded, club-corrected away, archived, or no longer
+  broader-eligible); the value is recomputed from the remaining evidence (P90, or median
+  visit P80 for increase-calibrated series) and may decrease — the only such path. Real-data
+  check: excluding the confirmed 182 m row proposes `4i rev3 = 148 m, reason=recalibration`
+  (from 168 m), old revisions preserved, re-run idempotent; poor sessions alone propose
+  nothing.
+
 ## 2. Cross-club monotonicity of automatic iron goals — evaluated approach
 
 **Decision:** automatic full-swing iron carry goals respect

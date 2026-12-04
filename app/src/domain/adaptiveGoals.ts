@@ -100,6 +100,7 @@ export function proposeAutomaticGoals(
     [...sessions.values()],
     'premium-flat',
   );
+  const shotById = new Map(data.shots.map((s) => [s.id, s]));
   const seriesByClub = new Map<string, Map<string | null, Series>>();
   for (const shot of eligibleShots) {
     const session = sessions.get(shot.sessionId);
@@ -185,6 +186,90 @@ export function proposeAutomaticGoals(
         continue;
       }
       if (active.status !== 'established') continue;
+      // ADR-0007 §1: evidence-quality recalibration. If any shot in the active
+      // event's evidence has since been corrected (excluded by review, club
+      // corrected away, session archived, or no longer broader-eligible),
+      // recompute the goal from the remaining evidence. This is the ONLY path
+      // that can lower an established goal — ordinary poor performance never
+      // triggers it, and the reason is recorded explicitly in the ledger.
+      const corrected = new Set<string>();
+      for (const entry of active.evidence)
+        for (const id of entry.shotIds) {
+          const s = shotById.get(id);
+          if (!s) {
+            corrected.add(id);
+            continue;
+          }
+          const sess = sessions.get(s.sessionId);
+          const r = resolved.get(id);
+          if (
+            !sess ||
+            s.review.exclusion.kind !== 'included' ||
+            !r ||
+            !recapCohorts.broader(r) ||
+            resolvedClub(r) !== series.club
+          )
+            corrected.add(id);
+        }
+      if (corrected.size) {
+        const remaining = active.evidence
+          .map((entry) => {
+            const shotIds = entry.shotIds.filter((id) => !corrected.has(id));
+            const visitCarries = shotIds.flatMap((id) => {
+              const v = shotById.get(id)?.measurements[
+                BASES['premium-flat'].carry
+              ];
+              return v != null && Number.isFinite(v) && v > 0 ? [v] : [];
+            });
+            return {
+              ...entry,
+              shotIds,
+              n: shotIds.length,
+              p80: quantile(visitCarries, 0.8),
+            };
+          })
+          .filter(
+            (entry): entry is typeof entry & { p80: number } =>
+              entry.n > 0 && entry.p80 !== null,
+          );
+        const calibration = [...history].reverse().find(
+          (event) => event.reason === 'initial' || event.reason === 'increase',
+        )!;
+        let valueM: number | null = null;
+        if (calibration.reason === 'increase') {
+          const visits = remaining.filter((entry) => entry.n >= 10);
+          if (visits.length === 3)
+            valueM = Math.round(quantile(visits.map((entry) => entry.p80!), 0.5)!);
+        } else {
+          const allCarries = remaining.flatMap((entry) =>
+            entry.shotIds.flatMap((id) => [
+              shotById.get(id)!.measurements[BASES['premium-flat'].carry]!,
+            ]),
+          );
+          if (allCarries.length >= 10)
+            valueM = Math.max(1, Math.round(quantile(allCarries, 0.9)!));
+        }
+        if (valueM !== null) {
+          proposals.push({
+            ...active,
+            revision: active.revision + 1,
+            valueM,
+            reason: 'recalibration',
+            status: 'established',
+            recordedOn: today,
+            boundary: laterBoundary(
+              latestBoundary(
+                remaining.map((entry) => ({ date: entry.date, time: entry.time })),
+              ),
+              active.boundary,
+            ),
+            evidence: remaining,
+          });
+          continue;
+        }
+        // Recalibration withheld (insufficient remaining evidence): keep the
+        // active goal, but do not block the normal increase path below.
+      }
       const consumed = new Set(
         history.flatMap((event) =>
           event.evidence.map((entry) => entry.sessionId),
@@ -303,7 +388,7 @@ export function automaticGoalForShots(
   if (!goal) return { goal: null, reason: 'no-goal' };
   const calibration = [...history]
     .reverse()
-    .find((event) => event.reason !== 'established')!;
+    .find((event) => event.reason === 'initial' || event.reason === 'increase')!;
   const calibrationIds = new Set(
     calibration.evidence.flatMap((visit) => visit.shotIds),
   );
@@ -339,7 +424,9 @@ export function historicalAutomaticGoal(
   const equipmentId =
     identity.kind === 'verified' ? identity.equipmentId : null;
   const history = data.automaticGoalHistory
-    .filter(event => event.club === club && event.equipmentId === equipmentId && event.reason !== 'established')
+    // initial/increase set the target; recalibration (ADR-0007 §1) is also
+    // value-changing, so historical visits after a correction resolve against it.
+    .filter(event => event.club === club && event.equipmentId === equipmentId && (event.reason === 'initial' || event.reason === 'increase' || event.reason === 'recalibration'))
     .sort((a, b) => a.revision - b.revision);
   // A later date correction cannot make the visit outlive its own decision.
   const triggerIndex = history.findIndex(event =>

@@ -428,7 +428,7 @@ function PersonalReference({
           <ul>
             {history.map(event => {
               const physical = equipment.find(item => item.id === event.equipmentId);
-              const reason = { initial: 'Initial P90', established: 'Evidence established', increase: 'Sustained increase' }[event.reason];
+              const reason = { initial: 'Initial P90', established: 'Evidence established', increase: 'Sustained increase', recalibration: 'Evidence-quality recalibration' }[event.reason];
               const carries = event.evidence.reduce((total, visit) => total + visit.n, 0);
               return (
                 <li key={`${event.equipmentId}:${event.revision}`}>

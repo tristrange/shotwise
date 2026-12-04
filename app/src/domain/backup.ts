@@ -171,7 +171,16 @@ export async function parseBackup(text: string): Promise<Dataset> {
               !usedVisits.has(visit.sessionId.toLowerCase()) &&
               later(visit, previous.boundary),
           );
-        if ((!sameBoundary && !laterBoundary) || (!established && !increase))
+        // ADR-0007 §1: recalibration is an explicit evidence-quality correction
+        // of an established goal; its value may move in either direction.
+        const recalibration =
+          event.reason === 'recalibration' &&
+          previous.status === 'established' &&
+          event.status === 'established';
+        if (
+          (!sameBoundary && !laterBoundary) ||
+          (!established && !increase && !recalibration)
+        )
           throw new Error('Backup has an invalid automatic goal transition.');
       }
       for (const visit of event.evidence) usedVisits.add(visit.sessionId.toLowerCase());
