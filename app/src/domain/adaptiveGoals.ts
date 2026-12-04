@@ -265,8 +265,10 @@ export function proposeAutomaticGoals(
             ),
             evidence: remaining,
           });
+          continue;
         }
-        continue;
+        // Recalibration withheld (insufficient remaining evidence): keep the
+        // active goal, but do not block the normal increase path below.
       }
       const consumed = new Set(
         history.flatMap((event) =>
@@ -422,7 +424,9 @@ export function historicalAutomaticGoal(
   const equipmentId =
     identity.kind === 'verified' ? identity.equipmentId : null;
   const history = data.automaticGoalHistory
-    .filter(event => event.club === club && event.equipmentId === equipmentId && (event.reason === 'initial' || event.reason === 'increase'))
+    // initial/increase set the target; recalibration (ADR-0007 §1) is also
+    // value-changing, so historical visits after a correction resolve against it.
+    .filter(event => event.club === club && event.equipmentId === equipmentId && (event.reason === 'initial' || event.reason === 'increase' || event.reason === 'recalibration'))
     .sort((a, b) => a.revision - b.revision);
   // A later date correction cannot make the visit outlive its own decision.
   const triggerIndex = history.findIndex(event =>
