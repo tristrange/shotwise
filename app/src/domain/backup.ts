@@ -165,7 +165,11 @@ export async function parseBackup(text: string): Promise<Dataset> {
           event.status === 'established' &&
           median !== undefined &&
           median >= previous.valueM + Math.max(3, previous.valueM * 0.03) &&
-          event.valueM === Math.round(median) &&
+          // ADR-0007 §2: a chain-clamped increase keeps the raw median in
+          // unconstrainedValueM and may record a lower clamped valueM.
+          (event.valueM === Math.round(median) ||
+            (event.unconstrainedValueM === Math.round(median) &&
+              event.valueM <= event.unconstrainedValueM)) &&
           event.evidence.every(
             (visit) =>
               !usedVisits.has(visit.sessionId.toLowerCase()) &&

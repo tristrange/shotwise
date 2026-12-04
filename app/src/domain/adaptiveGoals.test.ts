@@ -583,3 +583,86 @@ describe('monotonic iron-chain constraints (ADR-0007 §2)', () => {
     expect(data.automaticGoalHistory.filter((h) => h.club === '8i').at(-1)!.valueM).toBe(110);
   });
 });
+
+describe('monotonic constraint review fixes (PR #115)', () => {
+  function oneVisitClub(data: Dataset, club: string, date: string, value: number, count: number) {
+    const session = makeSession({ date });
+    data.sessions.push(session);
+    for (let i = 0; i < count; i++)
+      data.shots.push(
+        makeShot({
+          sessionId: session.id,
+          rowIndex: i + 1,
+          recordedClub: club,
+          measurements: { flatCarryPremium: value },
+          review: { intent: 'full', contact: 'typical' },
+        }),
+      );
+  }
+
+  it('never constraint-repairs provisional (not yet established) goals', () => {
+    const data = dataset();
+    oneVisitClub(data, '9i', '2026-01-01', 107, 12); // single visit -> provisional
+    oneVisitClub(data, '8i', '2026-01-01', 102, 12); // single visit -> provisional
+    const events = accept(data);
+    // Both initials are provisional; no constraint event may promote them.
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+    expect(events.every((e) => e.status === 'provisional')).toBe(true);
+  });
+
+  it('keeps reason increase on a chain-clamped increase and preserves the raw estimate', () => {
+    const data = dataset();
+    // Established goals: 9i=100, 8i=102, 7i=113 (two visits each).
+    for (const [club, value] of [['9i', 100], ['8i', 102], ['7i', 113]] as const) {
+      oneVisitClub(data, club, '2026-01-01', value, 12);
+      oneVisitClub(data, club, '2026-01-02', value, 12);
+    }
+    accept(data);
+    // Three qualifying 8i visits at 130/131/132: raw increase median = 131,
+    // clamped by the 7i upper bound 113 -> reason stays 'increase'.
+    oneVisitClub(data, '8i', '2026-01-03', 130, 10);
+    oneVisitClub(data, '8i', '2026-01-04', 131, 10);
+    oneVisitClub(data, '8i', '2026-01-05', 132, 10);
+    accept(data);
+    const last = data.automaticGoalHistory.filter((h) => h.club === '8i').at(-1)!;
+    expect(last).toMatchObject({
+      reason: 'increase',
+      valueM: 113,
+      unconstrainedValueM: 131,
+    });
+    // Calibration provenance is still found (last initial/increase for 8i).
+    const shots = data.shots.filter((s) => s.recordedClub === '8i');
+    const resolution = automaticGoalForShots(data, '8i', shots);
+    expect(resolution.goal!.valueM).toBe(113);
+  });
+
+  it('does not let a weakly calibrated (corrected) goal anchor constraint repairs', () => {
+    // Build a legacy-style violating ledger directly: 9i=140 and 8i=100,
+    // both established (as recorded before anchors existed).
+    const nine = dataset();
+    oneVisitClub(nine, '9i', '2026-01-01', 140, 12);
+    oneVisitClub(nine, '9i', '2026-01-02', 140, 12);
+    const eight = dataset();
+    oneVisitClub(eight, '8i', '2026-01-01', 100, 12);
+    oneVisitClub(eight, '8i', '2026-01-02', 100, 12);
+    const data: Dataset = {
+      ...dataset(),
+      sessions: [...nine.sessions, ...eight.sessions],
+      shots: [...nine.shots, ...eight.shots],
+      automaticGoalHistory: [...accept(nine), ...accept(eight)],
+    };
+    // Sanity: with intact evidence the violation IS repaired (8i -> 140).
+    expect(accept(data).map((e) => [e.club, e.reason, e.valueM])).toEqual([['8i', 'constraint', 140]]);
+    // Now correct most of 9i's evidence away: <10 valid evidence shots remain.
+    const data2 = structuredClone(data);
+    data2.automaticGoalHistory = data.automaticGoalHistory.filter(
+      (h) => h.club !== '8i',
+    ); // drop the repair to restore the violation
+    for (const shot of data2.shots.filter((s) => s.recordedClub === '9i').slice(0, 15))
+      shot.review.exclusion = { kind: 'excluded', reason: 'Confirmed invalid' };
+    const events = accept(data2);
+    // Recalibration is withheld (insufficient evidence) and the weak 9i goal
+    // must not anchor: no constraint event raising 8i toward 140.
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+});
