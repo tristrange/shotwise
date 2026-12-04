@@ -3,9 +3,11 @@
 // This script generates every illustrative table in
 // docs/adr/0005-ratings-proposal.md §8 as markdown. The SCORING FUNCTIONS are
 // NOT duplicated here: they are imported from the app's single calculation
-// source app/src/domain/ratings.ts for unchanged formulas. The ratings-2
-// consistency curve is retained here as a historical formula. Only the synthetic shot generation and table printing
-// live here.
+// source app/src/domain/ratings.ts. The ratings-2 consistency curve is retained
+// here as a historical formula. Directional scoring follows the current
+// production curve (ratings-4 logarithmic, ADR-0007 §4); ADR-0005 §8 tables
+// printed before 2026-12-04 used the linear ramp. Only the synthetic shot
+// generation and table printing live here.
 //
 // Run from app/:  npx tsx ../docs/adr/adr-0005-illustrative-scores.mjs
 //

@@ -108,6 +108,11 @@ data, not from this document alone.
 
 ### 4.3 Directional control — P80 lateral error (owner feedback §4)
 
+> Revised by [ADR-0007 §4](0007-realworld-owner-decisions.md) (approved 2026-12-04,
+> `ratings-4`): the linear good/poor ramp below is replaced by a **logarithmic
+> interpolation** between the role-specific excellent anchor (100) and a shared
+> **50% ceiling** (0); §8 tables generated before that change show the linear values.
+
 Scored on `x = P80(|fromCentre|) / median carry` with provisional anchors:
 
 | Club role | good (100) | poor (0) |
