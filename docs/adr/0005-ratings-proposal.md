@@ -2,7 +2,7 @@
 
 Status: **accepted 2026-11-25 with owner clarifications** (see §10; roadmap §13.6 approval scope, §13.8). Implementation proceeds in small PRs; formulas/anchors/weights stay provisional until the owner evaluates real ratings on their own data.
 Date: 2026-11-25 (v1 proposed → owner feedback → v2 revised → accepted same day)
-Related: reopens ADR-0004; `docs/ROADMAP.md` §13.5 item C3, §13.6 decisions 1/2/3/5/6; `app/src/domain/scores.ts` (`category-scores-1`), `app/src/domain/benchmarks.ts` (reference basis compatibility), `app/src/domain/potential.ts` (`strong-strike-1` P80); reproducible fixture `docs/adr/adr-0005-illustrative-scores.mjs`
+Related: reopens ADR-0004; `docs/ROADMAP.md` §13.5 item C3, §13.6 decisions 1/2/3/5/6; `app/src/domain/scores.ts` (`category-scores-1`), `app/src/domain/benchmarks.ts` (reference basis compatibility), `app/src/domain/potential.ts` (`strong-strike-1` P80); reproducible fixture `docs/adr/adr-0005-illustrative-scores.mjs`; amended by [ADR-0007](0007-realworld-owner-decisions.md) (2026-12-04 real-data owner decisions: conventional wedges excluded from ratings by default, directional curve under recalibration review)
 
 v1 of this document was reviewed by the owner on 2026-11-25. The architecture
 below is approved (four normalized 0–100 category ratings, composite index,

@@ -1,6 +1,6 @@
 # ADR-0006 — Adaptive personal carry goals and consistency ratings
 
-Accepted 2026-12-01. This decision supersedes the v2 proposals in PR #110. ADR-0005 continues to govern eligibility, P80 attainment, directional control, category weights and missing measurements.
+Accepted 2026-12-01. This decision supersedes the v2 proposals in PR #110. ADR-0005 continues to govern eligibility, P80 attainment, directional control, category weights and missing measurements. Amended by [ADR-0007](0007-realworld-owner-decisions.md) (2026-12-04 real-data owner decisions: suspect-calibration-evidence handling, cross-club monotonic constraint on automatic iron goals, conventional-wedge exclusion; implementation pending owner approval).
 
 ## Persisted decisions
 

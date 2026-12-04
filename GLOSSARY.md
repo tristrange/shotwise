@@ -18,6 +18,10 @@ for the precedence policy these terms rely on.
 - **Full-swing candidate** — a shot eligible for full-swing benchmarks:
   explicitly reviewed `full`, or unreviewed on a non-wedge club (PW counts as
   iron-style since #58; higher wedges need explicit `full`).
+- **Conventional wedge** — GW/SW/LW and equivalent wedge labels (everything
+  `isWedge` matches except PW). Excluded by default from automatic full-swing
+  goals, numerical ratings/composites and default full-swing gapping (ADR-0007
+  §3); raw data, session statistics and wedge-practice analytics are preserved.
 - **Measurement basis** — which Inrange columns are read (range/premium ×
   flat/raw); see `BASES` in `app/src/domain/model.ts`.
 - **Assessment provenance** — `recorded` (Inrange), `manual` (user review),

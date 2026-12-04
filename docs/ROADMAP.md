@@ -1581,3 +1581,30 @@ redesign milestone from `DESIGN_SYSTEM.md` — is implemented on `feat/d12-navig
   remain open and are unaffected by D12.
 
 D1–D12 landed through PR #106. The post-merge release review prioritized large-backup recovery, historical chronology, correctly drawn sparse IQR, and navigation and profile behavior on phones.
+
+---
+
+## 13.11 Real-world analytics evaluation on the owner's exports — 2026-12-04 (post-#111)
+
+The first real-data evaluation of the adaptive goals and `ratings-3` ran read-only over
+the owner's local Inrange exports (7 sessions, 2026-09-12 → 2026-12-03, 757 shots; never
+committed) using the production domain functions. Findings and the resulting owner decisions
+are recorded in `docs/adr/0007-realworld-owner-decisions.md`; headline results:
+
+- Automatic goals reached 10/12 club labels; re-proposal on the full snapshot is idempotent;
+  no `increase` fired in 7 sessions; all-time calibration overlap is `partial`, Recent-window
+  overlap `independent` except 6i/SW.
+- The owner-confirmed suspect 4i row (2026-09-30 row 99, 182 m premium carry at 221 kph)
+  entered the initial 168 m goal because the classifier has no high-side plausibility check
+  and the broader calibration cohort admits `uncertain`/`typical` contact — see ADR-0007 §1.
+- Two cross-club ordering violations exist on real goals (9i 107 > 8i 102; 6i 129 > 5i 121);
+  a weighted isotonic (PAVA) before/after was evaluated on the real data (ADR-0007 §2).
+- Directional measurements were absent before 2026-11-05 and cover 92% of the latest session;
+  the current directional curve floors 4 of 10 clubs at zero on real data (ADR-0007 §4).
+- No classification-accuracy claims: with no ground-truth labels (beyond the owner-confirmed
+  suspect row), all automatic mishit/partial/wrong-club outputs remain suspected pending the
+  B2 labelling pilot. Item 20 stays "evaluated for behaviour, not for accuracy".
+
+No scoring formulas, classification rules, database records or UI were changed; the ADR-0007
+implementation items (suspect-evidence handling, monotonic goal constraint, wedge exclusion,
+directional recalibration) are gated on explicit owner approval.
