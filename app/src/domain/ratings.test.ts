@@ -2,7 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { makeEquipment, makeSession, makeShot } from './fixtures';
+import { automaticGoalForShots } from './adaptiveGoals';
 import {
+  automaticGoalUnavailable,
   clubRating,
   clubRatings,
   clubRole,
@@ -15,6 +17,7 @@ import {
   launchDirectionScore,
   RATING_BASIS,
   RATINGS_VERSION,
+  ratingExclusions,
   ratingReferenceMatch,
   reliabilityScore,
   resolveRatingReference,
@@ -649,5 +652,30 @@ describe('clubRating on the fixed premium-flat rating basis', () => {
       weakestEvidence(['provisional-high-sample', 'provisional', 'supported']),
     ).toBe('provisional');
     expect(weakestEvidence(['supported'])).toBe('supported');
+  });
+});
+
+describe('ADR-0007 §3 conventional wedge exclusion', () => {
+  it('gives conventional wedges no rating or composite, while PW stays iron-style', () => {
+    const wedge = clubDataset({ club: 'SW' });
+    expect(clubRating(wedge, query, 'SW')).toBeNull();
+    expect(clubRatings(wedge, query).map((r) => r.club)).toEqual([]);
+    expect(ratingExclusions(wedge, query)).toEqual([
+      {
+        club: 'SW',
+        reason: expect.stringContaining('Conventional wedge'),
+      },
+    ]);
+    const pw = clubDataset({ club: 'PW' });
+    expect(clubRating(pw, query, 'PW')).not.toBeNull();
+    expect(clubRatings(pw, query).map((r) => r.club)).toEqual(['PW']);
+    expect(ratingExclusions(pw, query)).toEqual([]);
+  });
+  it('explains the withheld automatic goal for conventional wedges', () => {
+    const wedge = clubDataset({ club: 'GW' });
+    const shots = wedge.shots;
+    const resolution = automaticGoalForShots(wedge, 'GW', shots);
+    expect(resolution).toEqual({ goal: null, reason: 'conventional-wedge' });
+    expect(automaticGoalUnavailable(resolution)).toContain('Conventional wedge');
   });
 });

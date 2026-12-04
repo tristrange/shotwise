@@ -302,4 +302,52 @@ describe('automatic goals', () => {
     archived.archived = true;
     expect(proposeAutomaticGoals(data, '2026-01-01')).toEqual(original);
   });
+  it('never proposes full-swing goals for conventional wedges, even with rich history', () => {
+    // ADR-0007 §3: GW/SW/LW are out of scope for automatic full-swing goals.
+    const data = dataset();
+    const wedgeVisit = (club: string, value: number) => {
+      const session = makeSession({ date: '2026-01-01' });
+      data.sessions.push(session);
+      for (let i = 0; i < 12; i++)
+        data.shots.push(
+          makeShot({
+            sessionId: session.id,
+            rowIndex: i + 1,
+            recordedClub: club,
+            measurements: { flatCarryPremium: value },
+            review: { intent: 'full', contact: 'typical' },
+          }),
+        );
+    };
+    wedgeVisit('SW', 50);
+    wedgeVisit('GW', 70);
+    wedgeVisit('PW', 95); // PW stays iron-style and does get a goal
+    const proposals = accept(data);
+    expect(proposals.map((event) => event.club)).toEqual(['PW']);
+    expect(proposeAutomaticGoals(data, today)).toEqual([]);
+  });
+  it('treats existing wedge goal events as inactive by derivation, never deleted', () => {
+    // ADR-0007 §3: ledger rows stay for provenance/backups; reads skip them.
+    const data = dataset();
+    const session = visit(data, '2026-01-01', 50, 12);
+    for (const shot of data.shots) shot.recordedClub = 'SW';
+    // Simulate a pre-exclusion ledger event recorded when SW was in scope.
+    const [event] = proposeAutomaticGoals(datasetWithClub(data, '7i'), today);
+    data.automaticGoalHistory = [{ ...event!, club: 'SW' }];
+    const shots = data.shots.filter((s) => s.sessionId === session.id);
+    expect(automaticGoalForShots(data, 'SW', shots)).toEqual({
+      goal: null,
+      reason: 'conventional-wedge',
+    });
+    expect(historicalAutomaticGoal(data, 'SW', shots, session)).toBeNull();
+    // The ledger itself is untouched.
+    expect(data.automaticGoalHistory[0]).toMatchObject({ club: 'SW', valueM: 50 });
+  });
 });
+
+function datasetWithClub(data: Dataset, club: string): Dataset {
+  return {
+    ...data,
+    shots: data.shots.map((s) => ({ ...s, recordedClub: club })),
+  };
+}

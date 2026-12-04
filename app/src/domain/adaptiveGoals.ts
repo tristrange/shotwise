@@ -2,6 +2,7 @@ import { resolveShots, resolvedClub } from './assessment';
 import { assignmentStatus } from './equipment';
 import {
   BASES,
+  isConventionalWedge,
   isUnknownClub,
   type AutomaticGoalEvent,
   type Dataset,
@@ -116,7 +117,9 @@ export function proposeAutomaticGoals(
       continue;
     const club = resolvedClub(assessment);
     // Raw imports accept longer labels than the personal reference contract.
-    if (isUnknownClub(club) || club.length > 30) continue;
+    // Conventional wedges (GW/SW/LW…) are out of scope for full-swing goals
+    // (ADR-0007 §3); their recorded history stays untouched and inactive.
+    if (isUnknownClub(club) || isConventionalWedge(club) || club.length > 30) continue;
     const equipmentId = equipmentForShot(shot, assignments);
     const byEquipment =
       seriesByClub.get(club) ?? new Map<string | null, Series>();
@@ -265,7 +268,13 @@ export type AutomaticGoalResolution =
     }
   | {
       goal: null;
-      reason: 'no-shots' | 'partial-equipment' | 'mixed-equipment' | 'no-goal' | 'long-label';
+      reason:
+        | 'no-shots'
+        | 'partial-equipment'
+        | 'mixed-equipment'
+        | 'no-goal'
+        | 'long-label'
+        | 'conventional-wedge';
     };
 
 /** Resolve against the exact eligible carry shots used by the rating. */
@@ -276,6 +285,10 @@ export function automaticGoalForShots(
 ): AutomaticGoalResolution {
   if (!shots.length) return { goal: null, reason: 'no-shots' };
   if (club.length > 30) return { goal: null, reason: 'long-label' };
+  // ADR-0007 §3: wedge goal events become inactive by derivation — the ledger
+  // rows are preserved for provenance and backups, never deleted or rewritten.
+  if (isConventionalWedge(club))
+    return { goal: null, reason: 'conventional-wedge' };
   const identity = equipmentIdentityForShots(data, shots);
   if (identity.kind === 'mixed')
     return { goal: null, reason: 'mixed-equipment' };
@@ -320,6 +333,7 @@ export function historicalAutomaticGoal(
   session: Session,
 ): AutomaticGoalEvent | null {
   if (!shots.length) return null;
+  if (isConventionalWedge(club)) return null;
   const identity = equipmentIdentityForShots(data, shots);
   if (identity.kind === 'mixed' || identity.kind === 'partial') return null;
   const equipmentId =

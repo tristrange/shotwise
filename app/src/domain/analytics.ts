@@ -10,6 +10,7 @@ import {
   BASES,
   clubOrder,
   effectiveClub,
+  isConventionalWedge,
   isUnknownClub,
   isWedge,
   shiftDate,
@@ -598,6 +599,29 @@ const MIN_GAP_SAMPLES = 10;
 const LARGE_GAP_M = 30;
 const SMALL_GAP_M = 10;
 
+/**
+ * ADR-0007 §3 coverage presentation: conventional wedges present in the
+ * selected cohort but excluded from default full-swing gapping, so they stay
+ * discoverable (Wedge practice) instead of disappearing from the app.
+ */
+export function gappingExclusions(
+  data: Dataset,
+  basis: Basis,
+  query: AnalysisQuery,
+): string[] {
+  const resolved = resolveShots(data.shots, data.sessions, basis);
+  const selected = selectCohort(data.shots, data.sessions, query, basis);
+  const clubs = new Set(
+    selected
+      .map((s) => resolved.get(s.id))
+      .filter((r): r is ResolvedShot => r !== undefined)
+      .map((r) => resolvedClub(r)),
+  );
+  return [...clubs]
+    .filter((club) => isConventionalWedge(club))
+    .sort((a, b) => clubOrder(a) - clubOrder(b) || a.localeCompare(b));
+}
+
 /** Approved adjacent-gap rule thresholds — surfaced verbatim in UI help text, never re-derived there. */
 export const GAP_THRESHOLDS = {
   minSamples: MIN_GAP_SAMPLES,
@@ -618,6 +642,9 @@ export function clubGaps(
     const r = resolved.get(shot.id);
     if (!r) continue;
     const club = resolvedClub(r);
+    // ADR-0007 §3: conventional wedges (GW/SW/LW…) are excluded from the
+    // default full-swing gapping; they stay visible in Wedge practice.
+    if (isConventionalWedge(club)) continue;
     groups.set(club, [...(groups.get(club) ?? []), shot]);
   }
   // P80 (distance potential) and the spread band (P10–P90) are computed once
@@ -636,6 +663,7 @@ export function clubGaps(
     const carry = shot.measurements[key];
     if ((carry ?? 0) <= 0) continue; // zero/negative carries are missing, not distances
     const club = resolvedClub(r);
+    if (isConventionalWedge(club)) continue;
     potentialCarries.set(club, [...(potentialCarries.get(club) ?? []), carry!]);
     bandGroups.set(club, [...(bandGroups.get(club) ?? []), shot]);
   }

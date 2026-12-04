@@ -433,6 +433,15 @@ export function isWedge(club: string): boolean {
 export function isPitchingWedge(club: string): boolean {
   return /^pw$/i.test(club.trim());
 }
+/**
+ * Conventional wedges (GW/SW/LW and equivalent labels — every wedge except PW)
+ * are excluded by default from automatic full-swing goals, numerical ratings
+ * and default full-swing gapping (ADR-0007 §3). Their raw data, session
+ * statistics and wedge-practice analytics are preserved; PW stays iron-style.
+ */
+export function isConventionalWedge(club: string): boolean {
+  return isWedge(club) && !isPitchingWedge(club);
+}
 export function fullSwingCandidate(shot: Shot) {
   if (shot.review.intent === 'full') return true;
   if (shot.review.intent !== 'unknown') return false;

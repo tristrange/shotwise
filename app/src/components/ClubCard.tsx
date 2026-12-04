@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { ArrowUpRight, ChevronDown, Compass } from 'lucide-react';
 import { RATING_BASIS, weakestEvidence } from '../domain/ratings';
-import { BASES } from '../domain/model';
+import { BASES, isConventionalWedge } from '../domain/model';
 import type { ClubCardData } from './clubCardData';
 import { clubDisplayName } from './clubNames';
 import { referenceEditHref } from './ClubProfiles';
@@ -173,11 +173,17 @@ export function ClubCard({
             />
           </MetricGrid>
           {rating && <RatingBreakdown rating={rating} referenceHref={referenceEditHref(data.club)} />}
-          {!rating && (
-            <p className="context">
-              No rating yet — fewer than 10 measured shots on the rating basis.
-            </p>
-          )}
+          {!rating &&
+            (isConventionalWedge(data.club) ? (
+              <p className="context">
+                Conventional wedge — no full-swing rating or goal by default
+                (ADR-0007). See Wedge practice for target-grouped analytics.
+              </p>
+            ) : (
+              <p className="context">
+                No rating yet — fewer than 10 measured shots on the rating basis.
+              </p>
+            ))}
           <div className="club-card-row">
             <span className="ds-field-label">
               {/* Stretched to the full card width (shared scale across clubs);

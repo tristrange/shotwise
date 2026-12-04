@@ -130,6 +130,15 @@ export function ClubGaps({
           <AdjacentGaps rows={view.rows} />
         </>
       )}
+      {view.excludedWedges.length > 0 && (
+        <Card>
+          <p>
+            Conventional wedges ({view.excludedWedges.join(', ')}) are excluded
+            from full-swing gapping, ratings and carry goals by default — see
+            Wedge practice below for their target-grouped analytics.
+          </p>
+        </Card>
+      )}
       <WedgePractice data={data} basis={basis} query={query} />
       <PracticeInsights data={data} settings={settings} />
     </>

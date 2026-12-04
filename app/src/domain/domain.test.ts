@@ -4,6 +4,7 @@ import { parseCsv, suggestDate, toBase64, fromBase64 } from './csv';
 import {
   benchmarkClubGroups,
   clubGaps,
+  gappingExclusions,
   summarize,
   selectCohort,
   clubFlags,
@@ -900,10 +901,10 @@ describe('club gapping', () => {
     expect(rows.find((row) => row.club === 'PW')).toMatchObject({
       flag: 'small',
     });
-    expect(rows.find((row) => row.club === 'SW')).toMatchObject({
-      reliable: false,
-      flag: null,
-    });
+    // ADR-0007 §3: conventional wedges are excluded from default full-swing
+    // gapping but stay discoverable via gappingExclusions.
+    expect(rows.find((row) => row.club === 'SW')).toBeUndefined();
+    expect(gappingExclusions(data, 'premium-flat', allTimeQuery)).toEqual(['SW']);
   });
 
   it('identifies reversed medians without calling them overlapping bands', () => {

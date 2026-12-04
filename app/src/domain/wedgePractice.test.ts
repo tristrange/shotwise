@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { clubGaps, type AnalysisQuery } from './analytics';
+import { clubGaps, gappingExclusions, type AnalysisQuery } from './analytics';
 import { makeSession, makeShot } from './fixtures';
 import { emptyDataset } from './model';
 import { sessionRecap } from './recap';
@@ -178,11 +178,10 @@ it('keeps a 30 m sand wedge in practice and out of full-swing benchmarks until m
       { ...targeted, review: { ...targeted.review, intent: 'full' as const } },
     ],
   };
-  expect(clubGaps(full, 'premium-flat', query)[0]).toMatchObject({
-    club: 'SW',
-    n: 1,
-    median: 29,
-  });
+  // ADR-0007 §3: even an explicitly full SW stays out of default full-swing
+  // gapping, but remains discoverable via gappingExclusions and wedgePractice.
+  expect(clubGaps(full, 'premium-flat', query)).toEqual([]);
+  expect(gappingExclusions(full, 'premium-flat', query)).toEqual(['SW']);
   expect(
     sessionRecap(full, session.id, 'premium-flat')?.clubs[0]?.reliability.spread
       .current.measured,
