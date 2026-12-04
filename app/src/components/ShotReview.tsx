@@ -8,6 +8,7 @@ import {
   type CorrectionPreview,
 } from '../domain/clubCorrection';
 import { assessUnusualShots } from '../domain/unusualShots';
+import { assessSuspectLongShots, SUSPECT_LONG_RULE_VERSION } from '../domain/suspectShots';
 import { resolveShots } from '../domain/assessment';
 import { CLASSIFIER_VERSION, type ShotAssessment } from '../domain/classify';
 import { SEQUENCE_RULE_VERSION } from '../domain/sequence';
@@ -101,6 +102,12 @@ export function ShotReview({
 }) {
   const assessments = useMemo(
     () => assessUnusualShots(data.shots, data.sessions),
+    [data.shots, data.sessions],
+  );
+  // High-side plausibility aid (ADR-0007 §1): advisory badge only — it never
+  // excludes or reassigns anything; corrections happen via normal review.
+  const suspectLong = useMemo(
+    () => assessSuspectLongShots(data.shots, data.sessions),
     [data.shots, data.sessions],
   );
   // One resolved pass feeds both the automatic badges and the suspicion badge,
@@ -860,6 +867,20 @@ export function ShotReview({
                       </span>
                     ),
                   )}
+                  {(() => {
+                    const hi = suspectLong.get(s.id);
+                    if (hi?.kind === 'assessed' && hi.suspectLong) {
+                      return (
+                        <span
+                          className="ds-badge tone-warn provisional"
+                          title={`${hi.reason} (${SUSPECT_LONG_RULE_VERSION}; advisory only — review the measurement or club label)`}
+                        >
+                          auto: unusually long for {s.recordedClub}
+                        </span>
+                      );
+                    }
+                    return null;
+                  })()}
                   {(() => {
                     const seq = resolvedAssessments.get(s.id)?.suspicion;
                     if (seq) {

@@ -351,3 +351,72 @@ function datasetWithClub(data: Dataset, club: string): Dataset {
     shots: data.shots.map((s) => ({ ...s, recordedClub: club })),
   };
 }
+
+describe('evidence-quality recalibration (ADR-0007 §1)', () => {
+  it('recalibrates an established goal when its evidence shot is excluded by review', () => {
+    const data = dataset();
+    const first = visit(data, '2026-01-01', 100, 12);
+    visit(data, '2026-01-02', 100, 12);
+    accept(data); // 24 carries over 2 visits -> initial straight to established at 100
+    expect(data.automaticGoalHistory.at(-1)).toMatchObject({
+      status: 'established',
+      valueM: 100,
+    });
+    // Owner marks the highest shot of the first visit as excluded (suspect).
+    const suspect = data.shots
+      .filter((s) => s.sessionId === first.id)
+      .sort((a, b) => b.measurements.flatCarryPremium! - a.measurements.flatCarryPremium!)[0]!;
+    suspect.review.exclusion = { kind: 'excluded', reason: 'Confirmed misread' };
+    const revisionsBefore = data.automaticGoalHistory.length;
+    const events = accept(data);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      reason: 'recalibration',
+      status: 'established',
+      revision: revisionsBefore + 1,
+    });
+    // Value recomputed from remaining evidence, recorded explicitly.
+    expect(events[0]!.valueM).toBeLessThanOrEqual(100);
+    expect(events[0]!.evidence.flatMap((e) => e.shotIds)).not.toContain(suspect.id);
+    // Idempotent: nothing further once the ledger has the recalibration.
+    expect(accept(data)).toEqual([]);
+  });
+
+  it('never recalibrates for ordinary poor performance', () => {
+    const data = dataset();
+    visit(data, '2026-01-01', 130, 12);
+    visit(data, '2026-01-02', 130, 12);
+    accept(data);
+    // Poor later sessions: no evidence correction, so no recalibration.
+    visit(data, '2026-01-03', 80, 12);
+    visit(data, '2026-01-04', 80, 12);
+    expect(accept(data).map((e) => e.reason)).not.toContain('recalibration');
+  });
+
+  it('withholds recalibration when too little evidence remains', () => {
+    const data = dataset();
+    const first = visit(data, '2026-01-01', 100, 10);
+    const second = visit(data, '2026-01-02', 100, 12);
+    accept(data);
+    for (const shot of data.shots.filter((s) => s.sessionId === first.id))
+      shot.review.exclusion = { kind: 'excluded', reason: 'Confirmed invalid' };
+    for (const shot of data.shots.filter((s) => s.sessionId === second.id).slice(0, 5))
+      shot.review.exclusion = { kind: 'excluded', reason: 'Confirmed invalid' };
+    // Only 7 of 22 evidence carries remain — below the 10-carry floor.
+    expect(accept(data)).toEqual([]);
+    // Active goal unchanged.
+    expect(data.automaticGoalHistory.at(-1)).toMatchObject({ status: 'established', valueM: 100 });
+  });
+
+  it('recalibrates when a club correction moves evidence out of the series', () => {
+    const data = dataset();
+    const first = visit(data, '2026-01-01', 100, 12);
+    visit(data, '2026-01-02', 100, 12);
+    accept(data);
+    const moved = data.shots.filter((s) => s.sessionId === first.id)[0]!;
+    moved.review.club = { kind: 'corrected', club: '6i' };
+    const events = accept(data);
+    expect(events[0]).toMatchObject({ reason: 'recalibration', status: 'established' });
+    expect(events[0]!.evidence.flatMap((e) => e.shotIds)).not.toContain(moved.id);
+  });
+});

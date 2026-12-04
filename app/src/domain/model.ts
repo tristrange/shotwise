@@ -257,7 +257,9 @@ export const automaticGoalEventSchema = z
     equipmentId: idSchema.nullable(),
     revision: z.number().int().positive().max(2_147_483_647),
     valueM: z.number().finite().int().positive(),
-    reason: z.enum(['initial', 'established', 'increase']),
+    // 'recalibration' (ADR-0007 §1): an explicit evidence-quality correction of
+    // an established goal — the only reason whose value may decrease.
+    reason: z.enum(['initial', 'established', 'increase', 'recalibration']),
     status: z.enum(['provisional', 'established']),
     recordedOn: dateSchema,
     formulaVersion: z.literal('adaptive-1'),
@@ -304,6 +306,7 @@ export const automaticGoalEventSchema = z
         evidence.length ||
       (status === 'established' &&
         reason !== 'increase' &&
+        reason !== 'recalibration' &&
         (evidence.length < 2 || total < 20)) ||
       (reason === 'increase' &&
         (evidence.length !== 3 || evidence.some((visit) => visit.n < 10)));
