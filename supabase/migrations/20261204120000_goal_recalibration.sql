@@ -15,9 +15,9 @@ begin
     and jsonb_typeof(p->'revision')='number' and (p->>'revision') ~ '^[1-9][0-9]*$' and (p->>'revision')::numeric <= 2147483647
     and jsonb_typeof(p->'valueM')='number' and (p->>'valueM') ~ '^[1-9][0-9]*$'
     and p->>'reason' in ('initial','established','increase','recalibration') and p->>'status' in ('provisional','established')
-    and p->>'formulaVersion'='adaptive-1' and jsonb_typeof(p->'recordedOn')='string' and (p->>'recordedOn') ~ '^\\d{4}-\\d{2}-\\d{2}$'
-    and jsonb_typeof(p->'boundary')='object' and jsonb_typeof(p->'boundary'->'date')='string' and (p->'boundary'->>'date') ~ '^\\d{4}-\\d{2}-\\d{2}$'
-    and (p->'boundary'->'time'='null'::jsonb or (jsonb_typeof(p->'boundary'->'time')='string' and (p->'boundary'->>'time') ~ '^\\d{2}:\\d{2}$'))
+    and p->>'formulaVersion'='adaptive-1' and jsonb_typeof(p->'recordedOn')='string' and (p->>'recordedOn') ~ '^\d{4}-\d{2}-\d{2}$'
+    and jsonb_typeof(p->'boundary')='object' and jsonb_typeof(p->'boundary'->'date')='string' and (p->'boundary'->>'date') ~ '^\d{4}-\d{2}-\d{2}$'
+    and (p->'boundary'->'time'='null'::jsonb or (jsonb_typeof(p->'boundary'->'time')='string' and (p->'boundary'->>'time') ~ '^\d{2}:\d{2}$'))
     and jsonb_typeof(p->'evidence')='array' and jsonb_array_length(p->'evidence') between 1 and 20000,false) then return false; end if;
   if to_char((p->>'recordedOn')::date,'YYYY-MM-DD')<>p->>'recordedOn' or to_char((p->'boundary'->>'date')::date,'YYYY-MM-DD')<>p->'boundary'->>'date' then return false; end if;
   if p->'boundary'->>'date' > p->>'recordedOn' then return false; end if;
@@ -32,8 +32,8 @@ begin
   if p->>'reason'='increase' and (jsonb_array_length(p->'evidence')<>3 or exists(select 1 from jsonb_array_elements(p->'evidence') x where (x->>'n')::numeric<10)) then return false; end if;
   for e in select value from jsonb_array_elements(p->'evidence') loop
     if not coalesce(jsonb_typeof(e)='object' and jsonb_typeof(e->'sessionId')='string' and (e->>'sessionId') ~ '^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$'
-      and jsonb_typeof(e->'date')='string' and (e->>'date') ~ '^\\d{4}-\\d{2}-\\d{2}$'
-      and (e->'time'='null'::jsonb or (jsonb_typeof(e->'time')='string' and (e->>'time') ~ '^\\d{2}:\\d{2}$'))
+      and jsonb_typeof(e->'date')='string' and (e->>'date') ~ '^\d{4}-\d{2}-\d{2}$'
+      and (e->'time'='null'::jsonb or (jsonb_typeof(e->'time')='string' and (e->>'time') ~ '^\d{2}:\d{2}$'))
       and jsonb_typeof(e->'n')='number' and (e->>'n') ~ '^[1-9][0-9]*$' and (e->>'n')::numeric <= 20000
       and jsonb_typeof(e->'p80')='number' and (e->>'p80')::numeric > 0
       and jsonb_typeof(e->'shotIds')='array' and jsonb_array_length(e->'shotIds')=(e->>'n')::integer,false) then return false; end if;
