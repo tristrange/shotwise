@@ -20,6 +20,7 @@ import {
 import { parseCsv } from '../src/domain/csv';
 import { createRepository } from '../src/data/repository';
 import { parseBackup, serializeBackup } from '../src/domain/backup';
+import { RATINGS_VERSION } from '../src/domain/ratings';
 
 const stack = localStack();
 const admin = createClient(stack.API_URL, stack.SERVICE_ROLE_KEY, {
@@ -3798,7 +3799,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // rating breakdown — the disclosure points there instead of denying it.
   await expect(methodology).toContainText('ADR-0005');
 
-  // Normalized ratings (ADR-0005, ratings-4): the breakdown shows the overall
+  // Normalized ratings (ADR-0005): the breakdown shows the exported version label
   // composite and the four category bars; the ADR-0004 raw-metric within-bag
   // standings are removed.
   const rating = card.locator('.rating-breakdown');
@@ -3813,7 +3814,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await expect(scores).not.toContainText('clubs in your bag');
   const ratingMethodology = rating.locator('details');
   await ratingMethodology.locator('summary').click();
-  await expect(ratingMethodology).toContainText('ratings-4');
+  await expect(ratingMethodology).toContainText(RATINGS_VERSION);
 
   // Personal reference (user-entered): add with validation, persist, edit.
   const personal = card.locator('.personal-reference');
