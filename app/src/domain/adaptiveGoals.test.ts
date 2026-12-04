@@ -420,3 +420,114 @@ describe('evidence-quality recalibration (ADR-0007 §1)', () => {
     expect(events[0]!.evidence.flatMap((e) => e.shotIds)).not.toContain(moved.id);
   });
 });
+
+describe('monotonic iron-chain constraints (ADR-0007 §2)', () => {
+  function twoClubData(specs: [string, number, number][]): Dataset {
+    // [club, value, count per visit] across two visits each
+    const data = dataset();
+    for (const [club, value, count] of specs) {
+      visit(data, '2026-01-01', value, count);
+      // Set the club on the shots of the session visit() just created.
+      const session = data.sessions.at(-1)!;
+      for (const s of data.shots.filter((x) => x.sessionId === session.id))
+        s.recordedClub = club;
+      const s2 = makeSession({ date: '2026-01-02' });
+      data.sessions.push(s2);
+      for (let i = 0; i < count; i++)
+        data.shots.push(
+          makeShot({
+            sessionId: s2.id,
+            rowIndex: i + 1,
+            recordedClub: club,
+            measurements: { flatCarryPremium: value },
+            review: { intent: 'full', contact: 'typical' },
+          }),
+        );
+    }
+    return data;
+  }
+
+  it('repairs an existing ordering violation with an explicit constraint event', () => {
+    const data = twoClubData([
+      ['9i', 107, 12],
+      ['8i', 102, 12],
+    ]);
+    accept(data);
+    // Simulate a pre-constraint ledger where 8i was recorded at 102 (the
+    // initial clamp did not exist then): 9i=107 > 8i=102 violates 9i <= 8i.
+    for (const event of data.automaticGoalHistory)
+      if (event.club === '8i') event.valueM = 102;
+    const events = accept(data);
+    const constraint = events.find((e) => e.club === '8i');
+    expect(constraint).toMatchObject({
+      reason: 'constraint',
+      status: 'established',
+      valueM: 107,
+      unconstrainedValueM: 102,
+    });
+    expect(events.find((e) => e.club === '9i')).toBeUndefined(); // 9i stays at 107
+    // Idempotent once applied.
+    expect(accept(data)).toEqual([]);
+  });
+
+  it('equal neighbouring goals are acceptable and no event fires', () => {
+    const data = twoClubData([
+      ['9i', 107, 12],
+      ['8i', 107, 12],
+    ]);
+    accept(data);
+    expect(accept(data)).toEqual([]);
+  });
+
+  it('clamps a new initial goal into the chain band and preserves the raw estimate', () => {
+    const data = twoClubData([['9i', 107, 12]]);
+    accept(data); // 9i = 107 established
+    // New shorter neighbour PW would raw-estimate 95 (< 107 is fine, PW <= 9i);
+    // instead add a LONGER club 7i raw-estimating 100, below 9i's 107 -> clamp up.
+    visit(data, '2026-01-03', 100, 12);
+    for (const s of data.shots.filter((x) => x.sessionId === data.sessions.at(-1)!.id))
+      s.recordedClub = '7i';
+    const events = accept(data);
+    const initial = events.find((e) => e.club === '7i');
+    expect(initial).toMatchObject({
+      reason: 'initial',
+      valueM: 107,
+      unconstrainedValueM: 100,
+    });
+  });
+
+  it('keeps constraints within one equipment series and ignores hybrids/woods', () => {
+    const data = twoClubData([
+      ['9i', 107, 12],
+      ['8i', 102, 12],
+    ]);
+    const equipment = makeEquipment({ inrangeLabel: '8i' });
+    data.equipment.push(equipment);
+    // Assign all 8i shots to a separate physical club: its own series.
+    for (const s of data.shots.filter((x) => x.recordedClub === '8i'))
+      data.equipmentAssignments.push({
+        shotId: s.id,
+        equipmentId: equipment.id,
+        clubLabel: '8i',
+      });
+    accept(data);
+    const events = accept(data);
+    // The unverified 9i series has no 8i neighbour; the verified 8i series has
+    // no 9i neighbour — no constraint event may cross series.
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+
+  it('never lowers an established goal via constraint, even if the raw estimate is lower', () => {
+    const data = twoClubData([
+      ['9i', 107, 12],
+      ['8i', 110, 12],
+    ]);
+    accept(data); // 9i=107, 8i=110: chain OK (9i <= 8i)
+    // Poor 8i sessions lower nothing; no constraint, no recalibration.
+    visit(data, '2026-01-03', 80, 12);
+    for (const s of data.shots.filter((x) => x.sessionId === data.sessions.at(-1)!.id))
+      s.recordedClub = '8i';
+    expect(accept(data)).toEqual([]);
+    expect(data.automaticGoalHistory.filter((h) => h.club === '8i').at(-1)!.valueM).toBe(110);
+  });
+});

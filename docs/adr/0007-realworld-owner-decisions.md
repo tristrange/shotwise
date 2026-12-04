@@ -121,7 +121,43 @@ the existing 3-visit rule, additionally clamped to the band; equipment changes k
 separate series; the immutable ledger is never rewritten — constrained values appear only
 in new revisions.
 
+**Robust initial estimator comparison (required before replacing the initial estimator —
+completed 2026-12-04, read-only on the owner's exports, chronological arrival AND
+complete-dataset initialization):** candidates P90 (current), P80, median-of-visit-P80,
+trimmed P90 (drop top 1), and min(P90, 1.05 × median visit P80). Findings: all estimators
+converge within a few metres at full data; the only demonstrated failure of P90 is the
+small-n outlier case (4i initial 168 at n = 11 vs trimmed 155 / median-visit-P80 153 / full
+data 148; without the confirmed 182 m row P90 = 147). **Decision: keep P90 as the initial
+estimator (no `formulaVersion` change); outlier risk is handled by the §1 high-side aid +
+`recalibration` path instead of a new estimator.**
+
+**Implemented (PR 4 of 4):**
+
+- Chain = PW + numbered irons, per equipment series, compared by `clubOrder`; goals must be
+  non-increasing longer→shorter (PW ≤ 9i ≤ 8i ≤ … ≤ 4i), equal neighbours allowed, no fixed
+  gaps; hybrids/woods never chained; recorded distances, P80 and gapping untouched.
+- New `initial`/`increase` proposals are clamped into the neighbour band at proposal time;
+  when clamped, the independent estimate is preserved in the new optional
+  `unconstrainedValueM` field (schema, backup validation and migration
+  `20261204130000_goal_constraints.sql` extended; old events/backups stay valid).
+- Existing ledger violations are repaired by explicit `constraint` events that RAISE the
+  longer club's goal to the binding bound (never lower an established goal); ordering-driven
+  adjustments are thus distinguishable from performance-driven `increase`s by `reason`.
+- Real-data before/after (read-only): on the pre-constraint ledger, proposals are
+  `8i 102→107` and `5i 121→129`, both `reason=constraint` with the raw estimates preserved —
+  matching the approved illustration (9i stays 107, 6i stays 129; interpolation beyond the
+  bound was considered but the clubs' own evidence does not support exceeding it); after
+  applying, re-runs are idempotent and the chain `PW 93 ≤ 9i 107 ≤ 8i 107 ≤ 7i 113 ≤ 6i 129
+  ≤ 5i 129 ≤ 4i 168` holds. In fresh chronological arrival, new initials clamp into the band
+  instead (9i initial raw 107 → 102 behind established 8i=102, provenance recorded), which
+  can legitimately differ from the repaired legacy ledger (ADR-0006 arrival-history rule).
+  4i stays 168 until the §1 recalibration corrects its evidence — a separate path by design.
+- Manual goals keep precedence (reference resolution unchanged); a conflicting manual goal is
+  never rewritten or propagated to other clubs.
+
 ## 3. Conventional wedges out of the full-swing rating system (default)
+
+**Implemented (PR 1 of 4, #112).**
 
 **Decision:** conventional wedges (GW, SW, LW and equivalent labels — the `isWedge` set
 minus PW) are excluded by default from (a) automatic full-swing distance goals, (b)
@@ -148,6 +184,8 @@ conventional wedges changes the all-time composite ranking from
 ledger event (SW rev1, 50 m, initial/established).
 
 ## 4. Directional measurement availability
+
+**Alt B approved and implemented (PR 2 of 4, #113): `ratings-4` logarithmic directional scoring.**
 
 **Measured availability** (fromCentre / launchDirection): 0% in the four September–October
 sessions, 30% on 2026-11-05, 0% on 2026-11-20, **92% on 2026-12-03** (127/138 shots, 110

@@ -1,5 +1,6 @@
 import { resolveShots, resolvedClub } from './assessment';
 import { assignmentStatus } from './equipment';
+import { clubOrder } from './model';
 import {
   BASES,
   isConventionalWedge,
@@ -74,6 +75,122 @@ function equipmentForShot(
   return assignment && assignmentStatus(shot, assignment) === 'current'
     ? assignment.equipmentId
     : null;
+}
+
+/**
+ * ADR-0007 §2: the automatic iron goal chain — PW plus numbered irons. Goals
+ * must be non-increasing from longer to shorter club (PW ≤ 9i ≤ 8i ≤ … ≤ 4i),
+ * i.e. non-decreasing when walked shortest→longest by clubOrder. Equal
+ * neighbouring goals are acceptable; no fixed gaps. Hybrids/woods are never
+ * chained (no global ordering without equipment evidence), and the constraint
+ * never touches recorded measurements or measured P80.
+ */
+function ironChainClub(club: string): boolean {
+  const c = club.trim().toLowerCase();
+  return c === 'pw' || /^\d{1,2}i?$/.test(c);
+}
+
+type GoalLike = Pick<AutomaticGoalEvent, 'club' | 'equipmentId' | 'valueM' | 'status' | 'revision'>;
+
+/** Active goal value per chain club within one equipment series. */
+function chainGoals(
+  equipmentId: string | null,
+  data: Dataset,
+  proposals: GoalLike[],
+): Map<string, number> {
+  const active = new Map<string, GoalLike>();
+  for (const event of data.automaticGoalHistory)
+    if (event.equipmentId === equipmentId) active.set(event.club, event);
+  for (const p of proposals)
+    if (p.equipmentId === equipmentId) active.set(p.club, p);
+  const out = new Map<string, number>();
+  for (const [c, event] of active)
+    if (ironChainClub(c) && event.status === 'established')
+      out.set(c, event.valueM);
+  return out;
+}
+
+/** Feasible band [goal(shorter neighbour), goal(longer neighbour)] for a new goal. */
+function chainBand(
+  club: string,
+  equipmentId: string | null,
+  data: Dataset,
+  proposals: GoalLike[],
+): { lower: number; upper: number } | null {
+  if (!ironChainClub(club)) return null;
+  const goals = chainGoals(equipmentId, data, proposals);
+  const order = clubOrder(club);
+  let lower = 0;
+  let upper = Number.POSITIVE_INFINITY;
+  for (const [c, value] of goals) {
+    if (c === club) continue;
+    const o = clubOrder(c);
+    if (o > order && value > lower) lower = value; // shorter neighbour (higher order)
+    if (o < order && value < upper) upper = value; // longer neighbour (lower order)
+  }
+  if (!Number.isFinite(upper) && lower === 0) return null;
+  return { lower, upper };
+}
+
+/** Clamp a raw estimate into the chain band, preserving the raw estimate. */
+function applyChainBand<T extends { valueM: number }>(
+  event: T,
+  band: { lower: number; upper: number } | null,
+): T & { unconstrainedValueM?: number } {
+  if (!band) return event;
+  const clamped = Math.max(1, Math.min(Math.max(event.valueM, band.lower), band.upper));
+  if (clamped === event.valueM) return event;
+  return { ...event, valueM: Math.round(clamped), unconstrainedValueM: event.valueM };
+}
+
+/**
+ * ADR-0007 §2 constraint repair: walk each equipment series' established chain
+ * goals shortest→longest and repair violations with explicit, recorded
+ * 'constraint' events (raising the longer club's goal to the binding bound).
+ * Established goals are never lowered here; the independent estimate stays in
+ * unconstrainedValueM. With insufficient reliable evidence the conflict is
+ * left as-is (flagged by the recorded reason of the neighbouring event).
+ */
+function constraintRepairs(
+  data: Dataset,
+  proposals: (AutomaticGoalEvent & { unconstrainedValueM?: number })[],
+  today: string,
+): AutomaticGoalEvent[] {
+  const active = new Map<string, AutomaticGoalEvent>();
+  for (const event of data.automaticGoalHistory)
+    if (event.status === 'established')
+      active.set(`${event.equipmentId ?? ''}${event.club}`, event);
+  for (const p of proposals) active.set(`${p.equipmentId ?? ''}${p.club}`, p);
+  const byEquipment = new Map<string | null, Map<string, AutomaticGoalEvent>>();
+  for (const event of active.values()) {
+    const group = byEquipment.get(event.equipmentId) ?? new Map();
+    group.set(event.club, event);
+    byEquipment.set(event.equipmentId, group);
+  }
+  const repairs: AutomaticGoalEvent[] = [];
+  for (const group of byEquipment.values()) {
+    const chain = [...group.entries()]
+      .filter(([club]) => ironChainClub(club))
+      .sort((a, b) => clubOrder(b[0]) - clubOrder(a[0])); // shortest first
+    let floor = 0;
+    for (const [, event] of chain) {
+      let value = event.valueM;
+      if (value < floor) {
+        repairs.push({
+          ...event,
+          revision: event.revision + 1,
+          valueM: floor,
+          unconstrainedValueM: value,
+          reason: 'constraint',
+          status: 'established',
+          recordedOn: today,
+        });
+        value = floor;
+      }
+      floor = Math.max(floor, value);
+    }
+  }
+  return repairs;
 }
 
 /** Propose at most one append per series using a version-checked dataset snapshot. */
@@ -155,11 +272,19 @@ export function proposeAutomaticGoals(
       const active = history.at(-1);
       const established = carries.length >= 20 && visits.length >= 2;
       if (!active && carries.length >= 10) {
+        // ADR-0007 §2: clamp the raw P90 into the iron-chain band of the same
+        // equipment series; the independent estimate is preserved when clamped.
+        const raw = Math.max(1, Math.round(quantile(carries, 0.9)!));
+        const band = chainBand(series.club, series.equipmentId, data, proposals);
+        const clamped = applyChainBand({ valueM: raw }, band);
         proposals.push({
           club: series.club,
           equipmentId: series.equipmentId,
           revision: 1,
-          valueM: Math.max(1, Math.round(quantile(carries, 0.9)!)),
+          valueM: clamped.valueM,
+          ...(clamped.unconstrainedValueM !== undefined
+            ? { unconstrainedValueM: clamped.unconstrainedValueM }
+            : {}),
           reason: 'initial',
           status: established ? 'established' : 'provisional',
           recordedOn: today,
@@ -305,17 +430,30 @@ export function proposeAutomaticGoals(
         0.5,
       )!;
       if (median < active.valueM + Math.max(3, active.valueM * 0.03)) continue;
+      const band = chainBand(series.club, series.equipmentId, data, proposals);
+      const raw = Math.round(median);
+      const clamped = applyChainBand({ valueM: raw }, band);
+      if (clamped.valueM <= active.valueM) continue; // never lower an established goal
       proposals.push({
         ...active,
         revision: active.revision + 1,
-        valueM: Math.round(median),
-        reason: 'increase',
+        valueM: clamped.valueM,
+        ...(clamped.unconstrainedValueM !== undefined
+          ? { unconstrainedValueM: clamped.unconstrainedValueM }
+          : {}),
+        // A performance-driven increase clamped by the chain is recorded as an
+        // ordering-driven constraint adjustment, keeping the two provenances
+        // distinct (ADR-0007 §2).
+        reason: clamped.unconstrainedValueM !== undefined ? 'constraint' : 'increase',
         recordedOn: today,
         boundary: latestBoundary(window.map((visit) => visit.session)),
         evidence,
       });
     }
   }
+  // ADR-0007 §2: repair existing chain violations with explicit recorded
+  // 'constraint' events (never lowering an established goal).
+  proposals.push(...constraintRepairs(data, proposals, today));
   return proposals;
 }
 
