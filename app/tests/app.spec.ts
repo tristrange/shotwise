@@ -3798,7 +3798,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // rating breakdown — the disclosure points there instead of denying it.
   await expect(methodology).toContainText('ADR-0005');
 
-  // Normalized ratings (ADR-0005, ratings-3): the breakdown shows the overall
+  // Normalized ratings (ADR-0005, ratings-4): the breakdown shows the overall
   // composite and the four category bars; the ADR-0004 raw-metric within-bag
   // standings are removed.
   const rating = card.locator('.rating-breakdown');
@@ -3813,7 +3813,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await expect(scores).not.toContainText('clubs in your bag');
   const ratingMethodology = rating.locator('details');
   await ratingMethodology.locator('summary').click();
-  await expect(ratingMethodology).toContainText('ratings-3');
+  await expect(ratingMethodology).toContainText('ratings-4');
 
   // Personal reference (user-entered): add with validation, persist, edit.
   const personal = card.locator('.personal-reference');
