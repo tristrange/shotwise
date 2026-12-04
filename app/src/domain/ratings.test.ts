@@ -130,13 +130,29 @@ describe('ADR-0005 §4 pure scoring functions (regression fixtures from §8)', (
     expect(consistencyScore(0.25, 'hybrid-iron')).toBeCloseTo(43.1, 1);
   });
 
-  it('direction: P80 lateral anchors; launch is a separate display-only score', () => {
+  it('direction: ADR-0007 §4 logarithmic curve (ratings-4); launch is a separate display-only score', () => {
+    // Excellent anchors score 100; the 50% ceiling scores 0; log interpolation between.
     expect(directionScore(0.08, 'driver-wood')).toBe(100);
-    expect(directionScore(0.25, 'driver-wood')).toBe(0);
     expect(directionScore(0.05, 'hybrid-iron')).toBe(100);
+    expect(directionScore(0.06, 'wedge')).toBe(100);
+    expect(directionScore(0.5, 'driver-wood')).toBe(0);
+    expect(directionScore(0.75, 'wedge')).toBe(0);
+    // log midpoint check: ln(0.5)-ln(0.25) over ln(0.5)-ln(0.08) for driver
+    expect(directionScore(0.25, 'driver-wood')).toBeCloseTo(
+      (100 * (Math.log(0.5) - Math.log(0.25))) / (Math.log(0.5) - Math.log(0.08)),
+      10,
+    );
+    // monotone decreasing between the anchors, safe on invalid input
+    const xs = [0.09, 0.15, 0.25, 0.4, 0.49];
+    const scores = xs.map((x) => directionScore(x, 'driver-wood')!);
+    expect(scores.every((s, i) => i === 0 || s < scores[i - 1]!)).toBe(true);
+    expect(directionScore(0, 'wedge')).toBe(100);
+    expect(directionScore(null, 'wedge')).toBeNull();
+    expect(directionScore(-1, 'wedge')).toBeNull();
+    expect(directionScore(NaN, 'wedge')).toBeNull();
+    expect(directionScore(Infinity, 'wedge')).toBeNull();
     expect(launchDirectionScore(1.5)).toBe(100);
     expect(launchDirectionScore(6)).toBe(0);
-    expect(directionScore(null, 'wedge')).toBeNull();
   });
 
   it('reliability: acceptable-strike percentage — 25% mishits score 75, not 0', () => {
@@ -199,7 +215,9 @@ describe('ADR-0005 fixture consistency (shared calculation source)', () => {
       { cwd: appRoot, encoding: 'utf8', timeout: 60000 },
     );
     // ADR §8 anchors: worked example, scenario tables, sensitivity bounds.
-    for (const anchor of ['79.4', '47.4', '91.0', '99.6', '84.4', '94.4', '103.7%', '93.6 (prov. 3/4)']) {
+    // Directional anchors reflect the ratings-4 logarithmic curve (ADR-0007 §4),
+    // e.g. beginner D lat P80 31.9% → direction 24.5 (was 47.4 under the linear ramp).
+    for (const anchor of ['79.4', '24.5', '91.6', '99.6', '84.4', '94.4', '103.7%', '93.6 (prov. 3/4)']) {
       expect(out).toContain(anchor);
     }
     expect(out).toContain('ratings-2');

@@ -20,7 +20,9 @@ import { filterCohort } from './recap';
 import { quantile } from './statistics';
 
 /**
- * Normalized club ratings, versioned as `ratings-3` (ADR-0005 and ADR-0006).
+ * Normalized club ratings, versioned as `ratings-4` (ADR-0005, ADR-0006,
+ * ADR-0007 §4: logarithmic directional curve with a 50% ceiling replaced the
+ * linear directional ramp; consistency, weights and basis policies unchanged).
  * The current consistency examples import this module as their calculation source.
  * ADR-0005 retains its historical ratings-2 examples.
  *
@@ -41,7 +43,7 @@ import { quantile } from './statistics';
  * directional-control category is withheld from the composite and the launch
  * score is shown separately. Curvature is never treated as landing dispersion.
  */
-export const RATINGS_VERSION = 'ratings-3';
+export const RATINGS_VERSION = 'ratings-4';
 export const RATING_BASIS_POLICY_VERSION = 'rating-basis-1';
 
 /** Fixed rating measurement basis — see ADR-0005 §2. */
@@ -88,12 +90,16 @@ export const CONSISTENCY_ANCHORS: Record<ClubRole, { excellent: number; poor: nu
 /**
  * Directional-control anchors on P80 |lateral finishing error| relative to
  * median carry — the upper tail, so poor offline shots count, not only the
- * typical shot. Provisional product constants.
+ * typical shot. ADR-0007 §4 (approved 2026-12-04, `ratings-4`): logarithmic
+ * interpolation between the role-specific excellent anchor (100 points) and
+ * the shared 50% ceiling (0 points), replacing the linear good/poor ramp.
+ * Provisional product constants.
  */
-export const DIRECTION_ANCHORS: Record<ClubRole, { good: number; poor: number }> = {
-  'driver-wood': { good: 0.08, poor: 0.25 },
-  'hybrid-iron': { good: 0.05, poor: 0.18 },
-  wedge: { good: 0.06, poor: 0.2 },
+export const DIRECTION_CEILING = 0.5;
+export const DIRECTION_ANCHORS: Record<ClubRole, { excellent: number; ceiling: number }> = {
+  'driver-wood': { excellent: 0.08, ceiling: DIRECTION_CEILING },
+  'hybrid-iron': { excellent: 0.05, ceiling: DIRECTION_CEILING },
+  wedge: { excellent: 0.06, ceiling: DIRECTION_CEILING },
 };
 
 /**
@@ -150,14 +156,24 @@ export function consistencyScore(relIqr: number | null, role: ClubRole): number 
   );
 }
 
-/** Directional control: P80 |lateral| / median carry (ADR-0005 §4.3). */
+/**
+ * Directional control: P80 |lateral| / median carry, logarithmic between the
+ * role's excellent anchor (100) and the 50% ceiling (0) — ADR-0007 §4
+ * (ratings-4). Zero, missing and invalid inputs are withheld (null), never
+ * coerced; the ceiling keeps a zero plateau only for extreme dispersion.
+ */
 export function directionScore(
   relLatP80: number | null,
   role: ClubRole,
 ): number | null {
-  if (relLatP80 === null) return null;
+  if (relLatP80 === null || !Number.isFinite(relLatP80) || relLatP80 < 0) return null;
   const a = DIRECTION_ANCHORS[role];
-  return rampScore(relLatP80, a.good, a.poor);
+  if (relLatP80 <= a.excellent) return 100;
+  if (relLatP80 >= a.ceiling) return 0;
+  return 100 * clamp01(
+    (Math.log(a.ceiling) - Math.log(relLatP80)) /
+      (Math.log(a.ceiling) - Math.log(a.excellent)),
+  );
 }
 
 /** Launch-direction score — display-only, never part of the composite. */
