@@ -3,16 +3,7 @@ import { Compass, Wrench } from 'lucide-react';
 import type { ClubProfile } from '../domain/clubProfiles';
 import { validateUserReferenceValue } from '../domain/benchmarks';
 import type { Repository } from '../data/contracts';
-import type {
-  Equipment,
-  ReferenceBasis,
-  ReferenceMetric,
-  ReferenceSource,
-  ReferenceStatistic,
-  ReferenceType,
-  UserReferenceValueRecord,
-  UserReferenceValueSaveInput,
-} from '../domain/model';
+import { isConventionalWedge, type Equipment, type ReferenceBasis, type ReferenceMetric, type ReferenceSource, type ReferenceStatistic, type ReferenceType, type UserReferenceValueRecord, type UserReferenceValueSaveInput } from '../domain/model';
 import {
   BENCHMARK_SOURCES,
   REFERENCE_STATISTIC_LABEL,
@@ -426,6 +417,12 @@ function PersonalReference({
           {automatic.equipment === 'unverified' && ' · equipment unverified'}
         </p>
       )}
+      {!automatic?.goal && isConventionalWedge(club) && (
+        <p className="context">
+          Automatic full-swing carry goals are inactive for conventional wedges
+          (ADR-0007); any history below is preserved for provenance.
+        </p>
+      )}
       {history.length > 0 && (
         <Disclosure summary="Automatic goal history">
           <ul>
@@ -438,6 +435,7 @@ function PersonalReference({
                   {event.recordedOn} · {reason} · {event.valueM} m · {carries} carries across{' '}
                   {event.evidence.length} {event.evidence.length === 1 ? 'visit' : 'visits'}
                   {' · '}{physical ? equipmentDisplayName(physical) : 'equipment unverified'}
+                  {isConventionalWedge(event.club) && ' · inactive (conventional wedge)'}
                 </li>
               );
             })}
@@ -837,7 +835,9 @@ export function ClubProfileCard({
           <RatingBreakdown rating={rating} referenceHref={referenceEditHref(club)} />
         ) : (
           <p className="context">
-            No rating yet — fewer than 10 measured shots on the rating basis.
+            {isConventionalWedge(club)
+              ? 'Conventional wedge — no full-swing rating or automatic carry goal by default (ADR-0007). Raw measurements, session history and Wedge practice analytics are unaffected.'
+              : 'No rating yet — fewer than 10 measured shots on the rating basis.'}
           </p>
         )}
         <p className="context">

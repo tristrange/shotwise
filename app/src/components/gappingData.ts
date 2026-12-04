@@ -1,5 +1,6 @@
 import {
   clubGaps,
+  gappingExclusions,
   type AnalysisQuery,
   type ClubGap,
 } from '../domain/analytics';
@@ -30,6 +31,12 @@ export type GappingView = {
    * each other on the same scale.
    */
   scale: { min: number; max: number };
+  /**
+   * ADR-0007 §3: conventional wedges present in the cohort but excluded from
+   * default full-swing gapping — surfaced so they stay discoverable (Wedge
+   * practice below) instead of disappearing.
+   */
+  excludedWedges: string[];
 };
 
 /**
@@ -75,7 +82,7 @@ export function gappingView(
           ],
     ),
   );
-  return { rows, scale };
+  return { rows, scale, excludedWedges: gappingExclusions(data, basis, query) };
 }
 
 /** One adjacent pair: the longer club above versus the club below it. */

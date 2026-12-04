@@ -5,6 +5,7 @@ import { automaticGoalForShots, equipmentIdentityForShots, historicalAutomaticGo
 import {
   BASES,
   clubOrder,
+  isConventionalWedge,
   isUnknownClub,
   shiftDate,
   type Basis,
@@ -535,7 +536,9 @@ export function clubRating(
   references?: UserReferenceValueRecord[],
 ): ClubRating | null {
   const resolved = resolveShots(data.shots, data.sessions, RATING_BASIS);
-  if (isUnknownClub(club)) return null;
+  // ADR-0007 §3: conventional wedges (GW/SW/LW…) carry no numerical rating or
+  // composite; PW remains iron-style and is rated like the irons.
+  if (isUnknownClub(club) || isConventionalWedge(club)) return null;
   const role = clubRole(club);
   const selected = selectCohort(
     data.shots,
@@ -745,10 +748,42 @@ export function clubRatings(
       .map((r) => resolvedClub(r)),
   );
   return [...clubs]
-    .filter((club) => !isUnknownClub(club))
+    .filter((club) => !isUnknownClub(club) && !isConventionalWedge(club))
     .sort((a, b) => clubOrder(a) - clubOrder(b) || a.localeCompare(b))
     .map((club) => clubRating(data, query, club, references)!)
     .filter((r) => r !== null);
+}
+
+/**
+ * ADR-0007 §3 coverage presentation: clubs present in the selected cohort that
+ * are deliberately excluded from numerical ratings, with the reason — so
+ * excluded conventional wedges stay discoverable instead of disappearing.
+ */
+export function ratingExclusions(
+  data: Dataset,
+  query: AnalysisQuery,
+): { club: string; reason: string }[] {
+  const resolved = resolveShots(data.shots, data.sessions, RATING_BASIS);
+  const selected = selectCohort(
+    data.shots,
+    data.sessions,
+    ratingQuery(query),
+    RATING_BASIS,
+  );
+  const clubs = new Set(
+    selected
+      .map((s) => resolved.get(s.id))
+      .filter((r): r is ResolvedShot => r !== undefined)
+      .map((r) => resolvedClub(r)),
+  );
+  return [...clubs]
+    .filter((club) => isConventionalWedge(club))
+    .sort((a, b) => clubOrder(a) - clubOrder(b) || a.localeCompare(b))
+    .map((club) => ({
+      club,
+      reason:
+        'Conventional wedge — excluded from full-swing ratings and goals by default (see Wedge practice)',
+    }));
 }
 
 export function automaticGoalUnavailable(result: ReturnType<typeof automaticGoalForShots>): string {
@@ -756,6 +791,7 @@ export function automaticGoalUnavailable(result: ReturnType<typeof automaticGoal
     if (result.reason === 'long-label') return 'Carry goals support club labels up to 30 characters';
     if (result.reason === 'mixed-equipment') return 'Different physical clubs in this distance population';
     if (result.reason === 'partial-equipment') return 'Only some carries have a current equipment assignment';
+    if (result.reason === 'conventional-wedge') return 'Conventional wedges have no full-swing carry goal by default';
   }
   return 'No compatible distance reference';
 }
