@@ -3151,10 +3151,13 @@ test('shows exact wedge target groups and keeps unknown swings out of full-swing
     name: 'SW · 30.04 m target',
     exact: true,
   });
+  // ADR-0007 §3: the conventional wedge is excluded from default full-swing
+  // gapping but stays discoverable via the exclusion note.
   const benchmark = page
     .getByRole('list', { name: 'Club carry distances' })
     .getByRole('listitem')
     .filter({ hasText: 'SW' });
+  const wedgeNote = page.getByText(/Conventional wedges \(SW\) are excluded/);
 
   await expect(section).toContainText(
     '6 of 9 wedge shots have a recorded target',
@@ -3183,7 +3186,8 @@ test('shows exact wedge target groups and keeps unknown swings out of full-swing
       }),
     ).toContainText('1 shot');
   }
-  await expect(benchmark).toContainText('65 m');
+  await expect(benchmark).toHaveCount(0);
+  await expect(wedgeNote).toBeVisible();
 
   // The shot-level scatter opens per group and plots the measured carries
   // (the shot with a missing carry is not plotted, never as zero).
@@ -3254,7 +3258,8 @@ test('shows exact wedge target groups and keeps unknown swings out of full-swing
     page.getByText('full · uncertain · included', { exact: true }),
   ).toHaveCount(2);
   await page.goBack();
-  await expect(benchmark).toContainText('44 m');
+  await expect(benchmark).toHaveCount(0);
+  await expect(wedgeNote).toBeVisible();
   await expect(target).toContainText('1 full, 1 partial, 3 unknown intent');
 });
 
@@ -3798,7 +3803,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // rating breakdown — the disclosure points there instead of denying it.
   await expect(methodology).toContainText('ADR-0005');
 
-  // Normalized ratings (ADR-0005, ratings-3): the breakdown shows the overall
+  // Normalized ratings (ADR-0005, ratings-4): the breakdown shows the overall
   // composite and the four category bars; the ADR-0004 raw-metric within-bag
   // standings are removed.
   const rating = card.locator('.rating-breakdown');
@@ -3813,7 +3818,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await expect(scores).not.toContainText('clubs in your bag');
   const ratingMethodology = rating.locator('details');
   await ratingMethodology.locator('summary').click();
-  await expect(ratingMethodology).toContainText('ratings-3');
+  await expect(ratingMethodology).toContainText('ratings-4');
 
   // Personal reference (user-entered): add with validation, persist, edit.
   const personal = card.locator('.personal-reference');
