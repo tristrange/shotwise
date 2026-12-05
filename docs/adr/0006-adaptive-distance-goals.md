@@ -1,10 +1,10 @@
 # ADR-0006 — Adaptive personal carry goals and consistency ratings
 
-Accepted 2026-12-01. This decision supersedes the v2 proposals in PR #110. ADR-0005 continues to govern eligibility, P80 attainment, directional control, category weights and missing measurements. Amended by [ADR-0007](0007-realworld-owner-decisions.md) (2026-12-04 real-data owner decisions: suspect-calibration-evidence handling, cross-club monotonic constraint on automatic iron goals, conventional-wedge exclusion; implementation pending owner approval).
+Accepted 2026-12-01. This decision supersedes the v2 proposals in PR #110. ADR-0005 continues to govern eligibility, P80 attainment, directional control, category weights and missing measurements. Amended by [ADR-0007](0007-realworld-owner-decisions.md) (2026-12-04 real-data owner decisions, implemented in PRs #112–#115 and stabilized in the follow-up review: suspect-calibration-evidence handling, cross-club monotonic constraint on automatic iron goals, conventional-wedge exclusion, establishment reassessment, bag-aware chain contexts, evidence-quality anchor gates).
 
 ## Persisted decisions
 
-At sign-in/backfill and after dataset mutations, evaluate the owner's consistent snapshot through today's local date. Use all active visits with eligible, positive premium-flat carries from the existing strong-strike distance population. A stable goal starts at the whole-metre P90 with 10 carries. It starts established with at least 20 carries across two visits, otherwise provisional. A later establishment records the evidence upgrade and preserves the initial value. A single high-volume visit is still provisional. A later increase needs independent post-establishment evidence.
+At sign-in/backfill and after dataset mutations, evaluate the owner's consistent snapshot through today's local date. Use all active visits with eligible, positive premium-flat carries from the existing strong-strike distance population. A stable goal starts at the whole-metre P90 with 10 carries. It starts established with at least 20 carries across two visits, otherwise provisional. A later establishment records the evidence upgrade and reassesses the value from the complete calibration evidence (ADR-0007 §1 stabilization: the `established` transition itself stays value-pinned by the ledger rules, and the reassessment is appended in the same batch as a `recalibration` revision computed from the goal's own evidence — never from new performance). A single high-volume visit is still provisional. A later increase needs independent post-establishment evidence.
 
 Track a separate series for each recorded/resolved club label and physical equipment ID, including an unassigned series. Partition calibration carries by current shot assignment. An unassigned or stale assignment contributes only to the unverified series. For attainment, require a homogeneous evaluated population. All unassigned uses the unverified goal. All assigned to one club uses its verified goal. Withhold the automatic comparison for partially assigned or conflicting populations. Replacing a physical club starts a separate series. Returning to the original equipment resumes its series. A compatible user-entered carry goal takes precedence and an untagged custom goal applies across equipment. Removing that override exposes the existing automatic history.
 
@@ -16,7 +16,7 @@ The immutable per-series revision ledger is also the active state: the last revi
 
 ## What the golfer sees
 
-Recent and All-time show current-goal attainment for their respective distance populations. Label initial calibration overlap, partial overlap and independent evidence. Establishment preserves the original P90 calibration. An increased target uses the sustained median of visit P80s. Session-specific historical evaluation compares a visit with the automatic goal already in force. The visit must be strictly after that goal’s calibration boundary. A trigger visit keeps the prior target. The ledger records the decision date, so a separate visit on that date with unresolved timing can have no historical comparison. Manual references have no historical revision ledger and are excluded from this column. Withhold when timing is unresolved or no goal was in force. No historical overall rating series is reconstructed.
+Recent and All-time show current-goal attainment for their respective distance populations. Label initial calibration overlap, partial overlap and independent evidence. Establishment (and any later evidence correction or reassessment) recalibrates from the recorded evidence. An increased target uses the sustained median of visit P80s. Session-specific historical evaluation compares a visit with the automatic goal already in force. The visit must be strictly after that goal’s calibration boundary. A trigger visit keeps the prior target. The ledger records the decision date, so a separate visit on that date with unresolved timing can have no historical comparison. Manual references have no historical revision ledger and are excluded from this column. Withhold when timing is unresolved or no goal was in force. No historical overall rating series is reconstructed.
 
 Use the C1 logarithmic consistency curve on the existing full-swing population, including mishits, with the existing minimum evidence and role-specific excellent anchors. The upper anchor is relative IQR 1.0. The examples below show the resulting zero plateau. Keep semantic category colours.
 
@@ -47,8 +47,8 @@ The fixture calls the production proposal function after each addition and recor
 | --- | --- |
 | One visit, 9 carries | No goal |
 | One more carry at 130 m | 130 m, provisional |
-| Another visit, 10 carries at 140 m | 130 m, established |
-| Two visits at 125 m, one exceptional visit at 160 m | Unchanged at 130 m |
-| Three recent visits at 134, 135 and 136 m | Increased to 135 m |
-| Same snapshot, retried | Unchanged at 135 m |
-| Late import before the recorded boundary | Unchanged at 135 m |
+| Another visit, 10 carries at 140 m (establishment reassessment) | 130 m, established + 140 m, recalibration |
+| Two visits at 125 m, one exceptional visit at 160 m | Unchanged at 140 m |
+| Three recent visits at 145, 146 and 147 m | Increased to 146 m |
+| Same snapshot, retried | Unchanged at 146 m |
+| Late import before the recorded boundary | Unchanged at 146 m |

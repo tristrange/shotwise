@@ -137,7 +137,8 @@ const owner = randomUUID(),
   timeoutOwner = randomUUID(),
   goalBackupOwner = randomUUID(),
   goalOwner = randomUUID(),
-  badRestoreOwner = randomUUID();
+  badRestoreOwner = randomUUID(),
+  stabOwner = randomUUID();
 try {
   const input = fixture('first');
   const importSql = `select public.commit_import(${literal(input)});`;
@@ -422,6 +423,59 @@ try {
     assert(!bad.ok, `Invalid ${label} was accepted`);
   }
   requireResult(await query(appendGoal(increase, goalVersion + 1)), 'increase goal');
+
+  // ADR-0007 stabilization lifecycle shapes, through the authenticated append
+  // RPC on a separate owner: same-batch [established, recalibration] pairs,
+  // band-clamped recalibrations with unconstrainedValueM, and constraint
+  // transitions (raise accepted, lower rejected, provisional predecessor rejected).
+  requireResult(await query(`insert into auth.users(id) values ('${stabOwner}');`), 'create stabilization owner');
+  for (let visit = 1; visit <= 5; visit++) {
+    const csv = ['Shot #,Club,Carry Dist. Range (m)', ...Array.from({ length: 10 }, (_, i) => `${i + 1},7i,${110 + visit + i}`)].join('\n');
+    const stabInput = { ...fixture('first'), date: `2026-11-0${visit}`, preview: parseWithClient(csv) };
+    requireResult(await query(asOwner(stabOwner, `select public.commit_import(${literal(stabInput)});`)), `stabilization fixture visit ${visit}`);
+  }
+  const stabSource = JSON.parse(requireResult(await query(asOwner(stabOwner, snapshotSql)), 'read stabilization source'));
+  const stabEvidence = stabSource.sessions.sort((a, b) => a.date.localeCompare(b.date)).map((session) => {
+    const shotIds = stabSource.shots.filter((shot) => shot.sessionId === session.id).map((shot) => shot.id);
+    return { sessionId: session.id, shotIds, date: session.date, time: session.time, n: shotIds.length, p80: 140 };
+  });
+  const stabVersion = () => query(asOwner(stabOwner, 'select public.dataset_version();'));
+  const stabAppend = async (events) => {
+    const version = Number(requireResult(await stabVersion(), 'read stabilization version'));
+    return query(asOwner(stabOwner, `select public.append_automatic_goals(${version},${literal(events)},'${stabOwner}');`));
+  };
+  const stabInitial = {
+    club: '7i', equipmentId: null, revision: 1, valueM: 120,
+    reason: 'initial', status: 'provisional', recordedOn: '2026-11-16',
+    formulaVersion: 'adaptive-1', boundary: { date: stabEvidence[0].date, time: null },
+    evidence: [stabEvidence[0]],
+  };
+  requireResult(await stabAppend([stabInitial]), 'stabilization initial');
+  // A recalibration may not follow a provisional predecessor.
+  const earlyRecalibration = await stabAppend([{ ...stabInitial, revision: 2, reason: 'recalibration', status: 'established', valueM: 115, evidence: stabEvidence.slice(0, 2), boundary: { date: stabEvidence[1].date, time: null } }]);
+  assert(!earlyRecalibration.ok, 'Recalibration from a provisional goal was accepted');
+  // Same-batch establishment reassessment: pinned 'established' + 'recalibration'.
+  const established = { ...stabInitial, revision: 2, reason: 'established', status: 'established', boundary: { date: stabEvidence[1].date, time: null }, evidence: stabEvidence.slice(0, 2) };
+  const reassessed = { ...established, revision: 3, reason: 'recalibration', valueM: 115, evidence: stabEvidence.slice(0, 2) };
+  requireResult(await stabAppend([established, reassessed]), 'same-batch established + recalibration');
+  // Band-clamped recalibration keeps the raw estimate in unconstrainedValueM.
+  const clamped = { ...reassessed, revision: 4, reason: 'recalibration', valueM: 118, unconstrainedValueM: 115, evidence: stabEvidence.slice(0, 2) };
+  requireResult(await stabAppend([clamped]), 'band-clamped recalibration with unconstrainedValueM');
+  // Constraint events raise an established goal and preserve the raw estimate.
+  const constraint = { ...clamped, revision: 5, reason: 'constraint', valueM: 125, unconstrainedValueM: 118, evidence: stabEvidence.slice(0, 2) };
+  requireResult(await stabAppend([constraint]), 'constraint raise');
+  const loweringConstraint = { ...constraint, revision: 6, valueM: 124 };
+  const badConstraint = await stabAppend([loweringConstraint]);
+  assert(!badConstraint.ok, 'Constraint lowering an established goal was accepted');
+  const stabGoals = JSON.parse(requireResult(await query(asOwner(stabOwner, `select public.dataset_page('automaticGoalHistory',0,100);`)), 'read stabilization ledger'));
+  assert(
+    stabGoals.length === 5 &&
+      stabGoals[2].reason === 'recalibration' && stabGoals[2].valueM === 115 &&
+      stabGoals[3].unconstrainedValueM === 115 && stabGoals[3].valueM === 118 &&
+      stabGoals[4].reason === 'constraint' && stabGoals[4].valueM === 125 && stabGoals[4].unconstrainedValueM === 118,
+    `Stabilization ledger wrong: ${JSON.stringify(stabGoals.map((g) => [g.revision, g.reason, g.valueM, g.unconstrainedValueM]))}`,
+  );
+
   const manual = { id: randomUUID(), club: '7i', metric: 'carry', valueM: 145, note: null, revision: null };
   requireResult(await query(asOwner(goalOwner, `select public.save_reference_value(${literal(manual)});`)), 'save manual goal');
   const references = JSON.parse(requireResult(await query(asOwner(goalOwner, `select public.dataset_page('userReferenceValues',0,100);`)), 'read manual goal'));
@@ -444,7 +498,7 @@ try {
     'Concurrent import, review, restore/import, and CSV provenance tests passed.',
   );
 } finally {
-  const owners = `'${owner}','${raceOwner}','${sourceOwner}','${backupOwner}','${timeoutOwner}','${goalBackupOwner}','${goalOwner}','${badRestoreOwner}'`;
+  const owners = `'${owner}','${raceOwner}','${sourceOwner}','${backupOwner}','${timeoutOwner}','${goalBackupOwner}','${goalOwner}','${badRestoreOwner}','${stabOwner}'`;
   const cleanup = await query(
     `delete from public.user_reference_values where owner_id in (${owners}); delete from public.automatic_goal_history where owner_id in (${owners}); delete from public.review_events where owner_id in (${owners}); delete from public.reviews where owner_id in (${owners}); delete from public.shots where owner_id in (${owners}); delete from public.imports where owner_id in (${owners}); delete from public.sessions where owner_id in (${owners}); delete from private.versions where owner_id in (${owners}); delete from auth.users where id in (${owners});`,
   );

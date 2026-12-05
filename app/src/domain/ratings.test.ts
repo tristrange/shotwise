@@ -235,8 +235,14 @@ describe('ADR-0006 worked examples', () => {
     expect(output).toContain(RATINGS_VERSION);
     expect(output).toContain('| Beginner | 12 | 80.0 | 54.7% | 18.7 |');
     expect(output).toContain('| High variability | 12 | 30.0 | 245.8% | 0.0 |');
-    expect(output).toContain('| Three recent visits at 134, 135 and 136 m | 135 m, increase, established |');
-    expect(output).toContain('| Late import before the recorded boundary | unchanged at 135 m |');
+    // Establishment reassessment (ADR-0007 §1): the pinned 130 m provisional is
+    // recomputed from the complete evidence (10x130 + 10x140 -> P90 140) in the
+    // same batch, so later 134-136 m visits cannot raise it further.
+    expect(output).toContain(
+      '| Another visit, 10 carries at 140 m (establishment reassessment) | 130 m, established, established + 140 m, recalibration, established |',
+    );
+    expect(output).toContain('| Three recent visits at 145, 146 and 147 m | 146 m, increase, established |');
+    expect(output).toContain('| Late import before the recorded boundary | unchanged at 146 m |');
   });
 });
 

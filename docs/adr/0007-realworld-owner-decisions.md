@@ -1,7 +1,7 @@
 # ADR-0007 — Real-world analytics owner decisions (2026-12-04)
 
-Status: **approved by the owner on 2026-12-04** (all five decision areas A–E in the approval message). Implemented in four focused PRs: (1) conventional wedge exclusion + coverage presentation, (2) versioned logarithmic directional scoring, (3) high-side plausibility review aid + recalibration evidence handling, (4) robust initial calibration + monotonic automatic goal constraints. Terminology correction per the approval: carry ÷ ball speed is **not** smash factor (clubhead speed is absent from the exports); this document uses "carry-to-speed ratio".
-Date: 2026-12-04
+Status: **approved by the owner on 2026-12-04** (all five decision areas A–E in the approval message). Implemented in four focused PRs (#112–#115) and **stabilized by the post-merge implementation review recorded in §7 below** (2026-12-05): the review fixed historical attainment for constraint events, introduced bag-aware chain contexts, the establishment reassessment, richer evidence-quality anchor gates, and ledger-lifecycle hardening — all within the existing ledger vocabulary, so **no new migration is required** and the already-reviewed hosted schema accepts every event the client can now emit. Terminology correction per the approval: carry ÷ ball speed is **not** smash factor (clubhead speed is absent from the exports); this document uses "carry-to-speed ratio".
+Date: 2026-12-04; stabilization review 2026-12-05
 Related: amends ADR-0006 (adaptive goals, consistency) and ADR-0005 (ratings); `docs/ROADMAP.md` §13.11; evaluation harness `app/scripts/verify-realworld.ts` (B2)
 
 These decisions follow the first real-world evaluation of PR #111 on the owner's own
@@ -64,13 +64,55 @@ A suspect-evidence correction must never be recorded as a "decrease".
   only 10 shots — the aid is deliberately conservative and the owner's confirmation was the
   catch. Terminology: carry ÷ ball speed is a ratio, not smash factor.
 - `recalibration` ledger reason (schema, backup validation, migration
-  `20261204120000_goal_recalibration.sql`): proposed only when evidence shots of the active
+  `20261204120000_goal_recalibration.sql`): proposed when evidence shots of the active
   established goal were corrected (excluded, club-corrected away, archived, or no longer
   broader-eligible); the value is recomputed from the remaining evidence (P90, or median
   visit P80 for increase-calibrated series) and may decrease — the only such path. Real-data
   check: excluding the confirmed 182 m row proposes `4i rev3 = 148 m, reason=recalibration`
   (from 168 m), old revisions preserved, re-run idempotent; poor sessions alone propose
   nothing.
+
+**Stabilization (2026-12-05, §7.1): the four-stage calibration distinction.** The review
+confirmed that retaining the provisional P90 value indefinitely at establishment leaves the
+small-sample problem unsolved (on the owner's exports the 4i goal stayed 168 m forever while
+complete-dataset initialization on the same data gives 148 m). The implemented distinction:
+
+1. **Immediate provisional P90 goal** — `initial`/provisional at ≥10 carries (unchanged).
+2. **Reassessment using stronger evidence at establishment** — when a provisional goal meets
+   the establishment criteria (≥20 carries over ≥2 visits), the `established` transition
+   stays value-pinned (the ledger transition rule requires it), and the value is immediately
+   reassessed from the **complete calibration evidence** (same estimator: P90 over all
+   evidence carries, or median visit P80 for increase-calibrated series) and appended in the
+   **same batch** as a `recalibration` revision. It recomputes from the goal's *own* evidence
+   only — never from new performance — so ordinary poor sessions cannot move an established
+   goal through this path, and it is idempotent (after it fires, the value matches its own
+   evidence and nothing further is proposed).
+3. **Established goals never decrease due to ordinary poor performance** — unchanged:
+   post-establishment the only value-changing paths are `increase` (upward, 3-visit rule),
+   evidence-quality `recalibration` (corrected evidence), and `constraint` (upward ordering).
+4. **Evidence-quality recalibration** — corrected evidence only, recorded with the distinct
+   `recalibration` reason (above).
+
+**Evaluation of the establishment reassessment on the owner's exports** (read-only, 757
+shots, both arrival modes, all values in-memory simulations): chronological arrival pinned →
+reassessed at establishment: 4H 170→165, 4i 168→152, 5i 121→130, 6i 129→128, 9i 102→101,
+PW 93→95, D 197→196, 7i and 8i unchanged. Complete-dataset initialization on the full export
+(which never pins) gives the single-visit P90 directly: 4i 148, 4H 160, 5i 130, 6i 129,
+8i 107, 9i 102, 7i 116, PW 92, D 194. Chronological and complete-dataset goals therefore
+converge within a few metres once establishment evidence is complete — the gap that remained
+was exactly the pinned provisional value, now closed. The 182 m suspect row still only enters
+via review correction (excluding it proposes 4i = 148 m, `recalibration`); nothing is
+excluded or reassigned automatically.
+
+**Small-sample risk without a causal baseline (§7.5).** The high-side aid `high-side-1`
+deliberately keeps its ≥20-shot causal baseline and still abstains on the 182 m row (that
+session's 4i baseline is 10). The stabilization adds an **upper-tail sensitivity** check
+computed from the calibration evidence alone: P90 vs P90 after dropping the top decile; a gap
+beyond max(5 m, 5%) marks the calibration outlier-driven (4i evidence: 168 vs 148.2 trimmed,
+gap 19.8 m → sensitive at n = 11, and 151.5 vs 139.0 at n = 24). This flags the motivating
+case with no causal baseline at all and feeds the anchor gate below. Conservative anomaly
+handling is otherwise unchanged: the aid stays advisory, and uncertain measurements are
+never excluded or reassigned.
 
 ## 2. Cross-club monotonicity of automatic iron goals — evaluated approach
 
@@ -155,6 +197,22 @@ estimator (no `formulaVersion` change); outlier risk is handled by the §1 high-
 - Manual goals keep precedence (reference resolution unchanged); a conflicting manual goal is
   never rewritten or propagated to other clubs.
 
+**Stabilization (2026-12-05, §7.2–7.3): historical attainment and chain context.**
+- `historicalAutomaticGoal` now treats `constraint` events as value-changing (they raise the
+  effective target), so historical visits resolve against the ordering-adjusted goal in force;
+  `established` events stay excluded (they never change the value). A constraint recorded
+  after a visit's date is never applied retroactively — the recordedOn/boundary timing rules
+  are unchanged. `automaticGoalForShots` keeps the provenance split: `goal` is the effective
+  target (possibly a `constraint` event), while `calibration` is the last
+  `initial`/`increase`/`recalibration` event the overlap is computed against — a constraint
+  never replaces calibration provenance (its raw estimate stays in `unconstrainedValueM`).
+- The chain context is now **bag-aware**: all *in-bag* physical clubs form one chain context,
+  so different numbered irons (which normally have different equipment IDs) order against each
+  other; retired/unknown equipment keeps an isolated per-club context (old and replacement
+  equipment are never mixed), and the unassigned series keeps its own context and stays fully
+  automatic. No equipment or iron-set configuration is required; with no assignments the
+  behavior is exactly the previous per-series chaining.
+
 ## 3. Conventional wedges out of the full-swing rating system (default)
 
 **Implemented (PR 1 of 4, #112).**
@@ -211,15 +269,19 @@ B keeps a zero plateau only at ≥50% relLatP80 and spreads the mid-range. Ancho
 provisional until more target-practice sessions accumulate; no formula change without
 approval.
 
-## 5. Scope and approval gates
+## 5. Scope and approval gates — resolved
 
 Unchanged: the logarithmic consistency formula (ADR-0006 C1), the composite weights
 20/25/30/25, and the upward-only established-goal policy. Presentation fixes stay separate
-from statistical changes. **Approval is required before implementing:** (a) a high-side
-plausibility review aid for calibration evidence (§1), (b) any `recalibration` ledger
-reason or other goal-lifecycle change (§1), (c) the proposal-time isotonic clamp and
-weak-calibration anchor rules (§2), (d) conventional-wedge exclusion and goal inactivity
-derivation (§3), (e) any directional anchor/curve change (§4).
+from statistical changes. All five approval gates from the 2026-12-04 approval message are now
+**implemented and merged** (PRs #112–#115): (a) the high-side plausibility review aid, (b) the
+`recalibration` ledger reason, (c) the proposal-time chain clamp and weak-calibration anchor
+rules, (d) conventional-wedge exclusion and goal inactivity derivation, (e) the ratings-4
+directional curve — and the §7 stabilization stayed within the same approved vocabulary
+(existing reasons/fields only, no new estimator, no schema change). **Still gated on owner
+approval:** any future change to directional anchors/curves beyond ratings-4, any change to
+the P90 initial estimator, and any new ledger reason or schema change (those would need a new
+reviewed migration before hosted deployment).
 
 ## 6. What the real-data evaluation did and did not establish
 
@@ -233,3 +295,166 @@ artifact (§1); the two ordering violations and the PAVA before/after (§2); wed
 owner-confirmed 182 m suspect, so all 111 auto mishits, 3 auto partials, 21 advisory
 wrong-club suspicions and 4 inferred labels remain _suspected, requiring golfer feedback_
 (the B2 labelling pilot can confirm/refute them).
+
+## 7. Implementation stabilization review (2026-12-05)
+
+Post-merge review of the implemented automatic goal logic (PRs #112–#115). All changes are
+domain-logic only in `app/src/domain/adaptiveGoals.ts` plus regression tests
+(`app/src/domain/adaptiveGoals.test.ts`, `app/scripts/test-db.mjs`); **no schema change and no
+new migration** — the client emits only the five existing reasons and the existing optional
+`unconstrainedValueM`, which the already-reviewed migrations already accept (verified through
+the authenticated `append_automatic_goals` RPC in `npm run test:db`).
+
+### 7.1 Robust initial calibration (§1 above)
+
+Implemented the four-stage distinction (provisional P90 → establishment reassessment →
+upward-only established goals → evidence-quality recalibration), evaluated on the owner's
+exports in both chronological-arrival and complete-dataset modes (numbers in §1). The
+reassessment never fires from ordinary poor performance (it recomputes from the goal's own
+recorded evidence) and is idempotent across refreshes. Small-sample calibration risk is now
+identified without an extensive causal baseline via the upper-tail sensitivity check on the
+calibration evidence (P90 vs top-decile-trimmed P90), which flags the 182 m 4i artifact at
+n = 11. Uncertain measurements are never automatically excluded or reassigned; the high-side
+aid remains advisory with its conservative ≥20-shot baseline.
+
+### 7.2 Historical attainment correctness
+
+`historicalAutomaticGoal` now includes `constraint` events among value-changing reasons
+(ordering adjustments change the effective target and are represented in historical
+attainment); historical sessions are still never evaluated retroactively against goals not
+yet in force (recordedOn/boundary timing rules unchanged — covered by regression tests).
+`automaticGoalForShots` computes calibration overlap against the last
+`initial`/`increase`/`recalibration` event; `constraint` events remain ordering provenance
+only (`unconstrainedValueM` keeps the raw estimate).
+
+### 7.3 Equipment-aware monotonic ordering
+
+Chain contexts are bag-aware (§2 above): in-bag physical clubs chain together across their
+different equipment IDs; retired/replacement equipment stays isolated; the unassigned series
+stays automatic and separate. No owner configuration is required and no equipment-management
+redesign was introduced. Regression tests cover cross-physical-iron clamping and repairs,
+retired isolation, and unassigned chaining.
+
+### 7.4 Recalibration × constraint ledger lifecycle
+
+Reviewed the complete lifecycle; fixes and verifications:
+
+- **Revision sequencing within a batch** — at most one value-changing proposal per series per
+  run, and constraint repairs build on this batch's proposals, so revisions are consecutive
+  per series within one append (regression-tested; the RPC accepts the same-batch
+  `[established, recalibration]` and `[recalibration, constraint]` shapes — verified in
+  `test:db`).
+- **Append-RPC compatibility** — all emitted shapes pass `private.insert_automatic_goal`
+  (local `npm run test:db` against the same migration set); invalid transitions (recalibration
+  from provisional, lowering constraint, reused/duplicate visits, early boundary) are rejected.
+- **Idempotency / no oscillation** — re-running on the applied ledger proposes nothing
+  (unit-tested over three successive refreshes and on the real-data simulation); recalibration
+  values are clamped into the chain band at proposal time, so a corrected goal cannot fight a
+  valid ordering constraint back and forth.
+- **Recalibration of previously constrained goals** — fires on corrected evidence and is
+  band-clamped, preserving ordering (raw estimate in `unconstrainedValueM`).
+- **Stale `unconstrainedValueM`** — stripped from every new event that is not itself clamped
+  (established/recalibration/unclamped increase paths previously inherited it via object spread).
+- **Equipment reassignment, multiple neighbouring clubs changing together, previously
+  corrected evidence** — all covered by regression tests; series stay per (club, equipment).
+
+### 7.5 Weak calibration anchors
+
+The old protection (≥10 still-valid evidence shots) is replaced by an evidence-quality gate: a
+goal anchors the chain only if it is **established**, has **≥10 still-valid evidence shots**,
+**≥2 substantive visits** (≥3 valid shots each — a large sample count alone never implies
+reliable calibration), an **upper-tail-stable** calibration sample (P90 vs top-decile-trimmed
+P90 within max(5 m, 5%)), and **no advisory-suspect evidence shots** (high-side-1 flags).
+Weak goals neither anchor nor are constraint-repair targets until recalibrated. On the owner's
+exports this marks the outlier-driven 4i/4H/5i/6i calibrations (e.g. 4i gap 19.8 m at n = 11)
+while leaving the large-n, multi-visit goals (9i n = 77) strong. The owner's beginner-level
+performance is never used as a population benchmark.
+
+### 7.6 Consolidated before/after real-world evaluation (757 shots, read-only)
+
+Re-run of the complete evaluation on the same 7 exports (2026-09-12 → 2026-12-03) with the
+production functions, before (main @ e81e47e) and after the stabilization. **All ledger
+values are in-memory simulations** produced by `proposeAutomaticGoals` (chronological arrival
+unless stated); no database was touched, nothing persisted, and no private data committed.
+Ratings are `ratings-4`, all-mode unless stated.
+
+Automatic goals (chronological arrival, active value, before → after):
+
+| club | before | after | note |
+| --- | ---: | ---: | --- |
+| PW | 93 | 95 | reassessed at establishment |
+| 9i | 102 (raw 107, clamped) | 101 | reassessed |
+| 8i | 102 | 102 | unchanged |
+| 7i | 113 | 113 | unchanged |
+| 6i | 121 (raw 129, clamped) | 128 | 5i anchor weakened (upper-tail), raw 129 kept, then reassessed |
+| 5i | 121 | 130 | reassessed at establishment |
+| 4i | 168 | **152** | the small-sample artifact; full-data init gives 148 |
+| 4H | 170 | 165 | reassessed |
+| D | 197 | 196 | reassessed |
+
+Iron chain PW ≤ 9i ≤ … ≤ 4i holds after (and before) — monotone in both runs; re-proposal on
+the full snapshot is idempotent in both runs (0 new proposals).
+
+Distance potential score (p80 vs automatic goal) and composite, all-mode, before → after:
+
+| club | dist before → after | composite before → after |
+| --- | --- | --- |
+| D | 93.4 → 93.9 | 58.1 → 58.2 |
+| 4H | 91.3 → 94.1 | 46.6 → 47.2 |
+| 4i | 82.5 → 91.2 | 44.2 → 46.0 |
+| 5i | 100 → 96.3 | 68.4 → 67.7 |
+| 6i | 100 → 96.9 | 60.3 → 59.7 |
+| 7i | 99.1 → 99.1 | 54.6 → 54.6 |
+| 8i | 100 → 100 | 81.2 → 81.2 (provisional 3/4, direction withheld) |
+| 9i | 95.1 → 96.0 | 67.4 → 67.6 |
+| PW | 94.2 → 92.2 | 69.8 → 69.4 |
+
+Recent-window (60-day) composites move the same way (4i 38.0 → 39.6, 5i 67.0 → 66.8,
+9i 70.8 → 71.0, PW 69.7 → 69.3, others within ±0.6). **Consistency, directional and
+reliability categories are unchanged** (no classifier or curve change): e.g. 8i relIqr 17.1%
+→ score 54.9, direction unmeasured (withheld from composite), reliability mishit share 7.4%;
+directional evidence stays `early`/`provisional` per club (n = 10–30), PW
+`provisional-high-sample`; GW/SW remain excluded as conventional wedges (coverage-listed).
+Withheld ratings are unchanged in kind: 8i composite provisional (coverage 3/4), distance
+evidence `early` for 5i in the recent window, `no-shots`/`conventional-wedge` for ?/GW/SW.
+Calibration overlap stays `partial` all-mode and `independent` recent-window except 6i
+(partial) — now computed against the recalibration event where one exists. Historical
+attainment per visit now resolves against the goal actually in force at the time, including
+recalibrated and constraint-adjusted targets (e.g. 9i 2026-10-28: 100 @ 101 after, was
+100 @ 102 before; 6i 2026-11-20 keeps the pre-recalibration 129 m target for that same-day
+visit — non-retroactive).
+
+## 8. Intent/contact investigation status (no classifier changes)
+
+Reported as requested; **no speculative classifier changes were introduced**.
+
+- **PW partial swings:** on the 757 real shots, PW has 91 resolved shots: 79 assessed `full`,
+  2 auto `partial`, 10 `unknown` (baseline abstention, MIN_BASELINE = 10 not yet reached).
+  `isWedge` includes PW, so `intentFor` does distinguish likely partial PW swings (unit-tested);
+  the 2 auto partials and all 3 auto partials overall remain *suspected* (no ground truth).
+- **Unused target-based partial-detection path:** the `targeted` branch in `classify.ts`
+  (wedge carry matching the recorded target within max(5 m, 10%) AND below 0.7× the recent
+  club median, contact `typical` only when flight/share are normal) is unit-tested but fired
+  **0 times** on the real exports — only 135/757 shots have a recorded target (>0), and none
+  met all conditions together. It stays display-only evidence for intent, never proof; a
+  successful full swing at target distance stays `full`.
+- Anomaly aids on real data: `high-side-1` flags 9/757 shots (1.2%, abstaining on the 182 m
+  row as documented); auto mishits 109, auto partials 3 — all suspected pending the B2
+  labelling pilot; no accuracy claims.
+
+## 9. Database deployment status (2026-12-05)
+
+- Local stack: all 11 migrations applied in order, including `20261129120000_import_restore_performance.sql`,
+  `20261201162817_adaptive_goal_ledger.sql`, `20261204120000_goal_recalibration.sql`,
+  `20261204130000_goal_constraints.sql` (`npx supabase migration list`); `npm run test:db`
+  passes against them, now also covering the stabilization batch shapes through the
+  authenticated append RPC.
+- **No new migration was added** by the stabilization — it is domain-logic only, so the four
+  reviewed migrations remain the complete schema change for ADR-0007 and are the only
+  candidates for hosted apply.
+- Hosted project: `shotwise` (`jkehuniqbgbloefiezds`) is linked locally. Hosted verification
+  (`npx supabase migration list --remote=...`, `db push --dry-run --skip-vault`, backup
+  verification) requires `SUPABASE_ACCESS_TOKEN`, which is **not available in this session**;
+  **nothing was applied to or changed on the hosted project**. Per `docs/database.md`, apply
+  only the four reviewed migrations to the confirmed hosted project with the documented
+  dry-run and backup-verification procedure once a token is available.
