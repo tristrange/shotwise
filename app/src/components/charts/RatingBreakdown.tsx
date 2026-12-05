@@ -157,6 +157,17 @@ export function RatingBreakdown({
             ? ` vs ${REFERENCE_LABEL[d.reference.type]} ${decimal.format(d.reference.valueM)} m`
             : ` · ${automaticGoalUnavailable(d.automatic).toLowerCase()}`}
           {d.reference?.type === 'automatic-goal' && ` · ${automaticGoalDescription(d.automatic)}`}
+          {d.independent && (
+            <>
+              {' · post-calibration P80 '}
+              {d.independent.p80 === null ? '—' : decimal.format(d.independent.p80) + ' m'}
+              {` (n=${d.independent.n}) → `}
+              {scoreText(d.independent.score)}
+              {d.independent.overlap === 'partial-neighbours'
+                ? ' · partial (neighbour calibration in window)'
+                : ' · independent'}
+            </>
+          )}
         </>
       ) : (
         withheldReason('distancePotential', d)
@@ -210,7 +221,7 @@ export function RatingBreakdown({
             Ratings use the fixed {RATING_BASIS} rating basis ({RATINGS_VERSION}) — changing
             the display basis never changes them.
           </p>
-          <p>Distance — {meta(d)}{d.reference && <> · reference: {REFERENCE_LABEL[d.reference.type]} {decimal.format(d.reference.valueM)} m{d.reference.statistic && d.reference.statistic !== 'other' ? ` (${statisticLabels[d.reference.statistic]})` : ''}{d.reference.match === 'family' ? ' · family-level basis' : ''}{d.reference.recordedOn ? ` · recorded ${d.reference.recordedOn}` : ''}</>}{!d.reference && d.p80 !== null && <> · no compatible reference</>}{withheldDetail('distancePotential', d) && <> · withheld: {withheldDetail('distancePotential', d)}</>}</p>
+          <p>Distance — {meta(d)}{d.reference && <> · reference: {REFERENCE_LABEL[d.reference.type]} {decimal.format(d.reference.valueM)} m{d.reference.statistic && d.reference.statistic !== 'other' ? ` (${statisticLabels[d.reference.statistic]})` : ''}{d.reference.match === 'family' ? ' · family-level basis' : ''}{d.reference.recordedOn ? ` · recorded ${d.reference.recordedOn}` : ''}</>}{!d.reference && d.p80 !== null && <> · no compatible reference</>}{withheldDetail('distancePotential', d) && <> · withheld: {withheldDetail('distancePotential', d)}</>}{d.independent && <> · post-calibration attainment: P80 {d.independent.p80 === null ? '—' : decimal.format(d.independent.p80)} m over {d.independent.n} carries in {d.independent.visits} {d.independent.visits === 1 ? 'visit' : 'visits'} strictly after the goal's decision boundary → {scoreText(d.independent.score)} vs goal {d.independent.goalM} m ({d.independent.overlap === 'partial-neighbours' ? 'partial: neighbour calibration sessions fall inside this window, so independence is not claimed for the fitted target' : 'independent of calibration evidence'}); display-only, not part of the composite</>}</p>
           <p>Consistency — {meta(c)}{withheldDetail('consistency', c) && <> · withheld: {withheldDetail('consistency', c)}</>}</p>
           <p>
             Direction — {meta(dir)}

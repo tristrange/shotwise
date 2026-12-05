@@ -476,6 +476,28 @@ try {
     `Stabilization ledger wrong: ${JSON.stringify(stabGoals.map((g) => [g.revision, g.reason, g.valueM, g.unconstrainedValueM]))}`,
   );
 
+  // ADR-0008: 'refit' (adaptive-2) transitions through the authenticated append
+  // RPC — a bag-aware methodology refit may hold or raise an established goal
+  // (never lower it) and preserves the raw estimate in unconstrainedValueM.
+  // Legacy adaptive-1 events stay valid; unknown formula versions are rejected.
+  const refitRaise = { ...constraint, revision: 6, reason: 'refit', valueM: 130, unconstrainedValueM: 128, formulaVersion: 'adaptive-2' };
+  requireResult(await stabAppend([refitRaise]), 'refit raise (adaptive-2)');
+  const refitLower = { ...refitRaise, revision: 7, valueM: 129 };
+  const badRefitLower = await stabAppend([refitLower]);
+  assert(!badRefitLower.ok, 'Refit lowering an established goal was accepted');
+  const badVersion = { ...refitRaise, revision: 7, valueM: 131, formulaVersion: 'adaptive-3' };
+  const badRefitVersion = await stabAppend([badVersion]);
+  assert(!badRefitVersion.ok, 'Unknown formulaVersion was accepted');
+  const legacyAfter = { ...refitRaise, revision: 7, reason: 'constraint', valueM: 132, formulaVersion: 'adaptive-1', unconstrainedValueM: 130 };
+  requireResult(await stabAppend([legacyAfter]), 'legacy adaptive-1 event after a refit');
+  const stabGoals2 = JSON.parse(requireResult(await query(asOwner(stabOwner, `select public.dataset_page('automaticGoalHistory',0,100);`)), 'read refit ledger'));
+  assert(
+    stabGoals2.length === 7 &&
+      stabGoals2[5].reason === 'refit' && stabGoals2[5].valueM === 130 && stabGoals2[5].formulaVersion === 'adaptive-2' && stabGoals2[5].unconstrainedValueM === 128 &&
+      stabGoals2[6].reason === 'constraint' && stabGoals2[6].formulaVersion === 'adaptive-1' && stabGoals2[6].valueM === 132,
+    `Refit ledger wrong: ${JSON.stringify(stabGoals2.map((g) => [g.revision, g.reason, g.valueM, g.formulaVersion, g.unconstrainedValueM]))}`,
+  );
+
   const manual = { id: randomUUID(), club: '7i', metric: 'carry', valueM: 145, note: null, revision: null };
   requireResult(await query(asOwner(goalOwner, `select public.save_reference_value(${literal(manual)});`)), 'save manual goal');
   const references = JSON.parse(requireResult(await query(asOwner(goalOwner, `select public.dataset_page('userReferenceValues',0,100);`)), 'read manual goal'));

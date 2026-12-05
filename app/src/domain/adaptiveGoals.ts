@@ -16,6 +16,177 @@ import { quantile } from './statistics';
 
 type Boundary = AutomaticGoalEvent['boundary'];
 type Evidence = AutomaticGoalEvent['evidence'][number];
+
+/**
+ * ADR-0008: bag-aware automatic goal estimator, `adaptive-2`. All new
+ * proposals are emitted with this formula version; legacy `adaptive-1`
+ * ledger events stay valid and are transitioned once, explicitly, via
+ * `refit` revisions (never rewritten).
+ */
+export const AUTOMATIC_GOAL_FORMULA_VERSION = 'adaptive-2' as const;
+export const LEGACY_AUTOMATIC_GOAL_FORMULA_VERSION = 'adaptive-1' as const;
+
+/** Reasons whose event changed the effective target (historical resolution). */
+export const VALUE_CHANGING_REASONS = [
+  'initial',
+  'increase',
+  'recalibration',
+  'constraint',
+  'refit',
+] as const;
+
+/** True when a visit is strictly after a decision boundary (ADR-0006 timing). */
+export function isAfterBoundary(
+  visit: Pick<Session, 'date' | 'time'>,
+  boundary: Boundary,
+): boolean {
+  return isAfter(visit, boundary);
+}
+
+// ---------------------------------------------------------------------------
+// ADR-0008 estimator primitives — deterministic, versioned, no owner settings
+// ---------------------------------------------------------------------------
+
+/**
+ * Evidence strength of one calibration sample (ADR-0008 §3): sample-size,
+ * visit-diversity and upper-tail factors only. Product constants: a full
+ * strength sample is 30 carries (REF_SAMPLE_N); one substantive visit halves
+ * the visit factor (a visit is substantive with >= 3 valid shots, matching
+ * the ledger gate); an upper-tail-sensitive sample keeps a quarter.
+ */
+export const REF_SAMPLE_N = 30;
+export const SUBSTANTIVE_VISIT_MIN_SHOTS = 3;
+export const TAIL_SENSITIVE_WEIGHT = 0.25;
+
+export function evidenceStrength(
+  n: number,
+  substantiveVisits: number,
+  tailSensitive: boolean,
+): number {
+  const sample = Math.min(1, n / REF_SAMPLE_N);
+  const visit =
+    substantiveVisits >= 2 ? 1 : substantiveVisits === 1 ? 0.5 : 0.25;
+  return sample * visit * (tailSensitive ? TAIL_SENSITIVE_WEIGHT : 1);
+}
+
+/**
+ * ADR-0008 §4: advisory-suspect influence. An advisory high-side flag never
+ * excludes or modifies a shot; it only affects anchoring. The calibration is
+ * materially sensitive when P90 moves by more than
+ * max(ADVISORY_SENSITIVITY_M, ADVISORY_SENSITIVITY_RATIO x P90) when the
+ * advisory-flagged shots are dropped. A stable estimate keeps the club
+ * anchor-eligible; a sensitive one is withheld as an anchor.
+ */
+export const ADVISORY_SENSITIVITY_M = 2;
+export const ADVISORY_SENSITIVITY_RATIO = 0.02;
+
+export function advisorySensitivity(
+  carries: number[],
+  carriesWithoutSuspect: number[],
+): { p90: number | null; delta: number; sensitive: boolean } {
+  const p90 = quantile(carries, 0.9);
+  const p90Clean = quantile(carriesWithoutSuspect, 0.9);
+  if (p90 === null || p90Clean === null || carries.length < 10)
+    return { p90, delta: 0, sensitive: false };
+  const delta = Math.abs(p90 - p90Clean);
+  return {
+    p90,
+    delta,
+    sensitive: delta > Math.max(ADVISORY_SENSITIVITY_M, ADVISORY_SENSITIVITY_RATIO * p90),
+  };
+}
+
+/** Weighted pool-adjacent-violators: the monotone (non-decreasing) fit. */
+export function pavaWeighted(values: number[], weights: number[]): number[] {
+  const blocks: { value: number; weight: number; count: number }[] = [];
+  for (let i = 0; i < values.length; i++) {
+    blocks.push({ value: values[i]!, weight: weights[i]!, count: 1 });
+    while (
+      blocks.length > 1 &&
+      blocks[blocks.length - 2]!.value > blocks[blocks.length - 1]!.value
+    ) {
+      const b = blocks.pop()!;
+      const a = blocks.pop()!;
+      const w = a.weight + b.weight;
+      blocks.push({
+        value: (a.value * a.weight + b.value * b.weight) / w,
+        weight: w,
+        count: a.count + b.count,
+      });
+    }
+  }
+  const out: number[] = [];
+  for (const b of blocks) for (let i = 0; i < b.count; i++) out.push(b.value);
+  return out;
+}
+
+export type BagAwareFitInput = {
+  club: string;
+  /** Position in the chain walk (0 = shortest club, e.g. PW). */
+  index: number;
+  /** The club's own raw estimate: P90 of its calibration carries. */
+  raw: number;
+  weight: number;
+  anchor: boolean;
+};
+
+export type BagAwareFit = {
+  /** Weighted-PAVA-fitted goal per input, same order as the inputs. */
+  fitted: number[];
+  /** Own-estimate share lambda_i = w_i / (w_i + w_lo + w_hi); 1 when one-sided. */
+  lambda: number[];
+  /** Two-sided neighbour interpolation, null when no two-sided anchors exist. */
+  interp: (number | null)[];
+};
+
+/**
+ * ADR-0008 §3: bag-aware fit over one iron chain. Two-sided linear
+ * interpolation in chain index between the nearest anchor-eligible neighbours;
+ * chain ends are never extrapolated (one-sided => own raw stands, lambda 1);
+ * each value blends own raw with the interpolation by evidence weight; a
+ * weighted PAVA then enforces non-decreasing goals. No fixed gaps, no
+ * hard-coded distances, no cross-category ordering (inputs are iron-chain
+ * clubs only).
+ */
+export function fitBagAwareChain(inputs: BagAwareFitInput[]): BagAwareFit {
+  const sorted = [...inputs].sort((a, b) => a.index - b.index);
+  const raw = sorted.map((e) => e.raw);
+  const w = sorted.map((e) => Math.max(0.01, e.weight));
+  const anchorAt = sorted.map((e) => e.anchor);
+  const interp = sorted.map((_, i) => {
+    let lo = -1;
+    let hi = -1;
+    for (let j = 0; j < sorted.length; j++) {
+      if (!anchorAt[j]) continue;
+      if (j < i) lo = j;
+      if (j > i) {
+        hi = j;
+        break;
+      }
+    }
+    if (lo < 0 || hi < 0) return null;
+    return raw[lo]! + (raw[hi]! - raw[lo]!) * ((i - lo) / (hi - lo));
+  });
+  const lambda = sorted.map((_, i) => {
+    if (interp[i] === null) return 1;
+    let lo = -1;
+    let hi = -1;
+    for (let j = 0; j < sorted.length; j++) {
+      if (!anchorAt[j]) continue;
+      if (j < i) lo = j;
+      if (j > i) {
+        hi = j;
+        break;
+      }
+    }
+    return w[i]! / (w[i]! + w[lo]! + w[hi]! + 1e-9);
+  });
+  const values = sorted.map(
+    (_, i) => lambda[i]! * raw[i]! + (1 - lambda[i]!) * (interp[i] ?? raw[i]!),
+  );
+  const fitted = pavaWeighted(values, w);
+  return { fitted, lambda, interp };
+}
 type Series = {
   club: string;
   equipmentId: string | null;
@@ -104,6 +275,8 @@ type EvidenceQuality = {
   n: number;
   visits: number;
   carries: number[];
+  /** Still-valid carries with advisory high-side-flagged shots removed. */
+  carriesWithoutSuspect: number[];
   suspect: number;
 };
 
@@ -118,6 +291,7 @@ function evidenceQuality(
   let suspect = 0;
   let visits = 0;
   const carries: number[] = [];
+  const carriesWithoutSuspect: number[] = [];
   for (const entry of event.evidence) {
     let entryValid = 0;
     for (const id of entry.shotIds) {
@@ -139,12 +313,13 @@ function evidenceQuality(
       entryValid++;
       carries.push(carry);
       if (suspectLongIds.has(id)) suspect++;
+      else carriesWithoutSuspect.push(carry);
     }
     // A visit only counts towards diversity with at least 3 valid shots; a
     // one- or two-shot straggler is not visit diversity.
-    if (entryValid >= 3) visits++;
+    if (entryValid >= SUBSTANTIVE_VISIT_MIN_SHOTS) visits++;
   }
-  return { n, visits, carries, suspect };
+  return { n, visits, carries, carriesWithoutSuspect, suspect };
 }
 
 /**
@@ -166,14 +341,18 @@ function upperTailSensitive(carries: number[]): boolean {
 }
 
 /**
- * ADR-0007 §2/§5: a weakly calibrated goal must not act as a neighbour anchor
- * or constraint-repair target until it is recalibrated. Weak means: not
- * established, fewer than 10 still-valid evidence shots, fewer than two
- * substantive visits (≥3 valid shots each), an upper-tail-sensitive
- * calibration sample, or evidence shots flagged suspect by the advisory
- * high-side aid (owner-confirmed exclusions already reduce n). A large sample
- * count alone never implies reliable calibration. Uncertain measurements are
- * never excluded or reassigned — they only stop anchoring the chain.
+ * ADR-0007 §2/§5, revised by ADR-0008 §4: a weakly calibrated goal must not
+ * act as a neighbour anchor or constraint-repair target until it is
+ * recalibrated. Weak means: not established, fewer than 10 still-valid
+ * evidence shots, fewer than two substantive visits (≥3 valid shots each),
+ * or an upper-tail-sensitive calibration sample. Advisory high-side flags no
+ * longer disqualify outright (a single unconfirmed flag among 151 shots is
+ * not evidence against the calibration): instead the calibration is
+ * withheld as an anchor only when it is MATERIALLY SENSITIVE to the
+ * advisory-flagged shots (advisorySensitivity threshold, ADR-0008 §4).
+ * Owner-confirmed corrections (exclusions, club corrections) still reduce n.
+ * A large sample count alone never implies reliable calibration. Uncertain
+ * measurements are never excluded or reassigned — they only affect anchoring.
  */
 function anchorWeak(
   event: AutomaticGoalEvent,
@@ -183,8 +362,8 @@ function anchorWeak(
     event.status !== 'established' ||
     quality.n < 10 ||
     quality.visits < 2 ||
-    quality.suspect > 0 ||
-    upperTailSensitive(quality.carries)
+    upperTailSensitive(quality.carries) ||
+    advisorySensitivity(quality.carries, quality.carriesWithoutSuspect).sensitive
   );
 }
 
@@ -417,6 +596,46 @@ export function proposeAutomaticGoals(
   );
   const qualityOf = (event: AutomaticGoalEvent) =>
     evidenceQuality(event, sessions, resolved, shotById, suspectLongIds);
+  /**
+   * ADR-0008 §4: a recorded event's still-valid evidence entries — shots
+   * corrected since (excluded, club-corrected, archived, no longer
+   * broader-eligible) are removed and each visit's P80 is recomputed from
+   * the remaining shots. This is the series' own recorded calibration
+   * population, never subsequent performance.
+   */
+  const validEntriesOf = (event: AutomaticGoalEvent) =>
+    event.evidence
+      .map((entry) => {
+        const shotIds = entry.shotIds.filter((id) => {
+          const s = shotById.get(id);
+          if (!s) return false;
+          const sess = sessions.get(s.sessionId);
+          const r = resolved.get(id);
+          return (
+            !!sess &&
+            s.review.exclusion.kind === 'included' &&
+            !!r &&
+            recapCohorts.broader(r) &&
+            resolvedClub(r) === event.club
+          );
+        });
+        const visitCarries = shotIds.flatMap((id) => {
+          const v = shotById.get(id)?.measurements[BASES['premium-flat'].carry];
+          return v != null && Number.isFinite(v) && v > 0 ? [v] : [];
+        });
+        return { ...entry, shotIds, n: shotIds.length, p80: quantile(visitCarries, 0.8) };
+      })
+      .filter(
+        (entry): entry is typeof entry & { p80: number } =>
+          entry.n > 0 && entry.p80 !== null,
+      );
+  const carriesOfEntries = (entries: { shotIds: string[] }[]) =>
+    entries.flatMap((entry) =>
+      entry.shotIds.flatMap((id) => {
+        const v = shotById.get(id)?.measurements[BASES['premium-flat'].carry];
+        return v != null && Number.isFinite(v) && v > 0 ? [v] : [];
+      }),
+    );
   const seriesByClub = new Map<string, Map<string | null, Series>>();
   for (const shot of eligibleShots) {
     const session = sessions.get(shot.sessionId);
@@ -456,6 +675,107 @@ export function proposeAutomaticGoals(
     visit.carries.push(carry);
     visit.shotIds.push(shot.id);
   }
+
+  /**
+   * ADR-0008: bag-aware fits per chain context over the current calibration
+   * evidence. The fit is a pure function of the recorded evidence plus the
+   * anchor gates — never of prior fitted goals — so re-running on an
+   * unchanged snapshot proposes nothing (idempotent, no oscillation).
+   * Key: `${club}\0${equipmentId ?? ''}`.
+   */
+  const fits = new Map<
+    string,
+    { fitted: number; raw: number; lambda: number; interp: number | null }
+  >();
+  {
+    const byContext = new Map<string, { series: Series; history: AutomaticGoalEvent[] }[]>();
+    for (const [club, byEquipment] of seriesByClub)
+      for (const series of byEquipment.values()) {
+        if (!ironChainClub(club)) continue;
+        const context = chainContext(series.equipmentId, data);
+        const history = data.automaticGoalHistory
+          .filter(
+            (event) =>
+              event.club === club && event.equipmentId === series.equipmentId,
+          )
+          .sort((a, b) => a.revision - b.revision);
+        byContext.set(context, [...(byContext.get(context) ?? []), { series, history }]);
+      }
+    for (const entries of byContext.values()) {
+      const keyed = entries
+        .map(({ series, history }) => {
+          const active = history.at(-1);
+          let carries: number[];
+          let substantiveVisits: number;
+          let rawOverride: number | null = null;
+          if (active && active.status === 'established') {
+            // ADR-0008 §4 (owner review): a methodology refit of an
+            // established series estimates from the series' OWN RECORDED
+            // calibration evidence — the active event's still-valid evidence
+            // (corrections respected), never subsequent performance — using
+            // the recorded estimator (median visit P80 for increase-calibrated
+            // series, P90 otherwise).
+            const calibration =
+              [...history].reverse().find(
+                (event) => event.reason === 'initial' || event.reason === 'increase',
+              ) ?? active;
+            const entriesOfCalibration = validEntriesOf(active);
+            carries = carriesOfEntries(entriesOfCalibration);
+            substantiveVisits = entriesOfCalibration.filter(
+              (entry) => entry.n >= SUBSTANTIVE_VISIT_MIN_SHOTS,
+            ).length;
+            if (calibration.reason === 'increase') {
+              const bigVisits = entriesOfCalibration.filter((entry) => entry.n >= 10);
+              if (bigVisits.length === 3)
+                rawOverride = Math.round(
+                  quantile(bigVisits.map((entry) => entry.p80), 0.5)!,
+                );
+            }
+          } else {
+            carries = [...series.visits.values()].flatMap((v) => v.carries);
+            substantiveVisits = [...series.visits.values()].filter(
+              (v) => v.carries.length >= SUBSTANTIVE_VISIT_MIN_SHOTS,
+            ).length;
+          }
+          if (carries.length < 10) return null;
+          const raw = rawOverride ?? quantile(carries, 0.9)!;
+          const anchor =
+            active !== undefined &&
+            active.status === 'established' &&
+            !anchorWeak(active, qualityOf(active));
+          return {
+            key: `${series.club}\0${series.equipmentId ?? ''}`,
+            input: {
+              club: series.club,
+              index: 0, // assigned below by chain order
+              raw,
+              weight: evidenceStrength(
+                carries.length,
+                substantiveVisits,
+                upperTailSensitive(carries),
+              ),
+              anchor,
+            } satisfies BagAwareFitInput,
+          };
+        })
+        .filter((e): e is { key: string; input: BagAwareFitInput } => e !== null)
+        .sort((a, b) => clubOrder(b.input.club) - clubOrder(a.input.club)); // shortest first
+      keyed.forEach(({ input }, index) => {
+        input.index = index;
+      });
+      if (!keyed.length) continue;
+      const fit = fitBagAwareChain(keyed.map((k) => k.input));
+      keyed.forEach(({ key, input }, i) => {
+        fits.set(key, {
+          fitted: fit.fitted[i]!,
+          raw: input.raw,
+          lambda: fit.lambda[i]!,
+          interp: fit.interp[i]!,
+        });
+      });
+    }
+  }
+
   const proposals: AutomaticGoalEvent[] = [];
   for (const byEquipment of seriesByClub.values()) {
     for (const series of byEquipment.values()) {
@@ -471,23 +791,28 @@ export function proposeAutomaticGoals(
       const active = history.at(-1);
       const established = carries.length >= 20 && visits.length >= 2;
       if (!active && carries.length >= 10) {
-        // ADR-0007 §2: clamp the raw P90 into the iron-chain band of the same
-        // equipment series; the independent estimate is preserved when clamped.
+        // ADR-0007 §2 / ADR-0008: a new provisional goal uses the bag-aware
+        // fitted value when reliable anchor neighbours actually informed it
+        // (two-sided interpolation, lambda < 1); otherwise the raw P90 stands
+        // and the chain band clamp applies exactly as before. The
+        // independent raw P90 estimate is preserved in unconstrainedValueM
+        // whenever the recorded value differs from it.
         const raw = Math.max(1, Math.round(quantile(carries, 0.9)!));
+        const fit = fits.get(`${series.club}\0${series.equipmentId ?? ''}`);
+        const blended = fit !== undefined && fit.interp !== null && fit.lambda < 1;
+        const base = blended ? Math.max(1, Math.round(fit.fitted)) : raw;
         const band = chainBand(series.club, series.equipmentId, data, proposals, qualityOf);
-        const clamped = applyChainBand({ valueM: raw }, band);
+        const clamped = applyChainBand({ valueM: base }, band);
         proposals.push({
           club: series.club,
           equipmentId: series.equipmentId,
           revision: 1,
           valueM: clamped.valueM,
-          ...(clamped.unconstrainedValueM !== undefined
-            ? { unconstrainedValueM: clamped.unconstrainedValueM }
-            : {}),
+          ...(clamped.valueM !== raw ? { unconstrainedValueM: raw } : {}),
           reason: 'initial',
           status: established ? 'established' : 'provisional',
           recordedOn: today,
-          formulaVersion: 'adaptive-1',
+          formulaVersion: AUTOMATIC_GOAL_FORMULA_VERSION,
           boundary: latestBoundary(visits.map((visit) => visit.session)),
           evidence: evidenceFor(visits),
         });
@@ -507,6 +832,7 @@ export function proposeAutomaticGoals(
           reason: 'established',
           status: 'established',
           recordedOn: today,
+          formulaVersion: AUTOMATIC_GOAL_FORMULA_VERSION,
           boundary: laterBoundary(
             latestBoundary(visits.map((visit) => visit.session)),
             active.boundary,
@@ -549,26 +875,7 @@ export function proposeAutomaticGoals(
           )
             corrected.add(id);
         }
-      const remaining = current.evidence
-        .map((entry) => {
-          const shotIds = entry.shotIds.filter((id) => !corrected.has(id));
-          const visitCarries = shotIds.flatMap((id) => {
-            const v = shotById.get(id)?.measurements[
-              BASES['premium-flat'].carry
-            ];
-            return v != null && Number.isFinite(v) && v > 0 ? [v] : [];
-          });
-          return {
-            ...entry,
-            shotIds,
-            n: shotIds.length,
-            p80: quantile(visitCarries, 0.8),
-          };
-        })
-        .filter(
-          (entry): entry is typeof entry & { p80: number } =>
-            entry.n > 0 && entry.p80 !== null,
-        );
+      const remaining = validEntriesOf(current);
       const calibration = [...history].reverse().find(
         (event) => event.reason === 'initial' || event.reason === 'increase',
       )!;
@@ -616,6 +923,7 @@ export function proposeAutomaticGoals(
           reason: 'recalibration',
           status: 'established',
           recordedOn: today,
+          formulaVersion: AUTOMATIC_GOAL_FORMULA_VERSION,
           boundary: laterBoundary(
             latestBoundary(
               remaining.map((entry) => ({ date: entry.date, time: entry.time })),
@@ -633,7 +941,53 @@ export function proposeAutomaticGoals(
         }
         // Recalibration withheld (insufficient remaining evidence): keep the
         // active goal, but do not block the normal increase path below.
-      } else if (current.reason !== 'constraint') {
+      } else if (current.formulaVersion === LEGACY_AUTOMATIC_GOAL_FORMULA_VERSION) {
+        // ADR-0008 transition: one explicit bag-aware `refit` per legacy
+        // (adaptive-1) established series. A valid established goal is a
+        // LOWER BOUND for a methodology refit — the recorded value is
+        // max(fitted, current), never lower — and the club's independent raw
+        // estimate is preserved in unconstrainedValueM when it differs.
+        // Fires once: afterwards the series is adaptive-2 and re-runs propose
+        // nothing (idempotent transition, no silent rewrites).
+        // ADR-0008 §4 (owner review): the refit estimates from the series'
+        // OWN RECORDED calibration evidence (`remaining`, via the recorded
+        // estimator in `recompute`) — never from subsequent performance —
+        // and records that evidence, not all current visits.
+        const fit = fits.get(`${series.club}\0${series.equipmentId ?? ''}`);
+        const raw = Math.max(
+          1,
+          Math.round(recompute() ?? fit?.raw ?? quantile(carries, 0.9)!),
+        );
+        const fitted = Math.max(1, Math.round(fit?.fitted ?? raw));
+        const floor = Math.max(fitted, current.valueM);
+        const band = chainBand(series.club, series.equipmentId, data, proposals, qualityOf);
+        let valueM = floor;
+        if (band) {
+          valueM = Math.max(valueM, band.lower);
+          if (Number.isFinite(band.upper))
+            // The established lower bound wins over an upper band bound;
+            // constraintRepairs below repairs any resulting ordering.
+            valueM = Math.min(valueM, Math.max(band.upper, floor));
+        }
+        proposals.push({
+          ...withoutUnconstrained(current),
+          revision: current.revision + 1,
+          valueM: Math.max(1, Math.round(valueM)),
+          ...(Math.round(valueM) !== raw ? { unconstrainedValueM: raw } : {}),
+          reason: 'refit',
+          status: 'established',
+          recordedOn: today,
+          formulaVersion: AUTOMATIC_GOAL_FORMULA_VERSION,
+          boundary: laterBoundary(
+            latestBoundary(
+              remaining.map((entry) => ({ date: entry.date, time: entry.time })),
+            ),
+            current.boundary,
+          ),
+          evidence: remaining,
+        });
+        continue;
+      } else if (current.reason !== 'constraint' && current.reason !== 'refit') {
         // Establishment reassessment with intact evidence (trigger (b) above),
         // compared against the pinned calibration value (a chain-clamped
         // increase keeps its raw estimate in unconstrainedValueM). Constraint-
@@ -705,6 +1059,7 @@ export function proposeAutomaticGoals(
         // median-of-P80 check keep working (ADR-0007 §2).
         reason: 'increase',
         recordedOn: today,
+        formulaVersion: AUTOMATIC_GOAL_FORMULA_VERSION,
         boundary: latestBoundary(window.map((visit) => visit.session)),
         evidence,
       });
@@ -758,6 +1113,84 @@ export type AutomaticGoalResolution =
     };
 
 /** Resolve against the exact eligible carry shots used by the rating. */
+/** The latest value-changing event of a series — its decision boundary. */
+export function lastValueChangingEvent(
+  history: AutomaticGoalEvent[],
+): AutomaticGoalEvent | undefined {
+  return [...history]
+    .sort((a, b) => a.revision - b.revision)
+    .filter((event) =>
+      (VALUE_CHANGING_REASONS as readonly string[]).includes(event.reason),
+    )
+    .at(-1);
+}
+
+/**
+ * ADR-0008 §5 provenance: the session IDs of the neighbour anchors that
+ * ACTUALLY fed one fitted target's bag-aware fit, at that target's decision
+ * boundary. The independent-attainment label uses this to avoid claiming
+ * 'independent' when evaluated-window sessions contributed to the fitted
+ * target through a neighbouring club's calibration.
+ *
+ * Only fit-driven targets (`initial`/`refit`, adaptive-2) can have neighbour
+ * influence; woods/hybrids never chain; only anchors recorded at or before
+ * the target's own recording are considered (never events recorded after the
+ * target was set); and the influence exists only when anchors sat on BOTH
+ * sides of the target in the chain (two-sided interpolation — a one-sided or
+ * chain-end target keeps its own raw estimate, λ = 1).
+ */
+export function anchorEvidenceSessionIds(
+  data: Dataset,
+  /** The fitted target event whose neighbour influence is being labelled. */
+  target: AutomaticGoalEvent,
+): Set<string> {
+  const out = new Set<string>();
+  if (!ironChainClub(target.club)) return out;
+  if (target.reason !== 'initial' && target.reason !== 'refit') return out;
+  const sessions = new Map(
+    data.sessions.filter((s) => !s.archived).map((s) => [s.id, s]),
+  );
+  const eligibleShots = data.shots.filter((s) => sessions.has(s.sessionId));
+  const resolved = resolveShots(eligibleShots, [...sessions.values()], 'premium-flat');
+  const shotById = new Map(data.shots.map((s) => [s.id, s]));
+  const suspectLongIds = new Set(
+    [...assessSuspectLongShots(eligibleShots, [...sessions.values()])].filter(
+      ([, a]) => a.kind === 'assessed' && a.suspectLong,
+    ).map(([id]) => id),
+  );
+  const qualityOf = (event: AutomaticGoalEvent) =>
+    evidenceQuality(event, sessions, resolved, shotById, suspectLongIds);
+  const context = chainContext(target.equipmentId, data);
+  // Latest event per neighbouring series, restricted to events recorded at or
+  // before the target was set — later events never anchored it.
+  const latestBySeries = new Map<string, AutomaticGoalEvent>();
+  for (const event of data.automaticGoalHistory) {
+    if (chainContext(event.equipmentId, data) !== context) continue;
+    if (!ironChainClub(event.club)) continue;
+    if (event.club === target.club && event.equipmentId === target.equipmentId)
+      continue;
+    if (event.recordedOn > target.recordedOn) continue;
+    const key = `${event.equipmentId ?? ''}\0${event.club}`;
+    const prev = latestBySeries.get(key);
+    if (!prev || event.revision > prev.revision) latestBySeries.set(key, event);
+  }
+  const anchors = [...latestBySeries.values()].filter(
+    (event) => event.status === 'established' && !anchorWeak(event, qualityOf(event)),
+  );
+  const below = anchors
+    .filter((event) => clubOrder(event.club) < clubOrder(target.club))
+    .sort((a, b) => clubOrder(b.club) - clubOrder(a.club))[0];
+  const above = anchors
+    .filter((event) => clubOrder(event.club) > clubOrder(target.club))
+    .sort((a, b) => clubOrder(a.club) - clubOrder(b.club))[0];
+  // Two-sided interpolation only: both nearest anchors actually blended into
+  // the fitted target (λ < 1).
+  if (!below || !above) return out;
+  for (const anchor of [below, above])
+    for (const entry of anchor.evidence) out.add(entry.sessionId.toLowerCase());
+  return out;
+}
+
 export function automaticGoalForShots(
   data: Dataset,
   club: string,
@@ -829,11 +1262,12 @@ export function historicalAutomaticGoal(
   const equipmentId =
     identity.kind === 'verified' ? identity.equipmentId : null;
   const history = data.automaticGoalHistory
-    // initial/increase set the target; recalibration (ADR-0007 §1) and
-    // constraint repairs (ADR-0007 §2) also change the effective value, so
-    // historical visits after them resolve against the corrected/ordered
-    // target. 'established' events never change the value and stay excluded.
-    .filter(event => event.club === club && event.equipmentId === equipmentId && (event.reason === 'initial' || event.reason === 'increase' || event.reason === 'recalibration' || event.reason === 'constraint'))
+    // initial/increase set the target; recalibration (ADR-0007 §1),
+    // constraint repairs (ADR-0007 §2) and bag-aware refits (ADR-0008) also
+    // change the effective value, so historical visits after them resolve
+    // against the corrected/ordered/refitted target. 'established' events
+    // never change the value and stay excluded.
+    .filter(event => event.club === club && event.equipmentId === equipmentId && (VALUE_CHANGING_REASONS as readonly string[]).includes(event.reason))
     .sort((a, b) => a.revision - b.revision);
   // A later date correction cannot make the visit outlive its own decision.
   const triggerIndex = history.findIndex(event =>

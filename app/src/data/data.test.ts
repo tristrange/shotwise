@@ -269,6 +269,51 @@ describe('equipment backups', () => {
       'Unsupported backup version',
     );
   });
+  it('round-trips ADR-0008 refit (adaptive-2) events and rejects a lowering refit', async () => {
+    const a = await baseDataset(10);
+    const b = await baseDataset(10);
+    const dataset: Dataset = {
+      ...a.dataset,
+      sessions: [...a.dataset.sessions, ...b.dataset.sessions],
+      shots: [...a.dataset.shots, ...b.dataset.shots],
+      imports: [...a.dataset.imports, ...b.dataset.imports],
+    };
+    const [s1, s2] = dataset.sessions;
+    const evidenceOf = (session: (typeof dataset.sessions)[number]) => ({
+      sessionId: session.id,
+      shotIds: dataset.shots.filter((shot) => shot.sessionId === session.id).map((shot) => shot.id),
+      date: session.date,
+      time: session.time,
+      n: 10,
+      p80: 110,
+    });
+    const base = {
+      club: '7i',
+      equipmentId: null,
+      revision: 1,
+      valueM: 120,
+      reason: 'initial' as const,
+      status: 'established' as const,
+      recordedOn: s2!.date,
+      formulaVersion: 'adaptive-1' as const,
+      boundary: { date: s2!.date, time: null },
+      evidence: [evidenceOf(s1!), evidenceOf(s2!)],
+    };
+    // A refit may raise (or hold) an established goal and carries adaptive-2.
+    const refit = { ...base, revision: 2, reason: 'refit' as const, valueM: 125, formulaVersion: 'adaptive-2' as const, unconstrainedValueM: 118 };
+    const text = serializeBackup({ ...dataset, automaticGoalHistory: [base, refit] });
+    expect((await parseBackup(text)).automaticGoalHistory).toEqual([base, refit]);
+    // A refit that would lower the established goal is rejected.
+    const lowering = { ...refit, revision: 3, valueM: 119 };
+    const bad = serializeBackup({ ...dataset, automaticGoalHistory: [base, refit, lowering] });
+    await expect(parseBackup(bad)).rejects.toThrow('invalid automatic goal transition');
+    // Legacy adaptive-1 events still round-trip unchanged.
+    const legacy = serializeBackup({ ...dataset, automaticGoalHistory: [base] });
+    expect((await parseBackup(legacy)).automaticGoalHistory[0]).toMatchObject({
+      formulaVersion: 'adaptive-1',
+      reason: 'initial',
+    });
+  });
   it('maps legacy v1 envelopes to empty equipment collections', async () => {
     const { dataset } = await baseDataset();
     const legacy = {

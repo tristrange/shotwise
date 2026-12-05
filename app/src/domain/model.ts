@@ -262,12 +262,19 @@ export const automaticGoalEventSchema = z
     // 'constraint' (ADR-0007 §2): an explicit ordering-driven adjustment that
     // raises an established goal to satisfy the iron-chain monotonicity; the
     // independent estimate is preserved in unconstrainedValueM.
-    reason: z.enum(['initial', 'established', 'increase', 'recalibration', 'constraint']),
-    /** Present when a constraint adjustment changed the independently estimated value. */
+    // 'refit' (ADR-0008): an explicit bag-aware methodology refit of an
+    // established goal (formulaVersion 'adaptive-2'); it never lowers a valid
+    // established goal — the recorded value is max(fitted, previous) — and the
+    // club's independent raw estimate (P90) is preserved in
+    // unconstrainedValueM whenever it differs from the recorded value.
+    reason: z.enum(['initial', 'established', 'increase', 'recalibration', 'constraint', 'refit']),
+    /** Present when a constraint/refit adjustment changed the independently estimated value. */
     unconstrainedValueM: z.number().int().positive().optional(),
     status: z.enum(['provisional', 'established']),
     recordedOn: dateSchema,
-    formulaVersion: z.literal('adaptive-1'),
+    // 'adaptive-1' entries (pre-ADR-0008) stay valid and readable; new proposals
+    // are emitted as 'adaptive-2'.
+    formulaVersion: z.enum(['adaptive-1', 'adaptive-2']),
     boundary: z.object({ date: dateSchema, time: sessionSchema.shape.time }),
     evidence: z
       .array(
@@ -313,6 +320,7 @@ export const automaticGoalEventSchema = z
         reason !== 'increase' &&
         reason !== 'recalibration' &&
         reason !== 'constraint' &&
+        reason !== 'refit' &&
         (evidence.length < 2 || total < 20)) ||
       (reason === 'increase' &&
         (evidence.length !== 3 || evidence.some((visit) => visit.n < 10)));

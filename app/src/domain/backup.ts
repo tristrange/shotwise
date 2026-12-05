@@ -188,9 +188,18 @@ export async function parseBackup(text: string): Promise<Dataset> {
           previous.status === 'established' &&
           event.status === 'established' &&
           event.valueM >= previous.valueM;
+        // ADR-0008: a bag-aware methodology refit never lowers a valid
+        // established goal — the recorded value is max(fitted, previous) —
+        // and preserves the independent raw estimate in unconstrainedValueM.
+        const refit =
+          event.reason === 'refit' &&
+          previous.status === 'established' &&
+          event.status === 'established' &&
+          event.valueM >= previous.valueM &&
+          event.formulaVersion === 'adaptive-2';
         if (
           (!sameBoundary && !laterBoundary) ||
-          (!established && !increase && !recalibration && !constraint)
+          (!established && !increase && !recalibration && !constraint && !refit)
         )
           throw new Error('Backup has an invalid automatic goal transition.');
       }
