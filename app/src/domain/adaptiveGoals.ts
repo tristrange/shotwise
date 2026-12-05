@@ -207,9 +207,12 @@ type QualityOf = (event: AutomaticGoalEvent) => EvidenceQuality;
 
 /**
  * Active goal value per chain club within one chain context (the bag, one
- * retired physical club, or the unassigned series). When two physical clubs
- * in the same context share a club label, the strongest series anchors it
- * (most valid evidence, then latest revision, then highest value).
+ * retired physical club, or the unassigned series). The latest revision of
+ * each series (club + equipment id) is selected first — a superseded revision
+ * never anchors even when it has more evidence — and only then are the active
+ * series ranked against each other when several physical clubs share one
+ * label in the same context (strongest evidence, then latest revision, then
+ * highest value).
  */
 function chainGoals(
   context: string,
@@ -217,6 +220,19 @@ function chainGoals(
   proposals: AutomaticGoalEvent[],
   qualityOf: QualityOf,
 ): Map<string, number> {
+  // Latest revision per series within this context.
+  const latestBySeries = new Map<string, AutomaticGoalEvent>();
+  const putLatest = (event: AutomaticGoalEvent) => {
+    const key = `${event.equipmentId ?? ''}\0${event.club}`;
+    const prev = latestBySeries.get(key);
+    if (!prev || event.revision > prev.revision)
+      latestBySeries.set(key, event);
+  };
+  for (const event of data.automaticGoalHistory)
+    if (chainContext(event.equipmentId, data) === context) putLatest(event);
+  for (const p of proposals)
+    if (chainContext(p.equipmentId, data) === context && p.status === 'established')
+      putLatest(p);
   const active = new Map<string, AutomaticGoalEvent>();
   const keepStrongest = (club: string, event: AutomaticGoalEvent) => {
     const prev = active.get(club);
@@ -235,12 +251,7 @@ function chainGoals(
     )
       active.set(club, event);
   };
-  for (const event of data.automaticGoalHistory)
-    if (chainContext(event.equipmentId, data) === context)
-      keepStrongest(event.club, event);
-  for (const p of proposals)
-    if (chainContext(p.equipmentId, data) === context && p.status === 'established')
-      keepStrongest(p.club, p);
+  for (const event of latestBySeries.values()) keepStrongest(event.club, event);
   const out = new Map<string, number>();
   for (const [c, event] of active)
     if (

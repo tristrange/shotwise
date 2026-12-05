@@ -1185,3 +1185,31 @@ describe('ADR-0007 stabilization: evidence-quality anchor gates (§5)', () => {
     expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
   });
 });
+
+describe('ADR-0007 stabilization: chain anchors use the latest revision per series', () => {
+  it('never lets a superseded revision with more evidence anchor the chain', () => {
+    const data = dataset();
+    // 8i: two visits at 100 (40 carries) establish 100, then three qualifying
+    // visits at 120/121/122 drive an increase to 121 (increase evidence n=30 < 40).
+    chainClub(data, '8i', '2026-01-01', 100, 20);
+    chainClub(data, '8i', '2026-01-02', 100, 20);
+    accept(data); // 8i initial established 100 (evidence n=40)
+    chainClub(data, '8i', '2026-01-03', 120, 10);
+    chainClub(data, '8i', '2026-01-04', 121, 10);
+    chainClub(data, '8i', '2026-01-05', 122, 10);
+    accept(data); // increase to 121 (evidence n=30)
+    const eight = data.automaticGoalHistory.filter((h) => h.club === '8i').at(-1)!;
+    expect(eight).toMatchObject({ reason: 'increase', valueM: 121 });
+    // Sanity: the superseded revision really does carry more evidence (n=40).
+    expect(data.automaticGoalHistory.filter((h) => h.club === '8i')[0]!.evidence.reduce((a, e) => a + e.n, 0)).toBe(40);
+    // A new 9i raw-estimating 115 must clamp against the ACTIVE 8i goal (121),
+    // not the superseded 100 m revision that happens to have more evidence.
+    chainClub(data, '9i', '2026-01-06', 115, 12);
+    chainClub(data, '9i', '2026-01-07', 115, 12);
+    const events = accept(data);
+    const nine = events.find((e) => e.club === '9i' && e.reason === 'initial');
+    expect(nine).toMatchObject({ valueM: 115 });
+    expect(nine!.unconstrainedValueM).toBeUndefined();
+    expect(accept(data)).toEqual([]);
+  });
+});
