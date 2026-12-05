@@ -11,6 +11,7 @@ import {
   type Shot,
 } from './model';
 import { recapCohorts } from './recap';
+import { assessSuspectLongShots } from './suspectShots';
 import { quantile } from './statistics';
 
 type Boundary = AutomaticGoalEvent['boundary'];
@@ -92,19 +93,33 @@ function ironChainClub(club: string): boolean {
 
 
 /**
- * ADR-0007 §2: a goal whose original evidence has been substantially corrected
- * (fewer than 10 still-valid evidence shots remain) is weakly calibrated and
- * must not act as a neighbour anchor or constraint-repair target until it is
- * recalibrated (ADR-0007 §1). Returns the count of still-valid evidence shots.
+ * Evidence quality of one ledger event against the current snapshot: how many
+ * of its recorded evidence shots are still valid calibration evidence (ADR-0007
+ * §1), over how many distinct visits, their carries, and how many are flagged
+ * by the advisory high-side plausibility aid. A large sample count alone does
+ * not make a goal reliably calibrated — visit diversity, upper-tail
+ * sensitivity and suspect evidence all matter (ADR-0007 §5 stabilization).
  */
-function validEvidenceCount(
+type EvidenceQuality = {
+  n: number;
+  visits: number;
+  carries: number[];
+  suspect: number;
+};
+
+function evidenceQuality(
   event: AutomaticGoalEvent,
   sessions: Map<string, Session>,
   resolved: Map<string, ResolvedShot>,
   shotById: Map<string, Shot>,
-): number {
+  suspectLongIds: Set<string>,
+): EvidenceQuality {
   let n = 0;
-  for (const entry of event.evidence)
+  let suspect = 0;
+  let visits = 0;
+  const carries: number[] = [];
+  for (const entry of event.evidence) {
+    let entryValid = 0;
     for (const id of entry.shotIds) {
       const s = shotById.get(id);
       if (!s) continue;
@@ -118,33 +133,132 @@ function validEvidenceCount(
         resolvedClub(r) !== event.club
       )
         continue;
+      const carry = s.measurements[BASES['premium-flat'].carry];
+      if (carry === null || !Number.isFinite(carry) || carry <= 0) continue;
       n++;
+      entryValid++;
+      carries.push(carry);
+      if (suspectLongIds.has(id)) suspect++;
     }
-  return n;
+    // A visit only counts towards diversity with at least 3 valid shots; a
+    // one- or two-shot straggler is not visit diversity.
+    if (entryValid >= 3) visits++;
+  }
+  return { n, visits, carries, suspect };
 }
 
-type GoalLike = Pick<AutomaticGoalEvent, 'club' | 'equipmentId' | 'valueM' | 'status' | 'revision'>;
+/**
+ * Upper-tail sensitivity of a calibration sample, computed from the evidence
+ * carries alone — no causal baseline required (ADR-0007 §1 stabilization):
+ * how much P90 moves when the top decile is dropped. A single extreme top-end
+ * row (e.g. the confirmed 182 m 4i suspect) inflates P90 and shows up here at
+ * small n, which is exactly the small-sample calibration risk the 20-shot
+ * causal high-side aid cannot see.
+ */
+function upperTailSensitive(carries: number[]): boolean {
+  const p90 = quantile(carries, 0.9);
+  if (p90 === null || carries.length < 10) return false;
+  const sorted = [...carries].sort((a, b) => a - b);
+  const drop = Math.max(1, Math.ceil(0.1 * sorted.length));
+  const trimmed = quantile(sorted.slice(0, sorted.length - drop), 0.9);
+  if (trimmed === null) return false;
+  return p90 - trimmed > Math.max(5, 0.05 * p90);
+}
 
-/** Active goal value per chain club within one equipment series. */
+/**
+ * ADR-0007 §2/§5: a weakly calibrated goal must not act as a neighbour anchor
+ * or constraint-repair target until it is recalibrated. Weak means: not
+ * established, fewer than 10 still-valid evidence shots, fewer than two
+ * substantive visits (≥3 valid shots each), an upper-tail-sensitive
+ * calibration sample, or evidence shots flagged suspect by the advisory
+ * high-side aid (owner-confirmed exclusions already reduce n). A large sample
+ * count alone never implies reliable calibration. Uncertain measurements are
+ * never excluded or reassigned — they only stop anchoring the chain.
+ */
+function anchorWeak(
+  event: AutomaticGoalEvent,
+  quality: EvidenceQuality,
+): boolean {
+  return (
+    event.status !== 'established' ||
+    quality.n < 10 ||
+    quality.visits < 2 ||
+    quality.suspect > 0 ||
+    upperTailSensitive(quality.carries)
+  );
+}
+
+/**
+ * ADR-0007 §3 stabilization: the chain context of one equipment series. All
+ * in-bag physical clubs form one bag context, so different numbered irons
+ * (which normally have different equipment IDs) chain together; retired or
+ * otherwise non-bag equipment keeps its own isolated context so old and
+ * replacement equipment are never mixed indiscriminately; unassigned shots
+ * keep their own context and stay fully automatic.
+ */
+function chainContext(equipmentId: string | null, data: Dataset): string {
+  if (equipmentId === null) return 'unassigned';
+  const equipment = data.equipment.find((entry) => entry.id === equipmentId);
+  if (equipment && equipment.status === 'in-bag') return 'bag';
+  return `equipment:${equipmentId}`;
+}
+
+type QualityOf = (event: AutomaticGoalEvent) => EvidenceQuality;
+
+/**
+ * Active goal value per chain club within one chain context (the bag, one
+ * retired physical club, or the unassigned series). The latest revision of
+ * each series (club + equipment id) is selected first — a superseded revision
+ * never anchors even when it has more evidence — and only then are the active
+ * series ranked against each other when several physical clubs share one
+ * label in the same context (strongest evidence, then latest revision, then
+ * highest value).
+ */
 function chainGoals(
-  equipmentId: string | null,
+  context: string,
   data: Dataset,
-  proposals: GoalLike[],
-  validEvidence: (event: AutomaticGoalEvent) => number,
+  proposals: AutomaticGoalEvent[],
+  qualityOf: QualityOf,
 ): Map<string, number> {
-  const active = new Map<string, GoalLike>();
+  // Latest revision per series within this context.
+  const latestBySeries = new Map<string, AutomaticGoalEvent>();
+  const putLatest = (event: AutomaticGoalEvent) => {
+    const key = `${event.equipmentId ?? ''}\0${event.club}`;
+    const prev = latestBySeries.get(key);
+    if (!prev || event.revision > prev.revision)
+      latestBySeries.set(key, event);
+  };
   for (const event of data.automaticGoalHistory)
-    if (event.equipmentId === equipmentId) active.set(event.club, event);
+    if (chainContext(event.equipmentId, data) === context) putLatest(event);
   for (const p of proposals)
-    if (p.equipmentId === equipmentId && p.status === 'established')
-      active.set(p.club, p);
+    if (chainContext(p.equipmentId, data) === context && p.status === 'established')
+      putLatest(p);
+  const active = new Map<string, AutomaticGoalEvent>();
+  const keepStrongest = (club: string, event: AutomaticGoalEvent) => {
+    const prev = active.get(club);
+    if (!prev) {
+      active.set(club, event);
+      return;
+    }
+    const a = qualityOf(prev);
+    const b = qualityOf(event);
+    if (
+      b.n > a.n ||
+      (b.n === a.n && event.revision > prev.revision) ||
+      (b.n === a.n &&
+        event.revision === prev.revision &&
+        event.valueM > prev.valueM)
+    )
+      active.set(club, event);
+  };
+  for (const event of latestBySeries.values()) keepStrongest(event.club, event);
   const out = new Map<string, number>();
   for (const [c, event] of active)
     if (
       ironChainClub(c) &&
       event.status === 'established' &&
-      // Weakly calibrated goals (corrected evidence < 10 shots) never anchor.
-      validEvidence(event as AutomaticGoalEvent) >= 10
+      // Weakly calibrated goals never anchor (ADR-0007 §2/§5).
+      !anchorWeak(event, qualityOf(event))
     )
       out.set(c, event.valueM);
   return out;
@@ -155,11 +269,11 @@ function chainBand(
   club: string,
   equipmentId: string | null,
   data: Dataset,
-  proposals: GoalLike[],
-  validEvidence: (event: AutomaticGoalEvent) => number,
+  proposals: AutomaticGoalEvent[],
+  qualityOf: QualityOf,
 ): { lower: number; upper: number } | null {
   if (!ironChainClub(club)) return null;
-  const goals = chainGoals(equipmentId, data, proposals, validEvidence);
+  const goals = chainGoals(chainContext(equipmentId, data), data, proposals, qualityOf);
   const order = clubOrder(club);
   let lower = 0;
   let upper = Number.POSITIVE_INFINITY;
@@ -184,60 +298,84 @@ function applyChainBand<T extends { valueM: number }>(
   return { ...event, valueM: Math.round(clamped), unconstrainedValueM: event.valueM };
 }
 
+/** Drop a stale unconstrainedValueM inherited from a previous constraint event. */
+function withoutUnconstrained<T extends { unconstrainedValueM?: number }>(
+  event: T,
+): T {
+  if (event.unconstrainedValueM === undefined) return event;
+  const copy = { ...event };
+  delete copy.unconstrainedValueM;
+  return copy;
+}
+
 /**
- * ADR-0007 §2 constraint repair: walk each equipment series' established chain
+ * ADR-0007 §2 constraint repair: walk each chain context's established chain
  * goals shortest→longest and repair violations with explicit, recorded
  * 'constraint' events (raising the longer club's goal to the binding bound).
  * Established goals are never lowered here; the independent estimate stays in
- * unconstrainedValueM. With insufficient reliable evidence the conflict is
- * left as-is (flagged by the recorded reason of the neighbouring event).
+ * unconstrainedValueM. Weakly calibrated goals (ADR-0007 §5) are neither
+ * anchors nor repair targets until recalibrated, so with insufficient reliable
+ * evidence the conflict is left as-is.
  */
 function constraintRepairs(
   data: Dataset,
-  proposals: (AutomaticGoalEvent & { unconstrainedValueM?: number })[],
+  proposals: AutomaticGoalEvent[],
   today: string,
-  validEvidence: (event: AutomaticGoalEvent) => number,
+  qualityOf: QualityOf,
 ): AutomaticGoalEvent[] {
-  const active = new Map<string, AutomaticGoalEvent>();
+  // Latest established event per series (club + equipment id): history first,
+  // then this batch's established proposals on top, so revisions sequence
+  // consecutively within one append batch.
+  const series = new Map<string, AutomaticGoalEvent>();
+  const put = (event: AutomaticGoalEvent) => {
+    const key = `${chainContext(event.equipmentId, data)}\0${event.equipmentId ?? ''}\0${event.club}`;
+    const prev = series.get(key);
+    if (!prev || event.revision > prev.revision) series.set(key, event);
+  };
   for (const event of data.automaticGoalHistory)
-    if (event.status === 'established')
-      active.set(`${event.equipmentId ?? ''}${event.club}`, event);
+    if (event.status === 'established') put(event);
   // Only established proposals may be repaired — a provisional initial must
   // never be promoted through a constraint event (the SQL validator and backup
   // parsing both require an established predecessor).
   for (const p of proposals)
-    if (p.status === 'established')
-      active.set(`${p.equipmentId ?? ''}${p.club}`, p);
-  const byEquipment = new Map<string | null, Map<string, AutomaticGoalEvent>>();
-  for (const event of active.values()) {
-    const group = byEquipment.get(event.equipmentId) ?? new Map();
-    group.set(event.club, event);
-    byEquipment.set(event.equipmentId, group);
+    if (p.status === 'established') put(p);
+  const byContext = new Map<string, AutomaticGoalEvent[]>();
+  for (const event of series.values()) {
+    const context = chainContext(event.equipmentId, data);
+    byContext.set(context, [...(byContext.get(context) ?? []), event]);
   }
   const repairs: AutomaticGoalEvent[] = [];
-  for (const group of byEquipment.values()) {
-    const chain = [...group.entries()]
-      .filter(([club]) => ironChainClub(club))
-      .sort((a, b) => clubOrder(b[0]) - clubOrder(a[0])); // shortest first
+  for (const events of byContext.values()) {
+    // Strongest reliable anchor per club decides the running floor.
+    const anchor = new Map<string, number>();
+    for (const event of events) {
+      if (!ironChainClub(event.club)) continue;
+      if (anchorWeak(event, qualityOf(event))) continue;
+      const prev = anchor.get(event.club);
+      if (prev === undefined || event.valueM > prev)
+        anchor.set(event.club, event.valueM);
+    }
+    const chain = [...anchor.entries()].sort(
+      (a, b) => clubOrder(b[0]) - clubOrder(a[0]),
+    ); // shortest first
     let floor = 0;
-    for (const [, event] of chain) {
-      // Weakly calibrated goals (corrected evidence < 10 shots) are neither
-      // anchors nor repair targets until recalibrated.
-      if (validEvidence(event) < 10) continue;
-      let value = event.valueM;
-      if (value < floor) {
-        repairs.push({
-          ...event,
-          revision: event.revision + 1,
-          valueM: floor,
-          unconstrainedValueM: value,
-          reason: 'constraint',
-          status: 'established',
-          recordedOn: today,
-        });
-        value = floor;
-      }
+    for (const [club, value] of chain) {
       floor = Math.max(floor, value);
+      for (const event of events) {
+        if (event.club !== club) continue;
+        if (anchorWeak(event, qualityOf(event))) continue;
+        if (event.valueM < floor) {
+          repairs.push({
+            ...withoutUnconstrained(event),
+            revision: event.revision + 1,
+            valueM: floor,
+            unconstrainedValueM: event.valueM,
+            reason: 'constraint',
+            status: 'established',
+            recordedOn: today,
+          });
+        }
+      }
     }
   }
   return repairs;
@@ -268,8 +406,17 @@ export function proposeAutomaticGoals(
     'premium-flat',
   );
   const shotById = new Map(data.shots.map((s) => [s.id, s]));
-  const validEvidence = (event: AutomaticGoalEvent) =>
-    validEvidenceCount(event, sessions, resolved, shotById);
+  // Advisory high-side flags (which never exclude or reassign anything) feed
+  // the evidence-quality gate: suspect-flagged calibration evidence cannot
+  // anchor the iron chain (ADR-0007 §5 stabilization).
+  const suspectLongIds = new Set(
+    [...assessSuspectLongShots(eligibleShots, [...sessions.values()])].filter(
+      ([, assessment]) =>
+        assessment.kind === 'assessed' && assessment.suspectLong,
+    ).map(([id]) => id),
+  );
+  const qualityOf = (event: AutomaticGoalEvent) =>
+    evidenceQuality(event, sessions, resolved, shotById, suspectLongIds);
   const seriesByClub = new Map<string, Map<string | null, Series>>();
   for (const shot of eligibleShots) {
     const session = sessions.get(shot.sessionId);
@@ -327,7 +474,7 @@ export function proposeAutomaticGoals(
         // ADR-0007 §2: clamp the raw P90 into the iron-chain band of the same
         // equipment series; the independent estimate is preserved when clamped.
         const raw = Math.max(1, Math.round(quantile(carries, 0.9)!));
-        const band = chainBand(series.club, series.equipmentId, data, proposals, validEvidence);
+        const band = chainBand(series.club, series.equipmentId, data, proposals, qualityOf);
         const clamped = applyChainBand({ valueM: raw }, band);
         proposals.push({
           club: series.club,
@@ -347,9 +494,15 @@ export function proposeAutomaticGoals(
         continue;
       }
       if (!active) continue;
+      let current = active;
       if (active.status === 'provisional' && established) {
-        proposals.push({
-          ...active,
+        // ADR-0007 §1: the provisional→established transition keeps the pinned
+        // value (the ledger transition rule requires it); the reassessment
+        // against the complete evidence runs immediately below, so stronger
+        // evidence at establishment is applied in the same batch when the
+        // recomputed value differs from the pinned provisional one.
+        const establishedEvent: AutomaticGoalEvent = {
+          ...withoutUnconstrained(active),
           revision: active.revision + 1,
           reason: 'established',
           status: 'established',
@@ -359,18 +512,26 @@ export function proposeAutomaticGoals(
             active.boundary,
           ),
           evidence: evidenceFor(visits),
-        });
-        continue;
+        };
+        proposals.push(establishedEvent);
+        current = establishedEvent;
       }
-      if (active.status !== 'established') continue;
-      // ADR-0007 §1: evidence-quality recalibration. If any shot in the active
-      // event's evidence has since been corrected (excluded by review, club
-      // corrected away, session archived, or no longer broader-eligible),
-      // recompute the goal from the remaining evidence. This is the ONLY path
-      // that can lower an established goal — ordinary poor performance never
-      // triggers it, and the reason is recorded explicitly in the ledger.
+      if (current.status !== 'established') continue;
+      // ADR-0007 §1: value review of the active established goal. Two distinct
+      // triggers, both recorded explicitly as 'recalibration' revisions:
+      //  (a) evidence-quality correction — a shot in the active event's
+      //      evidence has since been corrected (excluded by review, club
+      //      corrected away, session archived, or no longer broader-eligible),
+      //      so the goal is recomputed from the remaining evidence. This is the
+      //      ONLY path that can lower an established goal.
+      //  (b) establishment reassessment — with intact evidence, a provisional
+      //      value pinned from a small early subset is reassessed against the
+      //      complete calibration evidence once establishment criteria are met.
+      // Both recompute from the goal's OWN evidence only — never from new
+      // performance — so ordinary poor sessions can never move an established
+      // goal through this path.
       const corrected = new Set<string>();
-      for (const entry of active.evidence)
+      for (const entry of current.evidence)
         for (const id of entry.shotIds) {
           const s = shotById.get(id);
           if (!s) {
@@ -388,67 +549,110 @@ export function proposeAutomaticGoals(
           )
             corrected.add(id);
         }
-      if (corrected.size) {
-        const remaining = active.evidence
-          .map((entry) => {
-            const shotIds = entry.shotIds.filter((id) => !corrected.has(id));
-            const visitCarries = shotIds.flatMap((id) => {
-              const v = shotById.get(id)?.measurements[
-                BASES['premium-flat'].carry
-              ];
-              return v != null && Number.isFinite(v) && v > 0 ? [v] : [];
-            });
-            return {
-              ...entry,
-              shotIds,
-              n: shotIds.length,
-              p80: quantile(visitCarries, 0.8),
-            };
-          })
-          .filter(
-            (entry): entry is typeof entry & { p80: number } =>
-              entry.n > 0 && entry.p80 !== null,
-          );
-        const calibration = [...history].reverse().find(
-          (event) => event.reason === 'initial' || event.reason === 'increase',
-        )!;
-        let valueM: number | null = null;
-        if (calibration.reason === 'increase') {
-          const visits = remaining.filter((entry) => entry.n >= 10);
-          if (visits.length === 3)
-            valueM = Math.round(quantile(visits.map((entry) => entry.p80!), 0.5)!);
-        } else {
-          const allCarries = remaining.flatMap((entry) =>
-            entry.shotIds.flatMap((id) => [
-              shotById.get(id)!.measurements[BASES['premium-flat'].carry]!,
-            ]),
-          );
-          if (allCarries.length >= 10)
-            valueM = Math.max(1, Math.round(quantile(allCarries, 0.9)!));
-        }
-        if (valueM !== null) {
-          proposals.push({
-            ...active,
-            revision: active.revision + 1,
-            valueM,
-            reason: 'recalibration',
-            status: 'established',
-            recordedOn: today,
-            boundary: laterBoundary(
-              latestBoundary(
-                remaining.map((entry) => ({ date: entry.date, time: entry.time })),
-              ),
-              active.boundary,
-            ),
-            evidence: remaining,
+      const remaining = current.evidence
+        .map((entry) => {
+          const shotIds = entry.shotIds.filter((id) => !corrected.has(id));
+          const visitCarries = shotIds.flatMap((id) => {
+            const v = shotById.get(id)?.measurements[
+              BASES['premium-flat'].carry
+            ];
+            return v != null && Number.isFinite(v) && v > 0 ? [v] : [];
           });
+          return {
+            ...entry,
+            shotIds,
+            n: shotIds.length,
+            p80: quantile(visitCarries, 0.8),
+          };
+        })
+        .filter(
+          (entry): entry is typeof entry & { p80: number } =>
+            entry.n > 0 && entry.p80 !== null,
+        );
+      const calibration = [...history].reverse().find(
+        (event) => event.reason === 'initial' || event.reason === 'increase',
+      )!;
+      const recompute = (): number | null => {
+        if (calibration.reason === 'increase') {
+          const bigVisits = remaining.filter((entry) => entry.n >= 10);
+          if (bigVisits.length === 3)
+            return Math.round(
+              quantile(bigVisits.map((entry) => entry.p80!), 0.5)!,
+            );
+          return null;
+        }
+        const allCarries = remaining.flatMap((entry) =>
+          entry.shotIds.flatMap((id) => {
+            const v = shotById.get(id)?.measurements[
+              BASES['premium-flat'].carry
+            ];
+            return v != null && Number.isFinite(v) && v > 0 ? [v] : [];
+          }),
+        );
+        if (allCarries.length >= 10)
+          return Math.max(1, Math.round(quantile(allCarries, 0.9)!));
+        return null;
+      };
+      const pushRecalibration = (valueM: number) => {
+        // Ordering adjustments apply at proposal time here too: a recalibrated
+        // value is clamped into the chain band with the raw estimate preserved
+        // in unconstrainedValueM, so valid ordering constraints survive
+        // evidence corrections (ADR-0007 §2/§4 stabilization).
+        const band = chainBand(
+          series.club,
+          series.equipmentId,
+          data,
+          proposals,
+          qualityOf,
+        );
+        const clamped = applyChainBand({ valueM }, band);
+        proposals.push({
+          ...withoutUnconstrained(current),
+          revision: current.revision + 1,
+          valueM: clamped.valueM,
+          ...(clamped.unconstrainedValueM !== undefined
+            ? { unconstrainedValueM: clamped.unconstrainedValueM }
+            : {}),
+          reason: 'recalibration',
+          status: 'established',
+          recordedOn: today,
+          boundary: laterBoundary(
+            latestBoundary(
+              remaining.map((entry) => ({ date: entry.date, time: entry.time })),
+            ),
+            current.boundary,
+          ),
+          evidence: remaining,
+        });
+      };
+      if (corrected.size) {
+        const valueM = recompute();
+        if (valueM !== null) {
+          pushRecalibration(valueM);
           continue;
         }
         // Recalibration withheld (insufficient remaining evidence): keep the
         // active goal, but do not block the normal increase path below.
+      } else if (current.reason !== 'constraint') {
+        // Establishment reassessment with intact evidence (trigger (b) above),
+        // compared against the pinned calibration value (a chain-clamped
+        // increase keeps its raw estimate in unconstrainedValueM). Constraint-
+        // adjusted goals keep their ordering provenance instead.
+        const pinned = current.unconstrainedValueM ?? current.valueM;
+        const valueM = recompute();
+        if (valueM !== null && valueM !== pinned) {
+          pushRecalibration(valueM);
+          continue;
+        }
       }
       const consumed = new Set(
-        history.flatMap((event) =>
+        [
+          ...history,
+          ...proposals.filter(
+            (p) =>
+              p.club === series.club && p.equipmentId === series.equipmentId,
+          ),
+        ].flatMap((event) =>
           event.evidence.map((entry) => entry.sessionId),
         ),
       );
@@ -456,7 +660,7 @@ export function proposeAutomaticGoals(
         ({ session, carries: values }) =>
           values.length >= 10 &&
           !consumed.has(session.id) &&
-          isAfter(session, active.boundary),
+          isAfter(session, current.boundary),
       );
       qualifying.sort(
         (a, b) =>
@@ -483,14 +687,14 @@ export function proposeAutomaticGoals(
         evidence.map((visit) => visit.p80),
         0.5,
       )!;
-      if (median < active.valueM + Math.max(3, active.valueM * 0.03)) continue;
-      const band = chainBand(series.club, series.equipmentId, data, proposals, validEvidence);
+      if (median < current.valueM + Math.max(3, current.valueM * 0.03)) continue;
+      const band = chainBand(series.club, series.equipmentId, data, proposals, qualityOf);
       const raw = Math.round(median);
       const clamped = applyChainBand({ valueM: raw }, band);
-      if (clamped.valueM <= active.valueM) continue; // never lower an established goal
+      if (clamped.valueM <= current.valueM) continue; // never lower an established goal
       proposals.push({
-        ...active,
-        revision: active.revision + 1,
+        ...withoutUnconstrained(current),
+        revision: current.revision + 1,
         valueM: clamped.valueM,
         ...(clamped.unconstrainedValueM !== undefined
           ? { unconstrainedValueM: clamped.unconstrainedValueM }
@@ -508,7 +712,7 @@ export function proposeAutomaticGoals(
   }
   // ADR-0007 §2: repair existing chain violations with explicit recorded
   // 'constraint' events (never lowering an established goal).
-  proposals.push(...constraintRepairs(data, proposals, today, validEvidence));
+  proposals.push(...constraintRepairs(data, proposals, today, qualityOf));
   return proposals;
 }
 
@@ -577,9 +781,19 @@ export function automaticGoalForShots(
     .sort((a, b) => a.revision - b.revision);
   const goal = history.at(-1);
   if (!goal) return { goal: null, reason: 'no-goal' };
+  // Calibration provenance is the last performance/evidence-based event:
+  // 'initial', 'increase' or an evidence-quality 'recalibration'. A
+  // 'constraint' event changes only the effective target (ordering
+  // provenance, with the raw estimate in unconstrainedValueM), so it never
+  // replaces the calibration event the overlap is computed against.
   const calibration = [...history]
     .reverse()
-    .find((event) => event.reason === 'initial' || event.reason === 'increase')!;
+    .find(
+      (event) =>
+        event.reason === 'initial' ||
+        event.reason === 'increase' ||
+        event.reason === 'recalibration',
+    )!;
   const calibrationIds = new Set(
     calibration.evidence.flatMap((visit) => visit.shotIds),
   );
@@ -615,9 +829,11 @@ export function historicalAutomaticGoal(
   const equipmentId =
     identity.kind === 'verified' ? identity.equipmentId : null;
   const history = data.automaticGoalHistory
-    // initial/increase set the target; recalibration (ADR-0007 §1) is also
-    // value-changing, so historical visits after a correction resolve against it.
-    .filter(event => event.club === club && event.equipmentId === equipmentId && (event.reason === 'initial' || event.reason === 'increase' || event.reason === 'recalibration'))
+    // initial/increase set the target; recalibration (ADR-0007 §1) and
+    // constraint repairs (ADR-0007 §2) also change the effective value, so
+    // historical visits after them resolve against the corrected/ordered
+    // target. 'established' events never change the value and stay excluded.
+    .filter(event => event.club === club && event.equipmentId === equipmentId && (event.reason === 'initial' || event.reason === 'increase' || event.reason === 'recalibration' || event.reason === 'constraint'))
     .sort((a, b) => a.revision - b.revision);
   // A later date correction cannot make the visit outlive its own decision.
   const triggerIndex = history.findIndex(event =>

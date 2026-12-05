@@ -6,6 +6,7 @@ import {
   proposeAutomaticGoals,
 } from './adaptiveGoals';
 import { makeEquipment, makeSession, makeShot } from './fixtures';
+import { assessSuspectLongShots } from './suspectShots';
 import { emptyDataset, type Dataset, type Session } from './model';
 
 const today = '2026-12-01';
@@ -47,7 +48,7 @@ describe('automatic goals', () => {
       shot.recordedClub = 'Imported name exceeding thirty characters';
     expect(accept(data).map(event => event.club)).toEqual(['7i']);
   });
-  it('initializes at 10 measurements and freezes on establishment', () => {
+  it('initializes at 10 measurements and reassesses against complete evidence at establishment', () => {
     const data = dataset();
     visit(data, '2026-01-01', 100, 9);
     expect(accept(data)).toEqual([]);
@@ -60,13 +61,15 @@ describe('automatic goals', () => {
     });
     expect(accept(data)).toEqual([]);
     visit(data, '2026-01-03', 140, 10);
-    const [established] = accept(data);
-    expect(established).toMatchObject({
-      valueM: 102,
-      status: 'established',
-      reason: 'established',
-      revision: 2,
-    });
+    // The provisional value is pinned at the transition (ledger rule), then the
+    // establishment reassessment recomputes P90 over the complete evidence in
+    // the same batch (ADR-0007 §1 stabilization: 9x100 + 1x120 + 10x140 -> 140).
+    const events = accept(data);
+    expect(events.map((e) => [e.reason, e.status, e.valueM, e.revision])).toEqual([
+      ['established', 'established', 102, 2],
+      ['recalibration', 'established', 140, 3],
+    ]);
+    // Idempotent once applied: the goal now matches its own evidence.
     expect(accept(data)).toEqual([]);
   });
   it('uses the latest three qualifying visits, consumes evidence and never lowers goals', () => {
@@ -197,9 +200,10 @@ describe('automatic goals', () => {
     const first = visit(data, '2026-01-01', 100);
     visit(data, '2026-01-02', 100);
     accept(data);
+    // Session dates can be corrected; recorded measurements cannot (the
+    // database rejects payload edits), so the evidence values stay at 100 and
+    // no reassessment fires — only the visit ordering changes.
     first.date = '2026-01-09';
-    for (const shot of data.shots.filter((shot) => shot.sessionId === first.id))
-      shot.measurements.flatCarryPremium = 140;
     visit(data, '2026-01-10', 140);
     visit(data, '2026-01-11', 140);
     expect(accept(data)).toEqual([]);
@@ -269,15 +273,17 @@ describe('automatic goals', () => {
     accept(data);
     const shotsFor = (id: string) =>
       data.shots.filter((shot) => shot.sessionId === id);
+    // The original series establishes at the third visit and the establishment
+    // reassessment moves it to the complete-evidence P90 (100x10 + 110x10 -> 110).
     expect(
       automaticGoalForShots(data, '7i', shotsFor(oldVisit.id)),
-    ).toMatchObject({ goal: { valueM: 100, equipmentId: original.id } });
+    ).toMatchObject({ goal: { valueM: 110, equipmentId: original.id } });
     expect(
       automaticGoalForShots(data, '7i', shotsFor(newVisit.id)),
     ).toMatchObject({ goal: { valueM: 120, equipmentId: replacement.id } });
     expect(
       automaticGoalForShots(data, '7i', shotsFor(returnVisit.id)),
-    ).toMatchObject({ goal: { valueM: 100, equipmentId: original.id } });
+    ).toMatchObject({ goal: { valueM: 110, equipmentId: original.id } });
   });
   it('preserves an existing goal after review exclusions and archiving', () => {
     const data = dataset();
@@ -664,5 +670,546 @@ describe('monotonic constraint review fixes (PR #115)', () => {
     // Recalibration is withheld (insufficient evidence) and the weak 9i goal
     // must not anchor: no constraint event raising 8i toward 140.
     expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ADR-0007 implementation-stabilization regression tests (2026-12 review).
+// §1 establishment reassessment, §2 historical attainment incl. constraints,
+// §3 bag-aware chain contexts, §4 ledger lifecycle interactions, §5 evidence
+// quality gates.
+// ---------------------------------------------------------------------------
+
+function chainClub(
+  data: Dataset,
+  club: string,
+  date: string,
+  value: number,
+  count: number,
+  extra: { speed?: number; launch?: number } = {},
+): Session {
+  const session = makeSession({ date });
+  data.sessions.push(session);
+  for (let i = 0; i < count; i++)
+    data.shots.push(
+      makeShot({
+        sessionId: session.id,
+        rowIndex: i + 1,
+        recordedClub: club,
+        measurements: {
+          flatCarryPremium: value,
+          ...(extra.speed !== undefined ? { speedPremium: extra.speed } : {}),
+          ...(extra.launch !== undefined ? { launchPremium: extra.launch } : {}),
+        },
+        review: { intent: 'full', contact: 'typical' },
+      }),
+    );
+  return session;
+}
+
+function assignClub(data: Dataset, club: string, equipmentId: string) {
+  for (const shot of data.shots.filter((s) => s.recordedClub === club))
+    data.equipmentAssignments.push({
+      shotId: shot.id,
+      equipmentId,
+      clubLabel: club,
+    });
+}
+
+describe('ADR-0007 stabilization: establishment reassessment (§1)', () => {
+  it('reassesses a small-sample provisional goal from complete evidence at establishment', () => {
+    const data = dataset();
+    // First visit: 9x140 + one 182 m outlier -> provisional P90 = 144.
+    const s1 = makeSession({ date: '2026-01-01' });
+    data.sessions.push(s1);
+    for (let i = 0; i < 10; i++)
+      data.shots.push(
+        makeShot({
+          sessionId: s1.id,
+          rowIndex: i + 1,
+          measurements: { flatCarryPremium: i === 9 ? 182 : 140 },
+          review: { intent: 'full', contact: 'typical' },
+        }),
+      );
+    const [initial] = accept(data);
+    expect(initial).toMatchObject({
+      reason: 'initial',
+      status: 'provisional',
+      valueM: 144,
+    });
+    // Second visit meets the establishment criteria; the complete evidence
+    // (21x140 + 182) dilutes the outlier: P90 = 140.
+    visit(data, '2026-01-02', 140, 12);
+    const events = accept(data);
+    expect(
+      events.map((e) => [e.reason, e.status, e.valueM, e.revision] as const),
+    ).toEqual([
+      ['established', 'established', 144, 2],
+      ['recalibration', 'established', 140, 3],
+    ]);
+    // Ordinary poor performance afterwards moves nothing.
+    visit(data, '2026-01-03', 80, 12);
+    visit(data, '2026-01-04', 80, 12);
+    visit(data, '2026-01-05', 80, 12);
+    expect(accept(data)).toEqual([]);
+    // Idempotent across successive refreshes.
+    expect(accept(data)).toEqual([]);
+    expect(accept(data)).toEqual([]);
+  });
+
+  it('does not reassess a constraint-adjusted goal (ordering provenance wins)', () => {
+    const data = dataset();
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    chainClub(data, '8i', '2026-01-01', 102, 12);
+    chainClub(data, '8i', '2026-01-02', 102, 12);
+    accept(data);
+    // Legacy violation: 8i recorded at 102 while 9i is 107.
+    for (const event of data.automaticGoalHistory)
+      if (event.club === '8i') {
+        event.valueM = 102;
+        delete event.unconstrainedValueM;
+      }
+    const repairs = accept(data);
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]).toMatchObject({
+      club: '8i',
+      reason: 'constraint',
+      valueM: 107,
+      unconstrainedValueM: 102,
+    });
+    // The constraint event is not itself reassessed away on the next refresh.
+    expect(accept(data)).toEqual([]);
+    expect(data.automaticGoalHistory.filter((h) => h.club === '8i').at(-1)).toMatchObject({
+      reason: 'constraint',
+      valueM: 107,
+    });
+  });
+});
+
+describe('ADR-0007 stabilization: historical attainment and provenance (§2)', () => {
+  it('resolves later visits against a constraint-raised goal, never retroactively', () => {
+    const data = dataset();
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    chainClub(data, '8i', '2026-01-01', 102, 12);
+    chainClub(data, '8i', '2026-01-02', 102, 12);
+    data.automaticGoalHistory.push(...proposeAutomaticGoals(data, '2026-01-02'));
+    for (const event of data.automaticGoalHistory)
+      if (event.club === '8i') {
+        event.valueM = 102;
+        delete event.unconstrainedValueM;
+      }
+    const repairs = proposeAutomaticGoals(data, '2026-01-05');
+    expect(repairs.find((e) => e.club === '8i')).toMatchObject({
+      reason: 'constraint',
+      valueM: 107,
+      recordedOn: '2026-01-05',
+    });
+    data.automaticGoalHistory.push(...repairs);
+    const shotsOf = (session: Session) =>
+      data.shots.filter((s) => s.sessionId === session.id);
+    // A visit between establishment and the repair date keeps the pre-repair target.
+    const mid = chainClub(data, '8i', '2026-01-03', 105, 12);
+    expect(historicalAutomaticGoal(data, '8i', shotsOf(mid), mid)).toMatchObject({
+      valueM: 102,
+      reason: 'initial',
+    });
+    // A visit after the repair was recorded resolves against the raised target.
+    const later = chainClub(data, '8i', '2026-01-06', 105, 12);
+    expect(historicalAutomaticGoal(data, '8i', shotsOf(later), later)).toMatchObject({
+      valueM: 107,
+      reason: 'constraint',
+    });
+  });
+
+  it('keeps calibration provenance separate from constraint and recalibration events', () => {
+    const data = dataset();
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    chainClub(data, '8i', '2026-01-01', 102, 12);
+    chainClub(data, '8i', '2026-01-02', 102, 12);
+    accept(data);
+    for (const event of data.automaticGoalHistory)
+      if (event.club === '8i') {
+        event.valueM = 102;
+        delete event.unconstrainedValueM;
+      }
+    accept(data); // constraint repair 8i -> 107
+    const all8i = data.shots.filter((s) => s.recordedClub === '8i');
+    const afterConstraint = automaticGoalForShots(data, '8i', all8i);
+    if (afterConstraint.goal === null) throw new Error('expected a goal');
+    // The effective target is the constraint event...
+    expect(afterConstraint.goal).toMatchObject({ reason: 'constraint', valueM: 107 });
+    // ...but the calibration event stays the performance-based initial.
+    expect(afterConstraint.calibration.reason).toBe('initial');
+    // Correct one evidence shot: the recalibration becomes the new calibration.
+    const victim = all8i[0]!;
+    victim.review.exclusion = { kind: 'excluded', reason: 'Confirmed misread' };
+    accept(data);
+    const afterRecalibration = automaticGoalForShots(data, '8i', all8i);
+    if (afterRecalibration.goal === null) throw new Error('expected a goal');
+    expect(afterRecalibration.goal.reason).toBe('recalibration');
+    expect(afterRecalibration.calibration.reason).toBe('recalibration');
+    expect(
+      afterRecalibration.calibration.evidence.flatMap((e) => e.shotIds),
+    ).not.toContain(victim.id);
+  });
+});
+
+describe('ADR-0007 stabilization: bag-aware chain context (§3)', () => {
+  it('chains different physical irons that are in the bag', () => {
+    const data = dataset();
+    const nine = makeEquipment({ inrangeLabel: '9i' });
+    const eight = makeEquipment({ inrangeLabel: '8i' });
+    data.equipment.push(nine, eight);
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    assignClub(data, '9i', nine.id);
+    chainClub(data, '8i', '2026-01-03', 100, 12);
+    chainClub(data, '8i', '2026-01-04', 100, 12);
+    assignClub(data, '8i', eight.id);
+    const events = accept(data);
+    // 8i's raw P90 is 100, but the bag band from the in-bag 9i (107) clamps it up.
+    const initial = events.find((e) => e.club === '8i' && e.reason === 'initial');
+    expect(initial).toMatchObject({
+      valueM: 107,
+      unconstrainedValueM: 100,
+      equipmentId: eight.id,
+    });
+  });
+
+  it('repairs ordering violations across different in-bag physical irons', () => {
+    const data = dataset();
+    const nine = makeEquipment({ inrangeLabel: '9i' });
+    const eight = makeEquipment({ inrangeLabel: '8i' });
+    data.equipment.push(nine, eight);
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    assignClub(data, '9i', nine.id);
+    chainClub(data, '8i', '2026-01-01', 102, 12);
+    chainClub(data, '8i', '2026-01-02', 102, 12);
+    assignClub(data, '8i', eight.id);
+    accept(data);
+    // Legacy violation across the two physical clubs.
+    for (const event of data.automaticGoalHistory)
+      if (event.club === '8i') {
+        event.valueM = 102;
+        delete event.unconstrainedValueM;
+      }
+    const events = accept(data);
+    const repair = events.find((e) => e.reason === 'constraint');
+    expect(repair).toMatchObject({
+      club: '8i',
+      equipmentId: eight.id,
+      valueM: 107,
+      unconstrainedValueM: 102,
+    });
+    expect(accept(data)).toEqual([]);
+  });
+
+  it('never chains retired (replacement) equipment with the current bag', () => {
+    const data = dataset();
+    const nine = makeEquipment({ inrangeLabel: '9i' }); // in-bag
+    const oldEight = makeEquipment({ inrangeLabel: '8i', status: 'retired' });
+    data.equipment.push(nine, oldEight);
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    assignClub(data, '9i', nine.id);
+    chainClub(data, '8i', '2026-01-01', 100, 12);
+    chainClub(data, '8i', '2026-01-02', 100, 12);
+    assignClub(data, '8i', oldEight.id);
+    const events = accept(data);
+    // The retired 8i series is isolated: not clamped up to the bag 9i's 107.
+    expect(events.find((e) => e.club === '8i')).toMatchObject({
+      valueM: 100,
+      equipmentId: oldEight.id,
+    });
+    expect(events.find((e) => e.club === '8i')!.unconstrainedValueM).toBeUndefined();
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+
+  it('keeps unassigned series automatic and separate from the bag, chaining among themselves', () => {
+    const data = dataset();
+    const nine = makeEquipment({ inrangeLabel: '9i' });
+    data.equipment.push(nine);
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    assignClub(data, '9i', nine.id);
+    // 8i and PW stay unassigned (equipmentId null): automatic, own context.
+    chainClub(data, '8i', '2026-01-01', 100, 12);
+    chainClub(data, '8i', '2026-01-02', 100, 12);
+    chainClub(data, 'PW', '2026-01-03', 130, 12);
+    chainClub(data, 'PW', '2026-01-04', 130, 12);
+    const events = accept(data);
+    // The bag 9i does not constrain the unassigned 8i.
+    expect(events.find((e) => e.club === '8i')).toMatchObject({
+      valueM: 100,
+      equipmentId: null,
+    });
+    // But unassigned PW chains with unassigned 8i: raw 130 clamps down to 100.
+    const pw = events.find((e) => e.club === 'PW');
+    expect(pw).toMatchObject({ valueM: 100, unconstrainedValueM: 130, equipmentId: null });
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+});
+
+describe('ADR-0007 stabilization: ledger lifecycle interactions (§4)', () => {
+  function legacyViolationData(): Dataset {
+    const data = dataset();
+    chainClub(data, '9i', '2026-01-01', 107, 12);
+    chainClub(data, '9i', '2026-01-02', 107, 12);
+    chainClub(data, '8i', '2026-01-01', 102, 12);
+    chainClub(data, '8i', '2026-01-02', 102, 12);
+    accept(data);
+    for (const event of data.automaticGoalHistory)
+      if (event.club === '8i') {
+        event.valueM = 102;
+        delete event.unconstrainedValueM;
+      }
+    return data;
+  }
+
+  it('strips stale unconstrainedValueM from later non-clamped events', () => {
+    const data = legacyViolationData();
+    accept(data); // constraint 8i -> 107 (unconstrainedValueM 102)
+    // Three fresh qualifying 8i visits at 115 drive an increase.
+    chainClub(data, '8i', '2026-01-03', 115, 10);
+    chainClub(data, '8i', '2026-01-04', 115, 10);
+    chainClub(data, '8i', '2026-01-05', 115, 10);
+    const events = accept(data);
+    const increase = events.find((e) => e.reason === 'increase');
+    expect(increase).toMatchObject({ club: '8i', valueM: 115, revision: 3 });
+    // Not clamped (115 is inside the band), so no stale unconstrainedValueM.
+    expect(increase!.unconstrainedValueM).toBeUndefined();
+    expect(accept(data)).toEqual([]);
+  });
+
+  it('recalibrates a previously constrained goal when its evidence is corrected, preserving ordering', () => {
+    const data = legacyViolationData();
+    accept(data); // constraint 8i -> 107, unconstrained 102
+    // Correct enough 8i evidence that the recomputed value (100) would violate
+    // the chain: the recalibration is band-clamped to the 9i floor instead.
+    const shots8i = data.shots.filter((s) => s.recordedClub === '8i');
+    for (const shot of shots8i.slice(0, 11))
+      shot.review.exclusion = { kind: 'excluded', reason: 'Confirmed invalid' };
+    const events = accept(data);
+    const recalibration = events.find((e) => e.reason === 'recalibration');
+    expect(recalibration).toMatchObject({
+      club: '8i',
+      valueM: 107, // clamped to the 9i floor, ordering preserved
+      unconstrainedValueM: 102, // raw recomputed value recorded
+      revision: 3,
+    });
+    // No constraint repair fights it, and successive refreshes are stable.
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+    expect(accept(data)).toEqual([]);
+    expect(accept(data)).toEqual([]);
+  });
+
+  it('sequences a whole mixed batch with consecutive per-series revisions and no oscillation', () => {
+    const data = legacyViolationData();
+    // Exclude one 8i evidence shot (recalibration trigger) and add three fresh
+    // 8i and 7i visits (increase triggers for both neighbours) in one refresh.
+    const shots8i = data.shots.filter((s) => s.recordedClub === '8i');
+    shots8i[0]!.review.exclusion = { kind: 'excluded', reason: 'Confirmed misread' };
+    chainClub(data, '7i', '2026-01-01', 113, 12);
+    chainClub(data, '7i', '2026-01-02', 113, 12);
+    accept(data); // 7i initial established 113
+    chainClub(data, '8i', '2026-01-03', 130, 10);
+    chainClub(data, '8i', '2026-01-04', 131, 10);
+    chainClub(data, '8i', '2026-01-05', 132, 10);
+    chainClub(data, '7i', '2026-01-03', 140, 10);
+    chainClub(data, '7i', '2026-01-04', 141, 10);
+    chainClub(data, '7i', '2026-01-05', 142, 10);
+    const seen: string[] = [];
+    for (let round = 0; round < 3; round++) {
+      // Snapshot the last revision per series BEFORE the batch is applied.
+      const before = new Map<string, number>();
+      for (const h of data.automaticGoalHistory)
+        before.set(`${h.club}|${h.equipmentId ?? 'null'}`, h.revision);
+      const expectedNext = new Map(before);
+      const events = accept(data);
+      for (const e of events) {
+        const key = `${e.club}|${e.equipmentId ?? 'null'}`;
+        seen.push(`${key} rev${e.revision} ${e.valueM}m ${e.reason}`);
+        // Consecutive revisions per series within the batch.
+        expect(e.revision).toBe((expectedNext.get(key) ?? 0) + 1);
+        expectedNext.set(key, e.revision);
+      }
+      if (round > 0) expect(events).toEqual([]); // stable after round 0
+    }
+    // Chain holds afterwards: 9i 107 <= 8i <= 7i.
+    const active = new Map<string, number>();
+    for (const h of data.automaticGoalHistory)
+      if (['PW', '9i', '8i', '7i'].includes(h.club)) active.set(h.club, h.valueM);
+    expect(active.get('9i')).toBeLessThanOrEqual(active.get('8i')!);
+    expect(active.get('8i')).toBeLessThanOrEqual(active.get('7i')!);
+    expect(seen.length).toBeGreaterThan(0);
+  });
+
+  it('keeps series separate when equipment is reassigned', () => {
+    const data = dataset();
+    const first = makeEquipment({ inrangeLabel: '7i' });
+    const second = makeEquipment({ inrangeLabel: '7i' });
+    data.equipment.push(first, second);
+    const s1 = chainClub(data, '7i', '2026-01-01', 100, 12);
+    chainClub(data, '7i', '2026-01-02', 100, 12);
+    assignClub(data, '7i', first.id);
+    accept(data); // series (7i, first) established 100
+    // Reassign every shot to the second physical club.
+    data.equipmentAssignments = [];
+    assignClub(data, '7i', second.id);
+    const events = accept(data);
+    // The reassigned series is a new series with its own initial goal.
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      club: '7i',
+      equipmentId: second.id,
+      reason: 'initial',
+      valueM: 100,
+    });
+    // Both series persist independently; the shots now resolve to the new one.
+    const shotsOf = (session: Session) =>
+      data.shots.filter((s) => s.sessionId === session.id);
+    expect(
+      automaticGoalForShots(data, '7i', shotsOf(s1)).goal?.equipmentId,
+    ).toBe(second.id);
+    expect(
+      data.automaticGoalHistory
+        .filter((h) => h.club === '7i' && h.equipmentId === first.id)
+        .at(-1),
+    ).toMatchObject({ valueM: 100, status: 'established' });
+    expect(accept(data)).toEqual([]);
+  });
+});
+
+describe('ADR-0007 stabilization: evidence-quality anchor gates (§5)', () => {
+  it('does not let upper-tail-sensitive calibration anchor the chain', () => {
+    const data = dataset();
+    // 9i evidence: 17x100 + 3x140 across two visits -> P90 = 140, and dropping
+    // the top decile moves P90 by 40 m: the calibration is outlier-driven.
+    const v1 = makeSession({ date: '2026-01-01' });
+    data.sessions.push(v1);
+    for (let i = 0; i < 10; i++)
+      data.shots.push(
+        makeShot({
+          sessionId: v1.id,
+          rowIndex: i + 1,
+          recordedClub: '9i',
+          measurements: { flatCarryPremium: i >= 8 ? 140 : 100 },
+          review: { intent: 'full', contact: 'typical' },
+        }),
+      );
+    const v2 = makeSession({ date: '2026-01-02' });
+    data.sessions.push(v2);
+    for (let i = 0; i < 10; i++)
+      data.shots.push(
+        makeShot({
+          sessionId: v2.id,
+          rowIndex: i + 1,
+          recordedClub: '9i',
+          measurements: { flatCarryPremium: i === 9 ? 140 : 100 },
+          review: { intent: 'full', contact: 'typical' },
+        }),
+      );
+    chainClub(data, '8i', '2026-01-01', 100, 12);
+    chainClub(data, '8i', '2026-01-02', 100, 12);
+    const events = accept(data);
+    const nine = events.find((e) => e.club === '9i');
+    expect(nine).toMatchObject({ valueM: 140 }); // P90 is driven by the outliers
+    // 9i 140 > 8i 100 would violate the chain, but the sensitive calibration
+    // must not anchor: no constraint repair raises 8i toward 140.
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+
+  it('does not let single-visit calibration anchor the chain, however large n is', () => {
+    const data = dataset();
+    chainClub(data, '9i', '2026-01-01', 130, 12);
+    chainClub(data, '9i', '2026-01-02', 130, 12);
+    chainClub(data, '8i', '2026-01-01', 100, 12);
+    chainClub(data, '8i', '2026-01-02', 100, 12);
+    accept(data); // 9i established 130, 8i established 100
+    // Correct away the whole second 9i visit: the recalibration leaves a
+    // single-visit evidence base (n=12) — large n, but one visit.
+    const nineShots = data.shots.filter((s) => s.recordedClub === '9i');
+    for (const shot of nineShots.slice(12))
+      shot.review.exclusion = { kind: 'excluded', reason: 'Confirmed invalid' };
+    const events = accept(data);
+    const recalibration = events.find((e) => e.reason === 'recalibration');
+    expect(recalibration).toMatchObject({ club: '9i', valueM: 130 });
+    expect(recalibration!.evidence).toHaveLength(1);
+    // 9i 130 > 8i 100 violates the chain, but single-visit evidence is weak:
+    // no constraint repair may raise 8i toward it.
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+
+  it('does not let advisory-suspect evidence anchor the chain', () => {
+    const data = dataset();
+    // 9i baseline: 20 shots at carry 110 / speed 150 / launch 15; then a visit
+    // with 10 normal shots plus one high-side suspect (carry 140, launch 8).
+    chainClub(data, '9i', '2026-01-01', 110, 20, { speed: 150, launch: 15 });
+    const v2 = makeSession({ date: '2026-01-02' });
+    data.sessions.push(v2);
+    for (let i = 0; i < 10; i++)
+      data.shots.push(
+        makeShot({
+          sessionId: v2.id,
+          rowIndex: i + 1,
+          recordedClub: '9i',
+          measurements: { flatCarryPremium: 110, speedPremium: 150, launchPremium: 15 },
+          review: { intent: 'full', contact: 'typical' },
+        }),
+      );
+    data.shots.push(
+      makeShot({
+        sessionId: v2.id,
+        rowIndex: 11,
+        recordedClub: '9i',
+        measurements: { flatCarryPremium: 140, speedPremium: 150, launchPremium: 8 },
+        review: { intent: 'full', contact: 'typical' },
+      }),
+    );
+    chainClub(data, '8i', '2026-01-01', 100, 12);
+    chainClub(data, '8i', '2026-01-02', 100, 12);
+    // Sanity: the advisory high-side aid flags the outlier row.
+    const flagged = [...assessSuspectLongShots(data.shots, data.sessions).values()].filter(
+      (a) => a.kind === 'assessed' && a.suspectLong,
+    );
+    expect(flagged).toHaveLength(1);
+    const events = accept(data);
+    const nine = events.find((e) => e.club === '9i');
+    expect(nine).toMatchObject({ valueM: 110, status: 'established' });
+    // 9i 110 > 8i 100 would violate, but the evidence contains a suspect-flagged
+    // shot: no constraint repair anchors on it.
+    expect(events.filter((e) => e.reason === 'constraint')).toEqual([]);
+  });
+});
+
+describe('ADR-0007 stabilization: chain anchors use the latest revision per series', () => {
+  it('never lets a superseded revision with more evidence anchor the chain', () => {
+    const data = dataset();
+    // 8i: two visits at 100 (40 carries) establish 100, then three qualifying
+    // visits at 120/121/122 drive an increase to 121 (increase evidence n=30 < 40).
+    chainClub(data, '8i', '2026-01-01', 100, 20);
+    chainClub(data, '8i', '2026-01-02', 100, 20);
+    accept(data); // 8i initial established 100 (evidence n=40)
+    chainClub(data, '8i', '2026-01-03', 120, 10);
+    chainClub(data, '8i', '2026-01-04', 121, 10);
+    chainClub(data, '8i', '2026-01-05', 122, 10);
+    accept(data); // increase to 121 (evidence n=30)
+    const eight = data.automaticGoalHistory.filter((h) => h.club === '8i').at(-1)!;
+    expect(eight).toMatchObject({ reason: 'increase', valueM: 121 });
+    // Sanity: the superseded revision really does carry more evidence (n=40).
+    expect(data.automaticGoalHistory.filter((h) => h.club === '8i')[0]!.evidence.reduce((a, e) => a + e.n, 0)).toBe(40);
+    // A new 9i raw-estimating 115 must clamp against the ACTIVE 8i goal (121),
+    // not the superseded 100 m revision that happens to have more evidence.
+    chainClub(data, '9i', '2026-01-06', 115, 12);
+    chainClub(data, '9i', '2026-01-07', 115, 12);
+    const events = accept(data);
+    const nine = events.find((e) => e.club === '9i' && e.reason === 'initial');
+    expect(nine).toMatchObject({ valueM: 115 });
+    expect(nine!.unconstrainedValueM).toBeUndefined();
+    expect(accept(data)).toEqual([]);
   });
 });
