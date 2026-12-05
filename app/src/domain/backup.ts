@@ -161,6 +161,7 @@ export async function parseBackup(text: string): Promise<Dataset> {
         const median = sortedP80[1];
         const increase =
           event.reason === 'increase' &&
+          event.valueM > previous.valueM &&
           previous.status === 'established' &&
           event.status === 'established' &&
           median !== undefined &&

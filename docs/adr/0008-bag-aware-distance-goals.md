@@ -25,6 +25,12 @@ iron-profile chart live in the session scratchpad
 `sens2.ts`, `iron-profile.svg`); each runs from `app/` via `npx tsx <script>`
 and reproduces every table deterministically.
 
+The [release baseline review](../release-baseline.md) corrects the distinction
+between a recorded decision date and a calibration evidence boundary. Its
+post-decision reporting and conservative fit-provenance disclosure supersede
+the overlap reconstruction described in §10. The tables below retain the
+original investigation and implementation record.
+
 ---
 
 ## 1. Diagnosis: why distance ratings cluster at 90–100

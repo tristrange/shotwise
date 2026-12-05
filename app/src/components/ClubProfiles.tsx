@@ -412,7 +412,7 @@ function PersonalReference({
       {automatic?.goal && (
         <p>
           Automatic carry goal <strong>{automatic.goal.valueM} m</strong> · {automatic.goal.status}
-          {' · '}{automatic.calibration.reason === 'increase' ? 'median of visit P80s' : 'P90'}
+          {' · '}{automatic.calibrationStatistic === 'median-visit-p80' ? 'median of visit P80s' : 'P90'}
           {' · '}premium-flat · recorded {automatic.calibration.recordedOn}
           {automatic.equipment === 'unverified' && ' · equipment unverified'}
         </p>
@@ -428,7 +428,7 @@ function PersonalReference({
           <ul>
             {history.map(event => {
               const physical = equipment.find(item => item.id === event.equipmentId);
-              const reason = { initial: 'Initial P90', established: 'Evidence established', increase: 'Sustained increase', recalibration: 'Evidence-quality recalibration', constraint: 'Ordering constraint', refit: 'Bag-aware refit (adaptive-2)' }[event.reason];
+              const reason = { initial: 'Initial goal', established: 'Evidence established', increase: 'Sustained increase', recalibration: 'Calibration reassessment', constraint: 'Ordering constraint', refit: 'Bag-aware refit (adaptive-2)' }[event.reason];
               const carries = event.evidence.reduce((total, visit) => total + visit.n, 0);
               return (
                 <li key={`${event.equipmentId}:${event.revision}`}>
@@ -437,7 +437,7 @@ function PersonalReference({
                   {' · '}{physical ? equipmentDisplayName(physical) : 'equipment unverified'}
                   {' · '}{event.formulaVersion}
                   {event.unconstrainedValueM !== undefined &&
-                    ` · independent estimate ${event.unconstrainedValueM} m preserved`}
+                    ` · raw calibration estimate ${event.unconstrainedValueM} m preserved`}
                   {isConventionalWedge(event.club) && ' · inactive (conventional wedge)'}
                 </li>
               );

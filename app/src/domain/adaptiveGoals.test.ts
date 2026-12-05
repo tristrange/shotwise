@@ -1053,6 +1053,30 @@ describe('ADR-0007 stabilization: ledger lifecycle interactions (§4)', () => {
     expect(seen.length).toBeGreaterThan(0);
   });
 
+  it('does not use a reassigned calibration as an anchor while its old equipment has other shots', () => {
+    const data = dataset();
+    const old = makeEquipment({ inrangeLabel: '9i' });
+    const replacement = makeEquipment({ inrangeLabel: '9i' });
+    const eight = makeEquipment({ inrangeLabel: '8i' });
+    data.equipment.push(old, replacement, eight);
+    chainClub(data, '9i', '2026-01-01', 140, 12);
+    chainClub(data, '9i', '2026-01-02', 140, 12);
+    assignClub(data, '9i', old.id);
+    accept(data);
+    for (const assignment of data.equipmentAssignments) assignment.equipmentId = replacement.id;
+    chainClub(data, '9i', '2026-01-03', 95, 4);
+    for (const shot of data.shots.slice(-4)) {
+      data.equipmentAssignments.push({ shotId: shot.id, equipmentId: old.id, clubLabel: '9i' });
+    }
+    // Withhold the replacement's own anchor while it is out of the bag.
+    replacement.status = 'retired';
+    chainClub(data, '8i', '2026-01-03', 105, 12);
+    assignClub(data, '8i', eight.id);
+    const events = accept(data);
+    expect(events.find((event) => event.club === '8i')).toMatchObject({ valueM: 105 });
+    expect(events.some((event) => event.equipmentId === old.id)).toBe(false);
+  });
+
   it('keeps series separate when equipment is reassigned', () => {
     const data = dataset();
     const first = makeEquipment({ inrangeLabel: '7i' });
@@ -1396,6 +1420,25 @@ describe('ADR-0008 refit transition (adaptive-1 → adaptive-2)', () => {
     });
   });
 
+  it('uses the same bag-aware estimate on establishment as on a fresh calibration', () => {
+    const data = dataset();
+    for (const date of ['2026-01-01', '2026-01-02']) {
+      chainClub(data, '9i', date, 107, 12);
+      chainClub(data, '7i', date, 123, 12);
+    }
+    accept(data);
+    const neighbours = [...data.automaticGoalHistory];
+    chainClub(data, '8i', '2026-01-03', 102, 12);
+    accept(data);
+    chainClub(data, '8i', '2026-01-04', 109, 12);
+    const fresh = proposeAutomaticGoals({ ...data, automaticGoalHistory: neighbours }, today)
+      .find((event) => event.club === '8i');
+    accept(data);
+    expect(data.automaticGoalHistory.filter((event) => event.club === '8i').at(-1)?.valueM)
+      .toBe(fresh?.valueM);
+    expect(accept(data)).toEqual([]);
+  });
+
   it('never extrapolates at chain ends: a new PW with only longer anchors keeps its raw P90', () => {
     const data = dataset();
     chainClub(data, '9i', '2026-01-01', 107, 12);
@@ -1577,7 +1620,10 @@ describe('ADR-0008 refit transition (adaptive-1 → adaptive-2)', () => {
     chainClub(data, '7i', '2026-01-01', 100, 12);
     chainClub(data, '7i', '2026-01-02', 100, 12);
     const early = data.sessions[0]!;
-    seedEstablished(data, '7i', 100); // adaptive-1 established 100
+    seedEstablished(data, '7i', 100);
+    data.automaticGoalHistory[0]!.recordedOn = '2026-01-02';
+    const between = chainClub(data, '7i', '2026-02-01', 100, 12);
+    const sameDay = visit(data, today, 100, 12, '17:00');
     const events = accept(data);
     expect(events.find((e) => e.reason === 'refit')).toMatchObject({
       valueM: 100,
@@ -1586,6 +1632,9 @@ describe('ADR-0008 refit transition (adaptive-1 → adaptive-2)', () => {
     const shotsEarly = data.shots.filter((s) => s.sessionId === early.id);
     // The early visit predates the refit decision: no historical target from it.
     expect(historicalAutomaticGoal(data, '7i', shotsEarly, early)).toBeNull();
+    const shotsFor = (session: Session) => data.shots.filter((shot) => shot.sessionId === session.id);
+    expect(historicalAutomaticGoal(data, '7i', shotsFor(between), between)?.reason).toBe('initial');
+    expect(historicalAutomaticGoal(data, '7i', shotsFor(sameDay), sameDay)).toBeNull();
     // A later visit resolves against the refit target.
     const later = makeSession({ date: '2026-12-02' });
     data.sessions.push(later);
