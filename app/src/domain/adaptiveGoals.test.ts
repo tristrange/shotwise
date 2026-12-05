@@ -1353,6 +1353,28 @@ describe('ADR-0008 refit transition (adaptive-1 → adaptive-2)', () => {
     expect(accept(data)).toEqual([]);
   });
 
+  it('estimates the refit from the recorded calibration evidence, never from later performance', () => {
+    const data = dataset();
+    chainClub(data, '9i', '2026-01-01', 100, 12);
+    chainClub(data, '9i', '2026-01-02', 100, 12);
+    // 7i's legacy goal is calibrated on two visits at 100 m ...
+    chainClub(data, '7i', '2026-01-01', 100, 12);
+    chainClub(data, '7i', '2026-01-02', 100, 12);
+    seedEstablished(data, '7i', 100); // adaptive-1 established, evidence = the two 100 m visits
+    // ... and only afterwards a 10-shot visit at 150 m arrives (performance,
+    // not calibration — it must not inflate the refit past the increase gate).
+    chainClub(data, '7i', '2026-03-01', 150, 10);
+    const events = accept(data);
+    const refit = events.find((e) => e.reason === 'refit' && e.club === '7i')!;
+    expect(refit).toMatchObject({ valueM: 100, formulaVersion: 'adaptive-2', status: 'established' });
+    expect(refit.unconstrainedValueM).toBeUndefined(); // raw P90 of the calibration evidence == value
+    // The recorded evidence is the calibration population only — the 150 m
+    // visit is not consumed as refit evidence.
+    expect(refit.evidence.map((e) => e.date).sort()).toEqual(['2026-01-01', '2026-01-02']);
+    expect(refit.evidence.reduce((sum, e) => sum + e.n, 0)).toBe(24);
+    expect(accept(data).filter((e) => e.reason === 'refit')).toEqual([]); // idempotent
+  });
+
   it('blends a weakly evidenced new iron toward established anchors (8i between 9i 107 and 7i 113)', () => {
     const data = dataset();
     chainClub(data, '9i', '2026-01-01', 107, 12);

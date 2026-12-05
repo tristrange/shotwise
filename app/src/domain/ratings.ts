@@ -643,15 +643,14 @@ export function clubRating(
         if (lastValueChanging.formulaVersion === 'adaptive-2') {
           // The evaluated window is the whole selected window, not just this
           // club's shots — neighbour evidence in any window session counts.
+          // Only anchors that actually fed THIS fitted target at its decision
+          // boundary (two-sided, recorded no later than the target) count.
           const windowIds = new Set(
             selectCohort(data.shots, data.sessions, ratingQuery(query), RATING_BASIS).map(
               (s) => s.sessionId.toLowerCase(),
             ),
           );
-          const anchorIds = anchorEvidenceSessionIds(data, equipmentId, {
-            club,
-            equipmentId,
-          });
+          const anchorIds = anchorEvidenceSessionIds(data, lastValueChanging);
           if ([...windowIds].some((id) => anchorIds.has(id)))
             overlap = 'partial-neighbours';
         }

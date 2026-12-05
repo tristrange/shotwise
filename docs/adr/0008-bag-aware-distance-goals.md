@@ -423,9 +423,14 @@ this document; implementation requires owner approval per ADR-0007 §5 gates.
    after the active goal's last value-changing decision boundary, present
    only with ≥ 10 subsequent carries, scored against that goal, withheld
    when evidence is insufficient (the primary rating is retained either way).
-   Provenance is labelled `independent` or `partial-neighbours` (the latter
-   when a bag-aware fitted target drew on neighbour-anchor sessions inside
-   the evaluated window); historical evaluation never uses goals or
+   Provenance is labelled `independent` or `partial-neighbours`; the latter
+   is derived from the anchors that **actually** fed that fitted target at its
+   decision boundary — iron-chain targets only, fit-driven reasons
+   (`initial`/`refit`) only, two-sided anchors only (a one-sided or chain-end
+   target keeps its own raw estimate and is always `independent`), and
+   neighbour events recorded no later than the target itself. Woods and
+   hybrids never participate in the iron-chain fit and are never labelled
+   `partial-neighbours`. Historical evaluation never uses goals or
    neighbouring evidence unavailable at the time. It is display-only — never
    a fifth composite category.
 5. **Scoring unchanged.** Linear `100 × min(1, P80 / goal)` is kept; no
@@ -459,7 +464,13 @@ this document; implementation requires owner approval per ADR-0007 §5 gates.
   bound), records `reason: 'refit'`, `formulaVersion: 'adaptive-2'` and
   `unconstrainedValueM = raw` when they differ; corrected-evidence
   `recalibration` takes precedence over `refit` in the same run.
-  `historicalAutomaticGoal` treats `refit` as value-changing.
+  Per owner review, the refit of an established series estimates from the
+  series' **own recorded calibration evidence** — the active event's
+  still-valid evidence entries (corrections respected, never subsequent
+  performance visits) — using the recorded estimator (median visit P80 for
+  increase-calibrated series, P90 otherwise), and records that evidence and
+  its boundary, not all current visits. `historicalAutomaticGoal` treats
+  `refit` as value-changing.
 - `app/src/domain/ratings.ts`: `distancePotential.independent`
   (`{n, visits, p80, goalM, score, overlap}` | null) as specified in §10.1.4.
 - `app/src/domain/model.ts`: `reason` enum + `'refit'`; `formulaVersion`
@@ -497,45 +508,63 @@ modes:
 - **C — transition from the representative persisted `adaptive-1` ledger**
   (25 events): one `refit` per established series, all `adaptive-2`;
   **zero lower-bound violations**; re-running on the post-transition state
-  proposes **0** events (idempotent):
+  proposes **0** events (idempotent). Per the owner-review correction, each
+  refit estimates from the series' recorded calibration evidence (active
+  event's still-valid entries), so later performance never inflates a refit:
 
-  | club | before (adaptive-1) | after (refit, adaptive-2) | raw P90 (unconstrained) | fitted |
-  | --- | ---: | ---: | ---: | ---: |
-  | PW | 95 | **95** (held) | 92 | 92 |
-  | 9i | 101 | **101** (held) | 102 | 100 |
-  | 8i | 102 | **108** (raised) | 107 | 108 |
-  | 7i | 113 | **116** (raised) | 116 | 117 |
-  | 6i | 128 | **129** (raised) | 129 | 129 |
-  | 5i | 130 | **130** (held) | 130 | 130 |
-  | 4i | 152 | **152** (held) | 148 | 148 |
+  | club | before (adaptive-1) | after (refit, adaptive-2) | raw (unconstrainedValueM) |
+  | --- | ---: | ---: | ---: |
+  | PW | 95 | **95** (held) | 95 |
+  | 9i | 101 | **101** (held) | 101 |
+  | 8i | 102 | **106** (raised; blended toward the 9i/7i anchors) | 102 |
+  | 7i | 113 | **113** (held) | 113 |
+  | 6i | 128 | **128** (held) | 128 |
+  | 5i | 130 | **130** (held) | 130 |
+  | 4i | 152 | **152** (held; the corrected 182 m row stays corrected) | 152 |
 
-  Ratings (all-mode, linear formula unchanged): 8i 100.0 → 94.4, 7i 99.1 →
-  95.7, 9i 96.0 → 97.0 (held goal, same window), 4i 91.2 → 93.6 (held goal);
-  composites move ≤ 1.7 points. The 8i result matches the owner's example
-  direction (102 → 108, not a predetermined 110): with P80 102 the linear
-  score is 100 / 95.3 / 94.4 at goals 102 / 107 / 108.
+  Ratings (all-mode, linear formula unchanged): 8i 100.0 → 96.2 (goal 102 →
+  106), 9i 96.0, 4i 91.2 (held at 152); composites move ≤ 1.6 points. The
+  overlap label is now precise: in mode C only 8i and 9i (two-sided fitted
+  targets whose anchor sessions fall inside the all-mode window) are
+  `partial-neighbours`; every other club — including the chain-end PW and all
+  woods/hybrids — is `independent`.
 - **D — transition with the confirmed 182 m 4i row excluded:** the 4i moves
   152 → **148** through an evidence-quality `recalibration` (the only
   decrease path), not through `refit`; all other refits are identical to
   mode C; zero lower-bound violations.
 
-  Focus clubs: **8i** raw P90 106.6, two-sided interpolation 109.2 between the
-  9i/7i anchors, λ = 0.33, fitted 108 (persisted 108). **6i/5i compressed
-  gap:** measured P80s 124.0 / 125.2 (1.2 m), fitted goals 129 / 130
-  (0.8 m) — the small gap is evidence-supported, not repaired against the
-  evidence and not forced to a universal gap. **4i:** upper-tail-sensitive
-  (w = 0.25), never an anchor, own raw stands (no extrapolation).
+  Focus clubs: **8i** recorded-calibration raw P90 102 (its established
+  adaptive-1 event's evidence), two-sided interpolation ≈ 109 between the
+  9i/7i anchors, λ = 0.33, blended fitted 106 (persisted refit 106; the
+  all-visits P90 106.6 is the full-snapshot figure, not the refit input).
+  **6i/5i compressed gap:** measured P80s 124.0 / 125.2 (1.2 m), fitted goals
+  129 / 130 (0.8 m) — the small gap is evidence-supported, not repaired
+  against the evidence and not forced to a universal gap. **4i:**
+  upper-tail-sensitive (w = 0.25), never an anchor, own raw stands (no
+  extrapolation); its refit holds 152 because the recorded calibration
+  evidence is already corrected (182 m row absent).
 
 ### 10.4 Test results (this branch)
 
+PR review findings addressed: (P1) a legacy refit now estimates from the
+series' recorded calibration evidence (active event's still-valid entries,
+recorded estimator for increase-calibrated series) and records that evidence
+and boundary — subsequent performance can no longer inflate a refit past the
+increase gate (regression test included); (P2) the `partial-neighbours` label
+is derived from the anchors that actually fed the target at its decision
+boundary (iron-chain, fit-driven reasons, two-sided only, neighbour events
+recorded no later than the target; regression tests included).
+
 - `npm run typecheck` (tsc -b): clean. `npm run lint` (oxlint
-  --deny-warnings): 0 warnings. `npm test`: **478 passed** (36 files),
+  --deny-warnings): 0 warnings. `npm test`: **482 passed** (36 files),
   including new unit tests for the estimator primitives, the refit
   transition (lower-bound holds, raw preserved, no extrapolation, missing
   middle club, advisory stable-vs-sensitive, correction→recalibration not
-  refit, per-context equipment, historical non-retroactivity), the
-  independent-attainment rules, and the backup round trip (refit raise
-  accepted, lowering rejected, legacy adaptive-1 round-trips).
+  refit, per-context equipment, historical non-retroactivity, and
+  calibration-evidence-only refits that ignore later performance), the
+  independent-attainment rules (including two-sided-only, iron-only,
+  not-recorded-later neighbour provenance), and the backup round trip
+  (refit raise accepted, lowering rejected, legacy adaptive-1 round-trips).
 - `npm run build` and `npm run build -- --base=/shotwise/`: pass.
 - `npm run test:db` (local Supabase stack): passes, including the new
   authenticated-RPC assertions — `refit` raise (130, adaptive-2) accepted,
