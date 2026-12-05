@@ -2,12 +2,13 @@ import { metricStats, selectCohort, type AnalysisQuery } from './analytics';
 import { isFullSwingResolved, resolveShots, resolvedClub, type ResolvedShot } from './assessment';
 import { referenceBasisCompatible } from './benchmarks';
 import {
-  anchorEvidenceSessionIds,
   automaticGoalForShots,
   equipmentIdentityForShots,
   historicalAutomaticGoal,
-  isAfterBoundary,
+  ironChainClub,
+  isAfterGoalDecision,
   lastValueChangingEvent,
+  isValueChangingGoalEvent,
 } from './adaptiveGoals';
 import {
   BASES,
@@ -448,7 +449,7 @@ export function resolveRatingReference(
       valueM: automatic.goal.valueM,
       basis: RATING_BASIS,
       match: 'exact',
-      statistic: automatic.calibration.reason === 'increase' ? 'median-visit-p80' : 'p90',
+      statistic: automatic.calibrationStatistic,
       recordedOn: automatic.calibration.recordedOn,
       label: 'Automatic carry goal',
     };
@@ -510,22 +511,14 @@ export type ClubRating = {
     p80: number | null;
     reference: RatingReference | null;
     automatic: ReturnType<typeof automaticGoalForShots>;
-    /**
-     * ADR-0008 §5: labelled post-calibration attainment — pooled P80 of the
-     * eligible carries from visits strictly after the active goal's last
-     * value-changing decision boundary, scored against that goal. Present
-     * only with >= MIN_POTENTIAL_SAMPLES subsequent carries; the primary
-     * window rating above is retained either way. Display-only: never a
-     * composite category. `overlap` is 'partial-neighbours' when the fitted
-     * target drew on neighbour-anchor sessions inside the evaluated window.
-     */
+    /** Display-only P80 from visits after the recorded automatic goal decision. */
     independent: {
       n: number;
       visits: number;
       p80: number | null;
       goalM: number;
       score: number | null;
-      overlap: 'independent' | 'partial-neighbours';
+      overlap: 'independent' | 'provenance-unavailable';
     } | null;
   };
   consistency: CategoryRating & {
@@ -613,57 +606,36 @@ export function clubRating(
     automatic,
   );
   const distanceVisits = visitsOf(strongShots);
-  // ADR-0008 §5: independent attainment from genuinely subsequent evidence —
-  // visits strictly after the last value-changing event's boundary, never
-  // merely outside the original calibration window.
   let independent: ClubRating['distancePotential']['independent'] = null;
   if (automatic.goal) {
-    const identity = equipmentIdentityForShots(data, strongShots);
-    const equipmentId = identity.kind === 'verified' ? identity.equipmentId : null;
-    const seriesHistory = data.automaticGoalHistory
-      .filter((event) => event.club === club && event.equipmentId === equipmentId)
-      .sort((a, b) => a.revision - b.revision);
-    const lastValueChanging = lastValueChangingEvent(seriesHistory);
-    if (lastValueChanging) {
-      const sessionById = new Map(data.sessions.map((s) => [s.id, s]));
-      const postShots = strongShots.filter((s) => {
-        const sess = sessionById.get(s.sessionId);
-        return sess !== undefined && isAfterBoundary(sess, lastValueChanging.boundary);
+    const { equipmentId, valueM } = automatic.goal;
+    const history = data.automaticGoalHistory.filter(
+      (event) => event.club === club && event.equipmentId === equipmentId,
+    );
+    const decision = lastValueChangingEvent(history);
+    if (decision) {
+      const sessionById = new Map(data.sessions.map((session) => [session.id, session]));
+      // An edited visit date cannot make recorded calibration evidence new.
+      const calibrationVisits = new Set(history
+        .filter((event) => event.revision <= decision.revision && isValueChangingGoalEvent(event))
+        .flatMap((event) => event.evidence.map((entry) => entry.sessionId.toLowerCase())));
+      const postShots = strongShots.filter((shot) => {
+        const session = sessionById.get(shot.sessionId);
+        return session !== undefined && session.date <= query.today
+          && isAfterGoalDecision(session, decision)
+          && !calibrationVisits.has(session.id.toLowerCase());
       });
-      const postCarries = postShots.flatMap((s) => {
-        const v = s.measurements[key];
-        return v !== null && v > 0 ? [v] : [];
-      });
-      if (postCarries.length >= MIN_POTENTIAL_SAMPLES) {
-        const postP80 = potentialCarry(postCarries);
-        // Provenance: for a bag-aware fitted target (adaptive-2), neighbour
-        // anchor calibration sessions inside the evaluated window mean the
-        // measurement is not fully independent of the fitted target.
-        let overlap: 'independent' | 'partial-neighbours' = 'independent';
-        if (lastValueChanging.formulaVersion === 'adaptive-2') {
-          // The evaluated window is the whole selected window, not just this
-          // club's shots — neighbour evidence in any window session counts.
-          // Only anchors that actually fed THIS fitted target at its decision
-          // boundary (two-sided, recorded no later than the target) count.
-          const windowIds = new Set(
-            selectCohort(data.shots, data.sessions, ratingQuery(query), RATING_BASIS).map(
-              (s) => s.sessionId.toLowerCase(),
-            ),
-          );
-          const anchorIds = anchorEvidenceSessionIds(data, lastValueChanging);
-          if ([...windowIds].some((id) => anchorIds.has(id)))
-            overlap = 'partial-neighbours';
-        }
+      const postP80 = potentialCarry(postShots.map((shot) => shot.measurements[key]!));
+      if (postP80 !== null) {
         independent = {
-          n: postCarries.length,
+          n: postShots.length,
           visits: visitsOf(postShots),
           p80: postP80,
-          goalM: automatic.goal.valueM,
-          score:
-            postP80 !== null
-              ? distanceScore(postP80, automatic.goal.valueM)
-              : null,
-          overlap,
+          goalM: valueM,
+          score: distanceScore(postP80, valueM),
+          // A bag fit can include neighbours, PAVA pools or ordering bounds.
+          // The ledger stores own calibration only, so abstain for iron goals.
+          overlap: ironChainClub(club) ? 'provenance-unavailable' : 'independent',
         };
       }
     }

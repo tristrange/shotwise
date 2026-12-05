@@ -723,7 +723,7 @@ describe('ADR-0008 §5 post-calibration independent attainment (display-only)', 
   function withGoal(calibration: (data: Dataset) => void, later: (data: Dataset) => void): Dataset {
     const data = structuredClone(emptyDataset);
     calibration(data);
-    const events = proposeAutomaticGoalsForTest(data, TODAY);
+    const events = proposeAutomaticGoalsForTest(data, '2026-11-02');
     later(data);
     return { ...data, automaticGoalHistory: events };
   }
@@ -743,7 +743,7 @@ describe('ADR-0008 §5 post-calibration independent attainment (display-only)', 
     expect(ind!.goalM).toBe(r.distancePotential.automatic.goal!.valueM);
     expect(ind!.p80).not.toBeNull();
     expect(ind!.score).toBeCloseTo(Math.min(100, (100 * ind!.p80!) / ind!.goalM), 10);
-    expect(ind!.overlap).toBe('independent');
+    expect(ind!.overlap).toBe('provenance-unavailable');
     // Display-only: the composite still covers only the four rating categories.
     expect(r.composite.coverage).toBeLessThanOrEqual(4);
     const cats: Record<CategoryId, number | null> = {
@@ -765,124 +765,42 @@ describe('ADR-0008 §5 post-calibration independent attainment (display-only)', 
     expect(r.distancePotential.score).not.toBeNull(); // primary rating retained
   });
 
-  it('uses only visits strictly after the decision boundary (same-date earlier visit excluded)', () => {
-    const withEvents = withGoal(
-      (d) => {
-        addShots(d, '2026-11-01', null as never, 100); // placeholder replaced below
-      },
-      () => {},
-    );
-    void withEvents;
+  it('counts only visits after a refit was recorded, excluding the decision day and redated calibration visits', () => {
     const data = withGoal(
       (d) => { addShots(d, '2026-11-01', 100); addShots(d, '2026-11-02', 100); },
       (d) => {
-        addShots(d, '2026-11-02', 130, 10, '7i', '08:00'); // same date, before the end-of-day boundary
-        addShots(d, '2026-11-10', 120, 12); // genuinely subsequent
+        addShots(d, '2026-11-10', 125);
+        addShots(d, '2026-11-12', 125, 12, '7i', '17:00');
       },
     );
-    const r = clubRating(data, { mode: 'all', today: TODAY, intent: 'all', contact: 'all' }, '7i')!;
-    expect(r.distancePotential.independent).not.toBeNull();
-    expect(r.distancePotential.independent!.n).toBe(12); // only the 11-10 visit counts
+    const legacy = data.automaticGoalHistory[0]!;
+    data.automaticGoalHistory = [{ ...legacy, formulaVersion: 'adaptive-1' }];
+    const events = proposeAutomaticGoalsForTest(data, '2026-11-12');
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      reason: 'refit',
+      recordedOn: '2026-11-12',
+      boundary: { date: '2026-11-02', time: null },
+    });
+    data.automaticGoalHistory.push(...events);
+    const query = { mode: 'all', today: TODAY, intent: 'all', contact: 'all' } as const;
+    expect(clubRating(data, query, '7i')?.distancePotential.independent).toBeNull();
+
+    data.sessions[0]!.date = '2026-11-14';
+    addShots(data, '2026-11-15', 120, 10);
+    expect(clubRating(data, query, '7i')?.distancePotential.independent).toMatchObject({
+      n: 10,
+      visits: 1,
+      overlap: 'provenance-unavailable',
+    });
   });
 
-  it('labels partial-neighbours only when two-sided anchor sessions actually fed the fitted target inside the window', () => {
-    // 9i (below) and 6i (above) are established anchors with evidence inside
-    // the evaluated window; 7i gets a legacy adaptive-1 goal, so the refit
-    // blends between them (two-sided interpolation, lambda < 1).
-    const cal = structuredClone(emptyDataset);
-    addShots(cal, '2026-11-01', 100, 12, '9i');
-    addShots(cal, '2026-11-02', 100, 12, '9i');
-    addShots(cal, '2026-11-01', 130, 12, '6i');
-    addShots(cal, '2026-11-02', 130, 12, '6i');
-    addShots(cal, '2026-11-01', 120, 12, '7i');
-    addShots(cal, '2026-11-02', 120, 12, '7i');
-    const first = proposeAutomaticGoalsForTest(cal, TODAY);
-    const history = first.map((e) =>
-      e.club === '7i' ? { ...e, formulaVersion: 'adaptive-1' as const } : e,
+  it('keeps prospective attainment for a non-iron target with independent visits', () => {
+    const data = withGoal(
+      (d) => { addShots(d, '2026-11-01', 180, 12, 'D'); addShots(d, '2026-11-02', 180, 12, 'D'); },
+      (d) => { addShots(d, '2026-11-10', 185, 12, 'D'); },
     );
-    const data2 = { ...cal, automaticGoalHistory: history };
-    const events = proposeAutomaticGoalsForTest(data2, TODAY);
-    const refit = events.find((e) => e.reason === 'refit' && e.club === '7i');
-    expect(refit).toBeDefined();
-    // Post-calibration evidence arrives after the refit decision boundary.
-    addShots(cal, '2026-11-10', 125, 12, '7i');
-    const data3 = { ...cal, automaticGoalHistory: [...history, ...events] };
-    const q = { mode: 'all' as const, today: TODAY, intent: 'all' as const, contact: 'all' as const };
-    const r = clubRating(data3, q, '7i')!;
-    expect(r.distancePotential.independent).not.toBeNull();
-    expect(r.distancePotential.independent!.overlap).toBe('partial-neighbours');
-  });
-
-  it('keeps independent for a chain-end target even when an anchor session sits inside the window (one-sided, no interpolation)', () => {
-    // Only 9i below 7i: the 7i refit is one-sided (lambda = 1, own raw stands),
-    // so no neighbour influence is claimed.
-    const cal = structuredClone(emptyDataset);
-    addShots(cal, '2026-11-01', 100, 12, '9i');
-    addShots(cal, '2026-11-02', 100, 12, '9i');
-    addShots(cal, '2026-11-01', 120, 12, '7i');
-    addShots(cal, '2026-11-02', 120, 12, '7i');
-    const first = proposeAutomaticGoalsForTest(cal, TODAY);
-    const history = first.map((e) =>
-      e.club === '7i' ? { ...e, formulaVersion: 'adaptive-1' as const } : e,
-    );
-    const events = proposeAutomaticGoalsForTest({ ...cal, automaticGoalHistory: history }, TODAY);
-    expect(events.find((e) => e.reason === 'refit' && e.club === '7i')).toBeDefined();
-    addShots(cal, '2026-11-10', 125, 12, '7i');
-    const data3 = { ...cal, automaticGoalHistory: [...history, ...events] };
-    const q = { mode: 'all' as const, today: TODAY, intent: 'all' as const, contact: 'all' as const };
-    const r = clubRating(data3, q, '7i')!;
-    expect(r.distancePotential.independent).not.toBeNull();
-    expect(r.distancePotential.independent!.overlap).toBe('independent');
-  });
-
-  it('never labels woods/hybrids partial-neighbours — they do not participate in the iron-chain fit', () => {
-    const cal = structuredClone(emptyDataset);
-    addShots(cal, '2026-11-01', 100, 12, '9i');
-    addShots(cal, '2026-11-02', 100, 12, '9i');
-    addShots(cal, '2026-11-01', 120, 12, '7i');
-    addShots(cal, '2026-11-02', 120, 12, '7i');
-    addShots(cal, '2026-11-01', 180, 12, 'D');
-    addShots(cal, '2026-11-02', 180, 12, 'D');
-    const first = proposeAutomaticGoalsForTest(cal, TODAY);
-    const history = first.map((e) =>
-      e.club === 'D' ? { ...e, formulaVersion: 'adaptive-1' as const } : e,
-    );
-    const events = proposeAutomaticGoalsForTest({ ...cal, automaticGoalHistory: history }, TODAY);
-    expect(events.find((e) => e.reason === 'refit' && e.club === 'D')).toBeDefined();
-    addShots(cal, '2026-11-10', 185, 12, 'D');
-    const data3 = { ...cal, automaticGoalHistory: [...history, ...events] };
-    const q = { mode: 'all' as const, today: TODAY, intent: 'all' as const, contact: 'all' as const };
-    const r = clubRating(data3, q, 'D')!;
-    expect(r.distancePotential.independent).not.toBeNull();
-    expect(r.distancePotential.independent!.overlap).toBe('independent');
-  });
-
-  it('ignores neighbour anchor events recorded after the fitted target was set', () => {
-    // Two-sided anchors exist, but the 6i anchor event is recorded AFTER the
-    // 7i refit — it could not have anchored that target, so the label stays
-    // independent (one-sided at the target's decision boundary).
-    const cal = structuredClone(emptyDataset);
-    addShots(cal, '2026-11-01', 100, 12, '9i');
-    addShots(cal, '2026-11-02', 100, 12, '9i');
-    addShots(cal, '2026-11-01', 130, 12, '6i');
-    addShots(cal, '2026-11-02', 130, 12, '6i');
-    addShots(cal, '2026-11-01', 120, 12, '7i');
-    addShots(cal, '2026-11-02', 120, 12, '7i');
-    const first = proposeAutomaticGoalsForTest(cal, TODAY);
-    const history = first.map((e) =>
-      e.club === '7i'
-        ? { ...e, formulaVersion: 'adaptive-1' as const }
-        : e.club === '6i'
-          ? { ...e, recordedOn: '2026-12-05' } // recorded after TODAY's refit
-          : e,
-    );
-    const events = proposeAutomaticGoalsForTest({ ...cal, automaticGoalHistory: history }, TODAY);
-    expect(events.find((e) => e.reason === 'refit' && e.club === '7i')).toBeDefined();
-    addShots(cal, '2026-11-10', 125, 12, '7i');
-    const data3 = { ...cal, automaticGoalHistory: [...history, ...events] };
-    const q = { mode: 'all' as const, today: TODAY, intent: 'all' as const, contact: 'all' as const };
-    const r = clubRating(data3, q, '7i')!;
-    expect(r.distancePotential.independent).not.toBeNull();
-    expect(r.distancePotential.independent!.overlap).toBe('independent');
+    expect(clubRating(data, { mode: 'all', today: TODAY, intent: 'all', contact: 'all' }, 'D')
+      ?.distancePotential.independent).toMatchObject({ n: 12, overlap: 'independent' });
   });
 });

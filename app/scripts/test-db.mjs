@@ -138,7 +138,8 @@ const owner = randomUUID(),
   goalBackupOwner = randomUUID(),
   goalOwner = randomUUID(),
   badRestoreOwner = randomUUID(),
-  stabOwner = randomUUID();
+  stabOwner = randomUUID(),
+  stabBackupOwner = randomUUID();
 try {
   const input = fixture('first');
   const importSql = `select public.commit_import(${literal(input)});`;
@@ -481,6 +482,16 @@ try {
   // (never lower it) and preserves the raw estimate in unconstrainedValueM.
   // Legacy adaptive-1 events stay valid; unknown formula versions are rejected.
   const refitRaise = { ...constraint, revision: 6, reason: 'refit', valueM: 130, unconstrainedValueM: 128, formulaVersion: 'adaptive-2' };
+  const wrongRefitVersion = await stabAppend([{ ...refitRaise, formulaVersion: 'adaptive-1' }]);
+  assert(!wrongRefitVersion.ok, 'A refit with the legacy formula version was accepted');
+  const clampedIncrease = {
+    ...refitRaise, reason: 'increase', valueM: 135, unconstrainedValueM: 140,
+    evidence: stabEvidence.slice(2), boundary: { date: stabEvidence[4].date, time: null },
+  };
+  const missingRaw = { ...clampedIncrease };
+  delete missingRaw.unconstrainedValueM;
+  const badIncrease = await stabAppend([missingRaw]);
+  assert(!badIncrease.ok, 'A clamped increase without the raw estimate was accepted');
   requireResult(await stabAppend([refitRaise]), 'refit raise (adaptive-2)');
   const refitLower = { ...refitRaise, revision: 7, valueM: 129 };
   const badRefitLower = await stabAppend([refitLower]);
@@ -490,13 +501,29 @@ try {
   assert(!badRefitVersion.ok, 'Unknown formulaVersion was accepted');
   const legacyAfter = { ...refitRaise, revision: 7, reason: 'constraint', valueM: 132, formulaVersion: 'adaptive-1', unconstrainedValueM: 130 };
   requireResult(await stabAppend([legacyAfter]), 'legacy adaptive-1 event after a refit');
+  const repeatRefit = await stabAppend([{ ...refitRaise, revision: 8, valueM: 133 }]);
+  assert(!repeatRefit.ok, 'A second refit was accepted after a legacy device appended a constraint');
+  requireResult(await stabAppend([{ ...clampedIncrease, revision: 8 }]), 'clamped increase with raw estimate');
   const stabGoals2 = JSON.parse(requireResult(await query(asOwner(stabOwner, `select public.dataset_page('automaticGoalHistory',0,100);`)), 'read refit ledger'));
   assert(
-    stabGoals2.length === 7 &&
+    stabGoals2.length === 8 &&
       stabGoals2[5].reason === 'refit' && stabGoals2[5].valueM === 130 && stabGoals2[5].formulaVersion === 'adaptive-2' && stabGoals2[5].unconstrainedValueM === 128 &&
-      stabGoals2[6].reason === 'constraint' && stabGoals2[6].formulaVersion === 'adaptive-1' && stabGoals2[6].valueM === 132,
+      stabGoals2[6].reason === 'constraint' && stabGoals2[6].formulaVersion === 'adaptive-1' && stabGoals2[6].valueM === 132 &&
+      stabGoals2[7].reason === 'increase' && stabGoals2[7].unconstrainedValueM === 140,
     `Refit ledger wrong: ${JSON.stringify(stabGoals2.map((g) => [g.revision, g.reason, g.valueM, g.formulaVersion, g.unconstrainedValueM]))}`,
   );
+
+  requireResult(await query(`insert into auth.users(id) values ('${stabBackupOwner}');`), 'create snapshot restore owner');
+  const currentBackup = { ...stabSource, automaticGoalHistory: stabGoals2 };
+  requireResult(
+    await query(asOwner(stabBackupOwner, `select public.restore_backup(${literal(currentBackup)});`)),
+    'restore a ledger with all supported goal reasons',
+  );
+  const currentRestored = JSON.parse(requireResult(
+    await query(asOwner(stabBackupOwner, `select public.dataset_page('automaticGoalHistory',0,100);`)),
+    'load restored mixed-version history',
+  ));
+  assert(JSON.stringify(currentRestored) === JSON.stringify(stabGoals2), 'Mixed-version ledger changed on restore');
 
   const manual = { id: randomUUID(), club: '7i', metric: 'carry', valueM: 145, note: null, revision: null };
   requireResult(await query(asOwner(goalOwner, `select public.save_reference_value(${literal(manual)});`)), 'save manual goal');
@@ -520,7 +547,7 @@ try {
     'Concurrent import, review, restore/import, and CSV provenance tests passed.',
   );
 } finally {
-  const owners = `'${owner}','${raceOwner}','${sourceOwner}','${backupOwner}','${timeoutOwner}','${goalBackupOwner}','${goalOwner}','${badRestoreOwner}','${stabOwner}'`;
+  const owners = `'${owner}','${raceOwner}','${sourceOwner}','${backupOwner}','${timeoutOwner}','${goalBackupOwner}','${goalOwner}','${badRestoreOwner}','${stabOwner}','${stabBackupOwner}'`;
   const cleanup = await query(
     `delete from public.user_reference_values where owner_id in (${owners}); delete from public.automatic_goal_history where owner_id in (${owners}); delete from public.review_events where owner_id in (${owners}); delete from public.reviews where owner_id in (${owners}); delete from public.shots where owner_id in (${owners}); delete from public.imports where owner_id in (${owners}); delete from public.sessions where owner_id in (${owners}); delete from private.versions where owner_id in (${owners}); delete from auth.users where id in (${owners});`,
   );
