@@ -57,6 +57,10 @@ async function login(page: Page, account: Account) {
   await page.goto('/');
   await page.getByLabel('Email', { exact: true }).fill(account.email);
   await page.getByLabel('Password', { exact: true }).fill(account.password);
+  // The phone layout can shift under the pointer when the web fonts arrive.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Overview', exact: true }),
