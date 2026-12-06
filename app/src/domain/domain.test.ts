@@ -16,7 +16,12 @@ import {
 } from './analytics';
 import { makeShot, makeSession, csvFixture } from './fixtures';
 import { resolveShots } from './assessment';
-import { clubOrder, emptyDataset, fullSwingCandidate } from './model';
+import {
+  clubOrder,
+  emptyDataset,
+  formatDateRange,
+  fullSwingCandidate,
+} from './model';
 import type { Review } from './model';
 
 const allTimeQuery = {
@@ -1182,5 +1187,19 @@ describe('club suggestions', () => {
       ],
     };
     expect(suggestClub(unknown, data, 'premium-flat')).toBeNull();
+  });
+});
+
+describe('formatDateRange', () => {
+  it('omits the start year within a single year', () => {
+    expect(formatDateRange('2026-10-28', '2026-12-03')).toBe('28 Oct – 3 Dec 2026');
+  });
+  it('keeps both years when the range crosses a year boundary', () => {
+    expect(formatDateRange('2025-10-28', '2026-12-03')).toBe(
+      '28 Oct 2025 – 3 Dec 2026',
+    );
+  });
+  it('collapses a single-day range to one date', () => {
+    expect(formatDateRange('2026-12-03', '2026-12-03')).toBe('3 Dec 2026');
   });
 });

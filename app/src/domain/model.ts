@@ -507,3 +507,42 @@ export function shiftDate(value: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+const MONTHS_SHORT = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+// Split the date-only value manually: parsing at UTC midnight would shift the
+// calendar day for users west of UTC.
+function parseDateParts(iso: string): { y: number; m: number; d: number } {
+  const [y, m, d] = iso.split('-').map(Number);
+  return { y: y ?? 2000, m: m ?? 1, d: d ?? 1 };
+}
+
+/**
+ * Compact human-readable range, e.g. "28 Oct – 3 Dec 2026". Within one year the
+ * start date omits the year; a cross-year range keeps both years, and a
+ * single-day range collapses to one date.
+ */
+export function formatDateRange(startIso: string, endIso: string): string {
+  const start = parseDateParts(startIso);
+  const end = parseDateParts(endIso);
+  const endLabel = `${end.d} ${MONTHS_SHORT[end.m - 1] ?? end.m} ${end.y}`;
+  if (startIso === endIso) return endLabel;
+  const startLabel =
+    start.y === end.y
+      ? `${start.d} ${MONTHS_SHORT[start.m - 1] ?? start.m}`
+      : `${start.d} ${MONTHS_SHORT[start.m - 1] ?? start.m} ${start.y}`;
+  return `${startLabel} – ${endLabel}`;
+}
