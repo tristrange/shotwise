@@ -7,17 +7,17 @@
 
 ## 1. Project direction
 
-Shotwise is a golf performance analytics application built around shot-level data exported from Inrange Golf.
+Shotwise is a golf practice analytics application built around shot-level Inrange exports.
 
-The application already supports session imports, historical tracking, shot review, club profiles, equipment management, gapping, session comparisons, shot-shape analysis, ball-flight exploration, wedge analysis and practice recommendations.
+| Status | Work |
+| --- | --- |
+| Delivered | CSV import, history, review, equipment, backups, comparisons, practice insights, the mobile-first PWA and desktop navigation, category ratings, and versioned personal carry goals through ADR-0008. |
+| Release baseline | Close the chronology, evidence and ledger issues in the [stabilization review](release-baseline.md). Verify the hosted owner smoke checks before calling the release stable. |
+| Next | Use Shotwise for regular practice and collect fresh sessions. Observe whether imports, goal history and existing insights hold up in day-to-day use. |
+| Proposed after real usage | [Practice Intelligence](practice-intelligence.md) adds compact, deterministic objectives and evaluates comparable follow-up visits. |
+| Deferred | Immutable bag-fit input provenance, lifecycle policy changes and external population benchmarks. The accepted scoring and design decisions remain the baseline. |
 
-The next development phase should focus on three overarching goals:
-
-1. **Improve the mobile experience.** Make Shotwise feel like a polished, installable iPhone app with intuitive navigation, responsive layouts and more visual presentation.
-2. **Make analytics more automatic and useful.** Reduce manual shot review, distinguish typical performance from potential, and provide more accessible club-level information.
-3. **Introduce meaningful performance benchmarks.** Compare golfers against relevant amateur and professional reference data, eventually supporting explainable club-performance scores.
-
-The application should remain statistically trustworthy, accessible and understandable to relatively new golfers.
+The sections below retain the original vNext plans and completion record.
 
 ### Guiding principles
 

@@ -21,12 +21,14 @@ import { parseCsv } from '../src/domain/csv';
 import { createRepository } from '../src/data/repository';
 import { parseBackup, serializeBackup } from '../src/domain/backup';
 import { RATINGS_VERSION } from '../src/domain/ratings';
+import { proposeAutomaticGoals } from '../src/domain/adaptiveGoals';
 
 const stack = localStack();
 const admin = createClient(stack.API_URL, stack.SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 type Account = {
+  id: string;
   email: string;
   password: string;
   repository: ReturnType<typeof createRepository>;
@@ -47,7 +49,7 @@ const test = base.extend<{ account: Account }>({
     });
     const login = await client.auth.signInWithPassword({ email, password });
     if (login.error) throw login.error;
-    await use({ email, password, repository: createRepository(client) });
+    await use({ id: result.data.user.id, email, password, repository: createRepository(client) });
     await admin.auth.admin.deleteUser(result.data.user.id);
   },
 });
@@ -55,6 +57,10 @@ async function login(page: Page, account: Account) {
   await page.goto('/');
   await page.getByLabel('Email', { exact: true }).fill(account.email);
   await page.getByLabel('Password', { exact: true }).fill(account.password);
+  // The phone layout can shift under the pointer when the web fonts arrive.
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(
     page.getByRole('heading', { name: 'Overview', exact: true }),
@@ -2189,6 +2195,54 @@ test('a saved CSV survives a goal-sync failure and retry uses its original shots
   expect(retried.automaticGoalHistory).toHaveLength(1);
 });
 
+test('synchronizes a legacy refit at sign-in without counting earlier visits as subsequent', async ({
+  page, account,
+}) => {
+  const today = localToday();
+  const importVisit = async (daysAgo: number, carry: number) => {
+    const rows = Array.from({ length: 12 }, () => ({
+      Club: '7i',
+      'Carry Dist. Range (m)': String(carry),
+      'Flat Carry Dist. Premium (m)': String(carry),
+    }));
+    return account.repository.importCsv({
+      filename: `visit-${daysAgo}.csv`,
+      date: shiftDate(today, -daysAgo),
+      time: null,
+      venue: 'Synthetic range',
+      notes: '',
+      confirmedFull: true,
+      allowSameDay: false,
+      preview: await parseCsv(new TextEncoder().encode(csvFixture(rows))),
+    });
+  };
+  await importVisit(20, 120);
+  await importVisit(15, 121);
+  const initial = await account.repository.load();
+  const legacy = proposeAutomaticGoals(initial, shiftDate(today, -15)).map(
+    (event) => ({ ...event, formulaVersion: 'adaptive-1' as const }),
+  );
+  expect(legacy).toHaveLength(1);
+  await account.repository.appendAutomaticGoals(initial.version, legacy, account.id);
+  await importVisit(5, 125);
+
+  await login(page, account);
+  await nav(page, 'Clubs');
+  const personal = page.locator('.personal-reference');
+  await personal.getByText('Automatic goal history', { exact: true }).click();
+  await expect(personal).toContainText('Bag-aware refit (adaptive-2)');
+  const distance = page.locator('.rating-breakdown .rating-row').first();
+  await expect(distance).toContainText('automatic goal');
+  await expect(distance).not.toContainText('since goal decision');
+  await page.reload();
+  await expect(personal).toContainText('Automatic carry goal');
+  const refreshed = await account.repository.load();
+  expect(refreshed.automaticGoalHistory).toEqual([
+    legacy[0],
+    expect.objectContaining({ reason: 'refit', revision: 2, recordedOn: today }),
+  ]);
+});
+
 test('imports, reviews, corrects, undoes and syncs without losing originals', async ({
   page,
   browser,
@@ -3825,7 +3879,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   const personal = card.locator('.personal-reference');
   await expect(personal).toContainText('Automatic carry goal');
   await personal.getByText('Automatic goal history', { exact: true }).click();
-  await expect(personal).toContainText('Initial P90');
+  await expect(personal).toContainText('Initial goal');
   await expect(personal).toContainText('equipment unverified');
   await personal
     .getByRole('button', { name: 'Set custom carry goal' })
