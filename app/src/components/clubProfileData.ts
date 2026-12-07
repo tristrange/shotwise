@@ -12,8 +12,10 @@ import {
   CORRIDOR_HALF_WIDTH,
   clubRole,
   clubRatings,
+  filteredClubRatings,
   historicalAutomaticAttainment,
   type ClubRating,
+  type FilteredClubRating,
 } from '../domain/ratings';
 import { compareWithReference, type ReferenceComparison } from '../domain/benchmarks';
 import { filterCohort } from '../domain/recap';
@@ -53,6 +55,11 @@ export type ClubProfileView = {
   profile: ClubProfile;
   scores: CategoryScores;
   rating: ClubRating | null;
+  /**
+   * Filter-responsive diagnostic shown in the ring while a contact filter or
+   * the likely-mishit exclusion is active; `rating` stays canonical.
+   */
+  filtered: FilteredClubRating | null;
   historicalAttainment: ReturnType<typeof historicalAutomaticAttainment>;
   goalHistory: Dataset['automaticGoalHistory'];
   /** Selected-cohort launch-monitor metrics (same population as the Overview card). */
@@ -109,6 +116,12 @@ export function clubProfileViews(
   const fields = BASES[basis];
   const ratingsByClub = new Map(
     clubRatings(data, query, data.userReferenceValues).map((r) => [r.club, r]),
+  );
+  const filteredByClub = filteredClubRatings(
+    data,
+    query,
+    data.userReferenceValues,
+    ratingsByClub,
   );
   return profiles.map((profile) => {
     const club = profile.club;
@@ -182,6 +195,7 @@ export function clubProfileViews(
       profile,
       scores: categoryScores(data, basis, query, club, profile),
       rating: ratingsByClub.get(club) ?? null,
+      filtered: filteredByClub.get(club) ?? null,
       historicalAttainment: historicalAutomaticAttainment(data, club, query.today),
       goalHistory: data.automaticGoalHistory.filter(event => event.club === club),
       speed: metricStats(clubShots, fields.speed),

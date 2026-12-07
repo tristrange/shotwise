@@ -13,6 +13,7 @@ export function ScoreRing({
   value,
   provisional = false,
   early = false,
+  filtered = false,
   size = 44,
   stroke = 5,
   label,
@@ -20,6 +21,8 @@ export function ScoreRing({
   value: number | null;
   provisional?: boolean;
   early?: boolean;
+  /** Filter-responsive diagnostic: a solid accent outline, distinct from the dashed/dotted provisional/early outlines. */
+  filtered?: boolean;
   size?: number;
   stroke?: number;
   label?: string;
@@ -34,10 +37,10 @@ export function ScoreRing({
     label ??
     (value === null
       ? 'No rating yet'
-      : `Rating ${text} out of 100${provisional ? ', provisional' : ''}${early ? ', early estimate' : ''}`);
+      : `Rating ${text} out of 100${filtered ? ', filtered view' : ''}${provisional ? ', provisional' : ''}${early ? ', early estimate' : ''}`);
   return (
     <span
-      className={`ds-score-ring${provisional ? ' provisional' : ''}${early ? ' early' : ''}`}
+      className={`ds-score-ring${provisional ? ' provisional' : ''}${early ? ' early' : ''}${filtered ? ' filtered' : ''}`}
       data-band={band}
       role="img"
       aria-label={ariaLabel}
@@ -68,6 +71,16 @@ export function ScoreRing({
         {(provisional || early) && (
           <circle
             className={`ring-outline${early ? ' early' : ''}`}
+            cx={size / 2}
+            cy={size / 2}
+            r={outlineR}
+            fill="none"
+            strokeWidth={1}
+          />
+        )}
+        {filtered && (
+          <circle
+            className="ring-outline filtered"
             cx={size / 2}
             cy={size / 2}
             r={outlineR}

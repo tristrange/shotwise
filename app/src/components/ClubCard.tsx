@@ -50,15 +50,22 @@ export function ClubCard({
   const [open, setOpen] = useState(defaultOpen);
   const detailId = useId();
   const rating = data.rating;
-  const weakest = rating
+  // While a contact filter or the likely-mishit exclusion is active, the ring
+  // shows the filter-responsive diagnostic; the canonical overall rating
+  // stays visible as the discreet secondary reference.
+  const filtered = data.filtered;
+  const shown = filtered?.rating ?? rating;
+  const weakest = shown
     ? weakestEvidence(
-        [rating.distancePotential, rating.consistency, rating.directionalControl, rating.reliability]
+        [shown.distancePotential, shown.consistency, shown.directionalControl, shown.reliability]
           .filter((cat) => cat.score !== null)
           .map((cat) => cat.evidence),
       )
     : null;
-  const composite = rating?.composite ?? null;
+  const composite = shown?.composite ?? null;
   const ringValue = composite?.value ?? null;
+  const canonicalValue = (filtered?.canonical.composite.value ?? null);
+  const canonicalText = canonicalValue === null ? '—' : String(Math.round(canonicalValue));
   const bandValues = [
     data.band.p10,
     data.band.q1,
@@ -88,8 +95,11 @@ export function ClubCard({
             <strong>{clubDisplayName(data.club)}</strong>
             {/* Carry and potential stay on one truncating line; the shot count
                 is a separate fixed element so it cannot squeeze the headline
-                numbers off-screen at phone widths. */}
-            <small>
+                numbers off-screen at phone widths. The title carries the
+                full untruncated text so nothing is lost when it ellipsizes. */}
+            <small
+              title={`${fmtM(data.median)} ${carryLabel} · ${fmtM(data.potential)} potential${!data.reliable ? ' · few shots' : ''} · ${data.total} shots in this view`}
+            >
               {fmtM(data.median)} {carryLabel} · {fmtM(data.potential)} potential
               {!data.reliable && <span className="club-few"> · few shots</span>}
             </small>
@@ -102,13 +112,21 @@ export function ClubCard({
               value={ringValue}
               provisional={composite?.provisional ?? false}
               early={weakest === 'early'}
+              filtered={filtered !== null}
               size={44}
               label={
                 ringValue === null
                   ? `${data.club}: no rating yet`
-                  : `${data.club} overall rating ${Math.round(ringValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
+                  : filtered
+                    ? `${data.club} filtered-view rating ${Math.round(ringValue)} of 100; overall rating ${canonicalText} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
+                    : `${data.club} overall rating ${Math.round(ringValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
               }
             />
+            {filtered && (
+              <span className="club-ring-sub" title={`Overall rating (all shots): ${canonicalText} of 100`}>
+                overall {canonicalText}
+              </span>
+            )}
           </span>
           <ChevronDown
             size={18}
@@ -172,7 +190,13 @@ export function ClubCard({
               unit={data.apex.median === null ? undefined : 'm'}
             />
           </MetricGrid>
-          {rating && <RatingBreakdown rating={rating} referenceHref={referenceEditHref(data.club)} />}
+          {shown && (
+            <RatingBreakdown
+              rating={shown}
+              filtered={filtered}
+              referenceHref={referenceEditHref(data.club)}
+            />
+          )}
           {!rating &&
             (isConventionalWedge(data.club) ? (
               <p className="context">

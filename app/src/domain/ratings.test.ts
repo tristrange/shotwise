@@ -3,6 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { makeEquipment, makeSession, makeShot } from './fixtures';
 import { automaticGoalForShots, proposeAutomaticGoals as proposeAutomaticGoalsForTest } from './adaptiveGoals';
+import { selectCohort } from './analytics';
+import { resolveShots } from './assessment';
+import { filterCohort } from './recap';
 import {
   automaticGoalUnavailable,
   clubRating,
@@ -10,9 +13,12 @@ import {
   clubRole,
   compositeScore,
   consistencyScore,
+  contactFilterActive,
   directionScore,
   distanceScore,
   evidenceLevel,
+  filteredClubRating,
+  filteredClubRatings,
   historicalPersonalPotential,
   launchDirectionScore,
   RATING_BASIS,
@@ -802,5 +808,300 @@ describe('ADR-0008 §5 post-calibration independent attainment (display-only)', 
     );
     expect(clubRating(data, { mode: 'all', today: TODAY, intent: 'all', contact: 'all' }, 'D')
       ?.distancePotential.independent).toMatchObject({ n: 12, overlap: 'independent' });
+  });
+});
+
+describe('filter-responsive diagnostic composite (display-only)', () => {
+  /**
+   * 100 full-swing 7i shots: 80 typical strikes spread over 130–159 m with
+   * small lateral error, plus 20 mishits at ~90 m with large lateral error —
+   * so excluding mishits visibly improves consistency and direction, and the
+   * strong-strike subset still clears the 10-carry P80 minimum.
+   */
+  function filteredDataset() {
+    const data = structuredClone(emptyDataset);
+    const session = makeSession({ date: TODAY });
+    data.sessions.push(session);
+    for (let i = 0; i < 100; i++) {
+      const mishit = i < 20;
+      data.shots.push(
+        makeShot({
+          sessionId: session.id,
+          rowIndex: i + 1,
+          recordedClub: '7i',
+          measurements: {
+            flatCarryPremium: mishit ? 90 + (i % 5) : 130 + (i % 30),
+            fromCentre: mishit ? 15 : (i % 5) - 2,
+            launchDirection: mishit ? 8 : (i % 4) - 1,
+          },
+          review: { intent: 'full', contact: mishit ? 'mishit' : 'typical' },
+        }),
+      );
+    }
+    return data;
+  }
+
+  it('activates only for a contact filter or the likely-mishit exclusion', () => {
+    expect(contactFilterActive(query)).toBe(false);
+    expect(contactFilterActive({ ...query, contact: 'typical' })).toBe(true);
+    expect(contactFilterActive({ ...query, contact: 'strong' })).toBe(true);
+    expect(contactFilterActive({ ...query, hideLikelyMishits: true })).toBe(true);
+    expect(contactFilterActive({ ...query, intent: 'full' })).toBe(false);
+    expect(filteredClubRating(filteredDataset(), query, '7i', [ref()])).toBeNull();
+    expect(filteredClubRatings(filteredDataset(), query, [ref()]).size).toBe(0);
+  });
+
+  it('keeps canonical ratings unchanged while the diagnostic responds to the selected population', () => {
+    const data = filteredDataset();
+    // A goal above the P80 range so distance scores are not capped at 100.
+    const goal = ref({ valueM: 170 });
+    const canonical = clubRating(data, query, '7i', [goal])!;
+    // Canonical is identical under every filter variant (existing contract).
+    for (const v of [
+      { ...query, contact: 'typical' as const },
+      { ...query, contact: 'strong' as const },
+      { ...query, hideLikelyMishits: true },
+    ]) {
+      expect(clubRating(data, v, '7i', [goal])).toEqual(canonical);
+    }
+    const typical = filteredClubRating(data, { ...query, contact: 'typical' }, '7i', [goal])!;
+    expect(typical.canonical).toEqual(canonical);
+    // The typical-contact population excludes the 6 mishits: consistency and
+    // direction are recomputed on the narrower population and move.
+    expect(typical.rating.consistency.n).toBeLessThan(canonical.consistency.n);
+    expect(typical.rating.consistency.score).not.toBe(canonical.consistency.score);
+    expect(typical.rating.directionalControl.n).toBeLessThan(
+      canonical.directionalControl.n,
+    );
+    // Distance follows the same filtered broader population (mishits were
+    // already excluded there, so n is unchanged but the composite still
+    // reflects the selected contact population semantics).
+    expect(typical.rating.distancePotential.reference).toEqual(
+      canonical.distancePotential.reference,
+    );
+    const strong = filteredClubRating(data, { ...query, contact: 'strong' }, '7i', [goal])!;
+    // Strong-strike P80 over the strong subset exceeds the all-shot P80, so
+    // the distance score against the SAME fixed goal rises.
+    expect(strong.rating.distancePotential.p80!).toBeGreaterThan(
+      canonical.distancePotential.p80!,
+    );
+    expect(strong.rating.distancePotential.score!).toBeGreaterThan(
+      canonical.distancePotential.score!,
+    );
+    expect(strong.rating.composite.value).not.toBe(canonical.composite.value);
+  });
+
+  it('uses exactly the selected cohort the shot counts, statistics and charts use', () => {
+    const data = filteredDataset();
+    const resolved = resolveShots(data.shots, data.sessions, RATING_BASIS);
+    for (const contact of ['typical', 'strong'] as const) {
+      const q = { ...query, contact };
+      const f = filteredClubRating(data, q, '7i', [ref()])!;
+      const selected = selectCohort(data.shots, data.sessions, { ...q, club: '7i' }, RATING_BASIS);
+      const reliability = filterCohort(selected, resolved, 'reliability');
+      const broader = filterCohort(selected, resolved, 'broader');
+      const key = 'flatCarryPremium' as const;
+      expect(f.rating.consistency.n).toBe(
+        reliability.filter((s) => (s.measurements[key] ?? 0) > 0).length,
+      );
+      expect(f.rating.distancePotential.n).toBe(
+        broader.filter((s) => (s.measurements[key] ?? 0) > 0).length,
+      );
+      expect(f.rating.directionalControl.n).toBe(
+        reliability.filter((s) => s.measurements.fromCentre !== null).length,
+      );
+    }
+    // Likely-mishit exclusion alone also narrows the diagnostic population.
+    const q = { ...query, hideLikelyMishits: true };
+    const f = filteredClubRating(data, q, '7i', [ref()])!;
+    const selected = selectCohort(data.shots, data.sessions, { ...q, club: '7i' }, RATING_BASIS);
+    expect(f.rating.consistency.n).toBeLessThan(
+      filterCohort(
+        selectCohort(data.shots, data.sessions, { ...query, club: '7i' }, RATING_BASIS),
+        resolved,
+        'reliability',
+      ).length,
+    );
+    expect(selected.length).toBe(80); // 20 reviewed mishits hidden
+  });
+
+  it('preserves reliability from the unfiltered window population and discloses it', () => {
+    const data = filteredDataset();
+    const canonical = clubRating(data, query, '7i', [ref()])!;
+    expect(canonical.reliability.score).toBe(80); // 20/100 mishits
+    const f = filteredClubRating(data, { ...query, hideLikelyMishits: true }, '7i', [ref()])!;
+    // Hiding the 20 mishits leaves 80 clean shots, but reliability must NOT
+    // become artificially perfect — it stays at the unfiltered 80.
+    expect(f.rating.reliability.score).toBe(80);
+    expect(f.rating.reliability.assessed).toBe(canonical.reliability.assessed);
+    expect(f.rating.reliability).toEqual(
+      expect.objectContaining({ mishitShare: canonical.reliability.mishitShare }),
+    );
+    expect(f.rating.reliability.note).toContain('unfiltered population');
+    expect(f.reliabilityFromUnfiltered).toBe(true);
+    // The filtered population itself really is clean (24 typical shots).
+    expect(f.rating.consistency.n).toBe(80);
+  });
+
+  it('keeps automatic and manual distance goals fixed under filters', () => {
+    const data = filteredDataset();
+    const canonical = clubRating(data, query, '7i', [ref()])!;
+    for (const v of [
+      { ...query, contact: 'typical' as const },
+      { ...query, contact: 'strong' as const },
+      { ...query, hideLikelyMishits: true },
+    ]) {
+      const f = filteredClubRating(data, v, '7i', [ref()])!;
+      expect(f.rating.distancePotential.reference).toEqual(canonical.distancePotential.reference);
+      expect(f.rating.distancePotential.reference?.valueM).toBe(150); // personal goal
+      expect(f.rating.distancePotential.automatic).toEqual(canonical.distancePotential.automatic);
+      expect(f.rating.distancePotential.independent).toEqual(canonical.distancePotential.independent);
+    }
+  });
+
+  it('withholds categories and the composite on sparse filtered populations instead of fabricating scores', () => {
+    // 12 shots, no mishits: the strong-strike subset is ~2-3 shots, far below
+    // every minimum sample.
+    const data = clubDataset({
+      sessions: [{ date: TODAY, count: 12, base: 140 }],
+      fromCentre: [3],
+      launchDirection: [2],
+    });
+    const f = filteredClubRating(data, { ...query, contact: 'strong' }, '7i', [ref()])!;
+    expect(f.rating.distancePotential.n).toBeLessThan(10);
+    expect(f.rating.distancePotential.p80).toBeNull();
+    expect(f.rating.distancePotential.score).toBeNull();
+    expect(f.rating.consistency.n).toBeLessThan(10);
+    expect(f.rating.consistency.score).toBeNull();
+    expect(f.rating.directionalControl.score).toBeNull();
+    // Only reliability (from the unfiltered population) is present: below the
+    // 2-category composite minimum, so the filtered composite is withheld.
+    expect(f.rating.composite.coverage).toBe(1);
+    expect(f.rating.composite.value).toBeNull();
+    // The canonical rating for the same club is unaffected and stays full.
+    expect(f.canonical.composite.coverage).toBe(4);
+  });
+
+  it('applies the selected time window (Recent / All-time) to both ratings', () => {
+    const data = clubDataset({
+      sessions: [
+        { date: '2026-08-01', count: 12, base: 120 },
+        { date: TODAY, count: 30, base: 140 },
+      ],
+      mishits: 6,
+      fromCentre: [3],
+      launchDirection: [2],
+    });
+    const recent = filteredClubRating(data, { ...query, mode: 'recent', contact: 'typical' }, '7i', [ref()])!;
+    const allTime = filteredClubRating(data, { ...query, mode: 'all', contact: 'typical' }, '7i', [ref()])!;
+    // All-time folds the older, shorter session into both composites.
+    expect(allTime.rating.consistency.n).toBeGreaterThan(recent.rating.consistency.n);
+    expect(allTime.canonical.consistency.n).toBeGreaterThan(recent.canonical.consistency.n);
+    expect(allTime.rating.distancePotential.p80).not.toBe(recent.rating.distancePotential.p80);
+  });
+
+  it('restores the canonical display when the filter is removed', () => {
+    const data = filteredDataset();
+    const withFilter = filteredClubRating(data, { ...query, contact: 'typical' }, '7i', [ref()])!;
+    expect(withFilter.rating.composite.value).not.toBe(withFilter.canonical.composite.value);
+    expect(filteredClubRating(data, query, '7i', [ref()])).toBeNull();
+    expect(filteredClubRatings(data, query, [ref()]).size).toBe(0);
+    expect(clubRating(data, query, '7i', [ref()])).toEqual(withFilter.canonical);
+  });
+
+  it('filteredClubRatings covers the clubs of the filtered cohort and skips conventional wedges', () => {
+    const data = clubDataset({
+      sessions: [{ date: TODAY, count: 30, base: 140 }],
+      mishits: 6,
+      fromCentre: [3],
+      launchDirection: [2],
+    });
+    const extra = makeSession({ date: TODAY });
+    data.sessions.push(extra);
+    for (let i = 0; i < 20; i++) {
+      data.shots.push(
+        makeShot({
+          sessionId: extra.id,
+          rowIndex: i + 1,
+          recordedClub: 'SW',
+          measurements: { flatCarryPremium: 60 + (i % 5), fromCentre: 2, launchDirection: 1 },
+          review: { intent: 'full', contact: 'typical' },
+        }),
+      );
+    }
+    const map = filteredClubRatings(data, { ...query, contact: 'typical' }, [ref()]);
+    expect([...map.keys()]).toEqual(['7i']);
+    expect(map.get('7i')!.canonical.club).toBe('7i');
+  });
+
+  it('the filtered composite keeps the canonical formulas, weights and rating basis', () => {
+    const data = filteredDataset();
+    const f = filteredClubRating(data, { ...query, contact: 'typical' }, '7i', [ref()])!;
+    expect(f.rating.basis).toBe(RATING_BASIS);
+    expect(f.rating.ratingsVersion).toBe(RATINGS_VERSION);
+    const cats: Record<CategoryId, number | null> = {
+      distancePotential: f.rating.distancePotential.score,
+      consistency: f.rating.consistency.score,
+      directionalControl: f.rating.directionalControl.score,
+      reliability: f.rating.reliability.score,
+    };
+    expect(f.rating.composite.value).toBeCloseTo(compositeScore(cats).value!, 10);
+    // Reliability still uses the canonical scoring function on the unfiltered share.
+    expect(f.rating.reliability.score).toBe(reliabilityScore(f.canonical.reliability.mishitShare));
+  });
+});
+
+describe('filter-responsive diagnostic: distance score follows the restored canonical reference', () => {
+  it('nulls the distance score when only the filtered subset could resolve a reference', () => {
+    // 100 full-swing 7i shots: 50 with equipment A at high carries, 50 with
+    // equipment B at low carries. The full distance population is mixed, so
+    // the equipment-tagged goal is withheld canonically; the strong-strike
+    // subset is all equipment A, so the filtered resolution WOULD match it.
+    const data = structuredClone(emptyDataset);
+    const session = makeSession({ date: TODAY });
+    data.sessions.push(session);
+    const a = makeEquipment({
+      id: 'aaaaaaaa-0000-4000-8000-000000000001',
+      inrangeLabel: '7i',
+    });
+    const b = makeEquipment({
+      id: 'bbbbbbbb-0000-4000-8000-000000000002',
+      inrangeLabel: '7i',
+    });
+    data.equipment.push(a, b);
+    for (let i = 0; i < 100; i++) {
+      const eqA = i < 50;
+      const shot = makeShot({
+        sessionId: session.id,
+        rowIndex: i + 1,
+        recordedClub: '7i',
+        measurements: {
+          flatCarryPremium: eqA ? 170 + (i % 30) : 120 + (i % 20),
+          fromCentre: 2,
+          launchDirection: 1,
+        },
+        review: { intent: 'full', contact: 'typical' },
+      });
+      data.shots.push(shot);
+      data.equipmentAssignments.push({
+        shotId: shot.id,
+        equipmentId: eqA ? a.id : b.id,
+        clubLabel: '7i',
+      });
+    }
+    const references = [ref({ equipmentId: a.id, valueM: 200 })];
+    const canonical = clubRating(data, query, '7i', references)!;
+    // Mixed equipment in the full population: the tagged goal cannot apply.
+    expect(canonical.distancePotential.reference).toBeNull();
+    const f = filteredClubRating(data, { ...query, contact: 'strong' }, '7i', references)!;
+    // The strong-strike subset is all equipment A and has a P80...
+    expect(f.rating.distancePotential.p80).not.toBeNull();
+    expect(f.rating.distancePotential.n).toBeGreaterThanOrEqual(10);
+    // ...but the canonical reference (null) is restored, so the distance
+    // score must be recomputed to null, never left over from the filtered
+    // resolution against the equipment-specific goal.
+    expect(f.rating.distancePotential.reference).toBeNull();
+    expect(f.rating.distancePotential.score).toBeNull();
+    expect(f.canonical).toEqual(canonical);
   });
 });

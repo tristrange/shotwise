@@ -16,7 +16,12 @@ import {
 } from '../domain/analytics';
 import { resolveShots } from '../domain/assessment';
 import { clubStrongStrike } from '../domain/potential';
-import { clubRatings, type ClubRating } from '../domain/ratings';
+import {
+  clubRatings,
+  filteredClubRatings,
+  type ClubRating,
+  type FilteredClubRating,
+} from '../domain/ratings';
 import { compareWithReference } from '../domain/benchmarks';
 import { quantile } from '../domain/statistics';
 import type { DistributionBand } from './charts';
@@ -66,6 +71,12 @@ export type ClubCardData = {
   launch: { median: number | null; n: number };
   apex: { median: number | null; n: number };
   rating: ClubRating | null;
+  /**
+   * Filter-responsive diagnostic shown in the score ring while a contact
+   * filter or the likely-mishit exclusion is active; `rating` stays the
+   * canonical overall rating and is shown as the secondary reference.
+   */
+  filtered: FilteredClubRating | null;
   benchmark: {
     value: number | null;
     reference: number | null;
@@ -106,6 +117,12 @@ export function clubCardRows(
   );
   const ratingsByClub = new Map(
     clubRatings(data, query, data.userReferenceValues).map((r) => [r.club, r]),
+  );
+  const filteredByClub = filteredClubRatings(
+    data,
+    query,
+    data.userReferenceValues,
+    ratingsByClub,
   );
   const fields = BASES[basis];
   return [...groups.keys()]
@@ -162,6 +179,7 @@ export function clubCardRows(
         launch: metricStats(clubShots, fields.launch),
         apex: metricStats(clubShots, fields.apex),
         rating: ratingsByClub.get(club) ?? null,
+        filtered: filteredByClub.get(club) ?? null,
         benchmark: comparison
           ? {
               value: comparison.typical.value,

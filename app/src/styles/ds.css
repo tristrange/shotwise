@@ -609,6 +609,12 @@
 .ds-score-ring .ring-outline.early {
   stroke-dasharray: 1.5 3;
 }
+/* Filter-responsive diagnostic ring: solid accent outline — distinct from the
+   dashed (provisional) and dotted (early) evidence outlines. */
+.ds-score-ring .ring-outline.filtered {
+  stroke: var(--brand);
+  stroke-dasharray: none;
+}
 .ds-score-ring .ring-value {
   font: 600 15px/1 var(--font-sans);
   fill: var(--score-fg, var(--text));
@@ -897,6 +903,18 @@
 }
 .club-card-ring {
   flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+/* Discreet canonical reference under the ring while a filter is active —
+   small enough to fit the 64px header without growing the card. */
+.club-ring-sub {
+  font: 400 9px/1 var(--font-sans);
+  color: var(--text-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .club-chevron {
   flex: none;

@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -213,6 +214,65 @@ export default function App() {
   const [analysisSettings, setAnalysisSettings] = useState(
     initialAnalysisSettings,
   );
+  // Viewport preservation across analysis-filter changes: capture the position
+  // of the pressed control (or the screen's shared controls) before the state
+  // update, then after the commit shift scrollTop by exactly the amount the
+  // content above it moved. Native scroll anchoring is disabled in base.css,
+  // so this correction is the single deterministic source of truth — no
+  // engine-specific anchoring, no animated scroll-back.
+  const scrollAnchor = useRef<{
+    el: HTMLElement | null;
+    top: number;
+    y: number;
+  } | null>(null);
+  const changeAnalysisSettings = useCallback(
+    (
+      next:
+        | AnalysisSettings
+        | ((current: AnalysisSettings) => AnalysisSettings),
+    ) => {
+      const active = document.activeElement as HTMLElement | null;
+      // Anchor on the shared controls container (stable across re-wraps of the
+      // row itself); fall back to the pressed control, then to the first
+      // controls block on the screen.
+      const anchor =
+        active?.closest<HTMLElement>('.card-controls') ??
+        (active && active.closest('.main-content') ? active : null) ??
+        document.querySelector<HTMLElement>('.main-content .card-controls');
+      const rect = anchor?.getBoundingClientRect();
+      scrollAnchor.current = {
+        el: anchor,
+        top: rect?.top ?? 0,
+        y: window.scrollY,
+      };
+      setAnalysisSettings(next);
+    },
+    [],
+  );
+  useLayoutEffect(() => {
+    const anchor = scrollAnchor.current;
+    scrollAnchor.current = null;
+    if (!anchor?.el || !anchor.el.isConnected) return;
+    // Keep the anchor's viewport position fixed: scrollTop must move by the
+    // same amount the anchor's document position moved (newTop - oldTop at
+    // the unchanged scroll offset).
+    const dy = anchor.el.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(dy) >= 0.5) {
+      // The correction must never animate (html has scroll-behavior: smooth):
+      // pin auto on the root for the duration of the scroll so no engine can
+      // turn it into a visible scroll-back.
+      const root = document.documentElement;
+      const prevBehavior = root.style.scrollBehavior;
+      root.style.scrollBehavior = 'auto';
+      window.scrollTo({
+        top: anchor.y + dy,
+        left: window.scrollX,
+        behavior: 'instant',
+      });
+      root.style.scrollBehavior = prevBehavior;
+    }
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- analysisSettings is an intentional re-run trigger, not a value read in the effect.
+  }, [analysisSettings]);
   const [session, setSession] = useState<AuthSession | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [data, setData] = useState<Dataset>(emptyDataset);
@@ -475,14 +535,14 @@ export default function App() {
               <Analysis
                 data={data}
                 settings={analysisSettings}
-                onSettingsChange={setAnalysisSettings}
+                onSettingsChange={changeAnalysisSettings}
               />
             )}
             {page === 'gapping' && (
               <ClubGaps
                 data={data}
                 settings={analysisSettings}
-                onSettingsChange={setAnalysisSettings}
+                onSettingsChange={changeAnalysisSettings}
               />
             )}
             {page === 'progress' && (
@@ -490,7 +550,7 @@ export default function App() {
                 key="progress"
                 data={data}
                 settings={analysisSettings}
-                onSettingsChange={setAnalysisSettings}
+                onSettingsChange={changeAnalysisSettings}
                 progressView
               />
             )}
@@ -498,7 +558,7 @@ export default function App() {
               <ClubProfiles
                 data={data}
                 settings={analysisSettings}
-                onSettingsChange={setAnalysisSettings}
+                onSettingsChange={changeAnalysisSettings}
                 focusClub={club}
                 repository={repository}
                 refresh={refresh}
@@ -514,13 +574,13 @@ export default function App() {
                 <BallFlightExplorer
                   data={data}
                   settings={analysisSettings}
-                  onSettingsChange={setAnalysisSettings}
+                  onSettingsChange={changeAnalysisSettings}
                 />
               ) : (
                 <ShotShapes
                   data={data}
                   settings={analysisSettings}
-                  onSettingsChange={setAnalysisSettings}
+                  onSettingsChange={changeAnalysisSettings}
                 />
               ))}
             {page === 'sessions' && (
@@ -533,7 +593,7 @@ export default function App() {
                 evidenceQuery={evidence}
                 basis={analysisSettings.basis}
                 onBasisChange={(basis) =>
-                  setAnalysisSettings((current) => ({ ...current, basis }))
+                  changeAnalysisSettings((current) => ({ ...current, basis }))
                 }
               />
             )}
