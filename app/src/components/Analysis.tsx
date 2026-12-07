@@ -216,7 +216,8 @@ export function Analysis({
         <div className="ds-section-header">
           <div>
             <h2>Session distribution</h2>
-            <div className="ds-section-sub context">{cohort}</div>
+            {/* The cohort (shots · sessions · date range) is already stated
+                under "Your clubs" above and in the hero metrics. */}
           </div>
         </div>
         <Disclosure summary="Distribution details (mean, median, IQR, P10–P90, SD)">

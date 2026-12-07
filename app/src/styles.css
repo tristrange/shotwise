@@ -364,8 +364,10 @@ input[type='checkbox'] {
 .panel-heading p {
   margin: 7px 0 0;
 }
+/* Secondary/context prose is sans (design system §3: JetBrains Mono only for
+   metric numerals, never for context paragraphs). */
 .context {
-  font: 400 12px/1.5 var(--mono);
+  font: 400 12px/1.5 var(--font-sans);
   color: var(--mute);
 }
 .card-controls {

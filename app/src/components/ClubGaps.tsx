@@ -126,7 +126,7 @@ export function ClubGaps({
         </Card>
       ) : (
         <>
-          <GappingChart view={view} basis={basis} settings={settings} />
+          <GappingChart view={view} settings={settings} />
           <AdjacentGaps rows={view.rows} />
         </>
       )}

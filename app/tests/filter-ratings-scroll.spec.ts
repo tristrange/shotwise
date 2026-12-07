@@ -173,6 +173,26 @@ function cardFor(page: Page, club: string) {
     .filter({ has: page.locator('.club-badge', { hasText: new RegExp(`^${club}$`, 'i') }) });
 }
 
+/** Caption format of the signed difference under a filtered ring. */
+function signedDelta(shown: number, canonical: number) {
+  const d = shown - canonical;
+  return d === 0 ? '±0' : d > 0 ? `+${d}` : `−${-d}`;
+}
+
+/**
+ * Asserts the ring shows the filtered-view diagnostic with the canonical
+ * overall rating in its accessible name, and that the caption underneath is
+ * the signed difference vs the canonical rating (both composites are full 4/4
+ * in this fixture, so the difference is comparable). Returns the parsed
+ * filtered/canonical values.
+ */
+async function expectFilteredRing(ring: ReturnType<Page['locator']>) {
+  const label = (await ring.getAttribute('aria-label')) ?? '';
+  const m = label.match(/filtered-view rating (\d+) of 100; overall rating (\d+) of 100/);
+  expect(m, `ring aria-label should quote both ratings: ${label}`).not.toBeNull();
+  return { shown: Number(m![1]), canonical: Number(m![2]), label };
+}
+
 test('club card ring shows the filter-responsive diagnostic with the canonical rating as reference', async ({
   page,
   account,
@@ -190,30 +210,35 @@ test('club card ring shows the filter-responsive diagnostic with the canonical r
   const shotsBefore = await card.locator('.club-shots').textContent();
 
   // Likely-mishit exclusion active: the ring switches to the filtered view and
-  // quotes the canonical overall rating as the discreet secondary reference.
+  // quotes the canonical overall rating in its accessible name; the caption
+  // underneath is the signed difference vs that canonical rating.
   await page
     .getByRole('button', { name: 'Hide likely mishits', exact: true })
     .click();
   await expect(card.locator('.club-shots')).not.toHaveText(shotsBefore!);
-  await expect(ring).toHaveAttribute(
-    'aria-label',
-    /^7i filtered-view rating \d+ of 100; overall rating \d+ of 100/,
-  );
-  await expect(card.locator('.club-ring-sub')).toHaveText(/^overall \d+$/);
-  // The canonical reference under the ring matches the unfiltered rating.
-  const sub = await card.locator('.club-ring-sub').textContent();
-  expect(sub).toBe(`overall ${canonicalValue}`);
+  const filtered = await expectFilteredRing(ring);
+  expect(filtered.canonical).toBe(Number(canonicalValue));
   expect(canonicalLabel).toContain(`overall rating ${canonicalValue} of 100`);
+  await expect(card.locator('.club-ring-sub')).toHaveText(
+    signedDelta(filtered.shown, filtered.canonical),
+  );
 
-  // The breakdown discloses the filtered view and the reliability exception.
+  // The breakdown's permanent overall line stays compact (no filtered-view
+  // paragraph); the filtered-view explanation, the all-shots comparison and
+  // the reliability exception live in the touch-accessible info popover.
   await card.getByRole('button', { name: /7i/ }).first().click();
   const breakdown = card.locator('.rating-breakdown');
-  await expect(breakdown.locator('.rating-overall')).toContainText('filtered view');
-  await expect(breakdown.locator('.rating-overall')).toContainText(
-    `all-shots overall ${canonicalValue}`,
-  );
-  await expect(breakdown).toContainText('reliability kept from all shots in the window');
-  await expect(breakdown).toContainText('from all shots in the window');
+  await expect(breakdown.locator('.rating-overall')).toContainText('Overall');
+  await expect(breakdown.locator('.rating-overall')).not.toContainText('filtered view');
+  const help = breakdown.getByRole('button', {
+    name: 'Rating breakdown: filters, sample sizes, evidence and uncertainty',
+  });
+  await help.click();
+  const popover = breakdown.locator('.ds-help-popover');
+  await expect(popover).toContainText('Filtered view');
+  await expect(popover).toContainText(`all-shots overall ${canonicalValue}`);
+  await expect(popover).toContainText('kept from all shots in the window');
+  await page.keyboard.press('Escape');
 
   // Removing the filter restores the canonical ring exactly.
   await page
@@ -225,11 +250,11 @@ test('club card ring shows the filter-responsive diagnostic with the canonical r
 
   // Typical contact filter behaves the same way.
   await page.getByRole('button', { name: 'Typical', exact: true }).click();
-  await expect(ring).toHaveAttribute(
-    'aria-label',
-    /^7i filtered-view rating \d+ of 100; overall rating \d+ of 100/,
+  const filteredTypical = await expectFilteredRing(ring);
+  expect(filteredTypical.canonical).toBe(Number(canonicalValue));
+  await expect(card.locator('.club-ring-sub')).toHaveText(
+    signedDelta(filteredTypical.shown, filteredTypical.canonical),
   );
-  await expect(card.locator('.club-ring-sub')).toHaveText(`overall ${canonicalValue}`);
   // Recent / All-time still applies on top of the active filter.
   await page.getByRole('button', { name: 'All-time', exact: true }).click();
   await expect(ring).toHaveAttribute('aria-label', /filtered-view rating/);
@@ -262,14 +287,26 @@ test('club profiles show the filtered ring and keep canonical rating in the brea
     .getByRole('button', { name: 'Hide likely mishits', exact: true })
     .click();
   const ring = profile.locator('.ds-score-ring');
-  await expect(ring).toHaveAttribute(
-    'aria-label',
-    /filtered-view rating \d+ of 100; overall rating \d+ of 100/,
-  );
+  const filtered = await expectFilteredRing(ring);
+  // The caption under the profile ring is the signed difference vs canonical
+  // (the full comparison rides along as sr-only text on the same element).
+  const caption = profile
+    .locator('.club-profile-ring-basis')
+    .first()
+    .locator('span[aria-hidden="true"]');
+  await expect(caption).toHaveText(signedDelta(filtered.shown, filtered.canonical));
   await expect(profile.locator('.club-profile-ring-basis').first()).toContainText(
-    /filtered view · overall \d+/,
+    `overall rating (all shots) ${filtered.canonical} of 100`,
   );
-  await expect(profile.locator('.rating-overall')).toContainText('filtered view');
+  // The filtered-view explanation lives in the breakdown's info popover.
+  const pBreakdown = profile.locator('.rating-breakdown');
+  await expect(pBreakdown.locator('.rating-overall')).not.toContainText('filtered view');
+  const pHelp = pBreakdown.getByRole('button', {
+    name: 'Rating breakdown: filters, sample sizes, evidence and uncertainty',
+  });
+  await pHelp.click();
+  await expect(pBreakdown.locator('.ds-help-popover')).toContainText('Filtered view');
+  await page.keyboard.press('Escape');
   await page
     .getByRole('button', { name: 'Hide likely mishits', exact: true })
     .click();

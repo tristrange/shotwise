@@ -12,6 +12,7 @@ import {
   type FilteredClubRating,
 } from '../../domain/ratings';
 import { REFERENCE_STATISTIC_LABEL } from '../../domain/benchmarks';
+import { BASES } from '../../domain/model';
 import { HelpPopover, Disclosure, Badge } from '../ds';
 import { ScoreBar } from './ScoreBar';
 import { scoreBand } from './scoreBand';
@@ -109,12 +110,46 @@ export function filterViewLabel(f: FilteredClubRating): string {
 }
 
 /**
- * Four-category rating breakdown (ADR-0005): concise bars, numbers and a
- * one-line measurement each; a withheld category names the actual reason it
- * is missing. Sample counts, visit counts, evidence levels, uncertainty
- * intervals and reference metadata live behind the contextual help popover —
- * dense evidence stays available without repetitive text.
- * Keeps the legacy rating-breakdown/rating-row classes for existing tests.
+ * Caption for the secondary reference under a score ring while a filter is
+ * active. When the filtered and canonical composites cover the same categories,
+ * the signed difference is meaningful (+2 / −5 / ±0); with different category
+ * coverage a numerical difference would mislead, so a neutral "overall N"
+ * caption is shown instead. `detail` carries the full comparison (used for the
+ * tooltip / accessible context); `delta` is null when not comparable.
+ */
+export function filteredRingCaption(filtered: FilteredClubRating): {
+  text: string;
+  delta: number | null;
+  detail: string;
+} {
+  const shown = filtered.rating.composite;
+  const canonical = filtered.canonical.composite;
+  const shownText = shown.value === null ? '—' : String(Math.round(shown.value));
+  const canonicalText =
+    canonical.value === null ? '—' : String(Math.round(canonical.value));
+  const detail = `Filtered-view rating ${shownText} vs overall rating (all shots) ${canonicalText} of 100`;
+  const comparable =
+    shown.value !== null &&
+    canonical.value !== null &&
+    shown.coverage === canonical.coverage;
+  if (!comparable || shown.value === null || canonical.value === null)
+    return { text: `overall ${canonicalText}`, delta: null, detail };
+  const delta = Math.round(shown.value) - Math.round(canonical.value);
+  const text = delta === 0 ? '±0' : delta > 0 ? `+${delta}` : `−${-delta}`;
+  return { text, delta, detail };
+}
+
+/**
+ * Four-category rating breakdown (ADR-0005): a compact "Rating breakdown"
+ * heading with a contextual info icon, then concise bars, numbers and one
+ * essential measurement each ("141 / 130 m · automatic goal", "IQR 36 m",
+ * "13% offline", "8% mishits"); a withheld category names the actual reason it
+ * is missing. The selected filters already communicate the active population,
+ * so the filtered-view explanation, sample counts, visit counts, evidence
+ * levels, uncertainty intervals, goal status, provenance and reference
+ * metadata live behind the info popover — dense evidence stays available
+ * without permanent text. Keeps the legacy rating-breakdown/rating-row classes
+ * for existing tests.
  */
 export function RatingBreakdown({
   rating,
@@ -144,52 +179,41 @@ export function RatingBreakdown({
     categories.filter((cat) => cat.score !== null).map((cat) => cat.evidence),
   );
   const noReference = d.p80 !== null && d.reference === null;
-  // No relative lateral figure exists without a median carry, so a withheld
-  // lateral score with no P80 just names the reason.
+  // Compact measurement only: the "of carry" basis, launch-only score and
+  // withheld-reason detail live in the contextual help. No relative lateral
+  // figure exists without a median carry, so a withheld lateral score with no
+  // P80 just names the reason.
   const directionSub: ReactNode =
     dir.measurementBasis === 'lateral'
-      ? dir.score === null && dir.relLatP80 === null
-        ? withheldReason('directionalControl', dir)
-        : (
+      ? (
           <>
-            P80 offline {dir.relLatP80 === null ? '—' : percent.format(dir.relLatP80)} of carry
-            {dir.score === null && <> · {withheldReason('directionalControl', dir)}</>}
+            {dir.relLatP80 !== null ? `${percent.format(dir.relLatP80)} offline` : null}
+            {dir.relLatP80 !== null && dir.score === null ? ' · ' : null}
+            {dir.score === null ? withheldReason('directionalControl', dir) : null}
           </>
         )
       : dir.measurementBasis === 'launch'
-        ? (
-          <>
-            launch-only view (
-            <span className="score-inline" data-band={scoreBand(dir.launchScore)}>
-              {scoreText(dir.launchScore)}
-            </span>
-            ), not in the composite · {withheldReason('directionalControl', dir)}
-          </>
-        )
+        ? <>launch-only view · {withheldReason('directionalControl', dir)}</>
         : withheldReason('directionalControl', dir);
+  // Each row shows only the essential measurement (e.g. "141 / 130 m ·
+  // automatic goal", "IQR 36 m", "13% offline", "8% mishits"); goal status,
+  // calibration overlap, equipment provenance, post-decision attainment,
+  // relative-spread bases and sample sizes stay in the contextual help.
   const rows: { label: string; score: number | null; sub: ReactNode }[] = [
     {
       label: 'Distance',
       score: d.score,
       sub: d.p80 !== null ? (
-        <>
-          P80 {decimal.format(d.p80)} m
-          {d.reference
-            ? ` vs ${REFERENCE_LABEL[d.reference.type]} ${decimal.format(d.reference.valueM)} m`
-            : ` · ${automaticGoalUnavailable(d.automatic).toLowerCase()}`}
-          {d.reference?.type === 'automatic-goal' && ` · ${automaticGoalDescription(d.automatic)}`}
-          {d.independent && (
-            <>
-              {' · since goal decision: P80 '}
-              {d.independent.p80 === null ? '—' : decimal.format(d.independent.p80) + ' m'}
-              {` (n=${d.independent.n}) → `}
-              {scoreText(d.independent.score)}% of {d.independent.goalM} m automatic goal
-              {d.independent.overlap === 'provenance-unavailable'
-                ? ' · bag-fit provenance unavailable'
-                : ' · independent'}
-            </>
-          )}
-        </>
+        d.reference ? (
+          <>
+            {decimal.format(d.p80)} / {decimal.format(d.reference.valueM)} m ·{' '}
+            {REFERENCE_LABEL[d.reference.type]}
+          </>
+        ) : (
+          <>
+            P80 {decimal.format(d.p80)} m · {automaticGoalUnavailable(d.automatic).toLowerCase()}
+          </>
+        )
       ) : (
         withheldReason('distancePotential', d)
       ),
@@ -199,10 +223,8 @@ export function RatingBreakdown({
       score: c.score,
       sub: (
         <>
-          {c.iqr !== null && c.median !== null
-            ? `IQR ${decimal.format(c.iqr)} m · ${percent.format(c.relIqr ?? 0)} of median ${decimal.format(c.median)} m`
-            : null}
-          {c.iqr !== null && c.median !== null && c.score === null ? ' · ' : null}
+          {c.iqr !== null ? `IQR ${decimal.format(c.iqr)} m` : null}
+          {c.iqr !== null && c.score === null ? ' · ' : null}
           {c.score === null ? withheldReason('consistency', c) : null}
         </>
       ),
@@ -217,8 +239,7 @@ export function RatingBreakdown({
       score: rel.score,
       sub: (
         <>
-          {rel.mishitShare !== null ? `mishit ${percent.format(rel.mishitShare)}` : null}
-          {filtered && rel.mishitShare !== null ? ' · from all shots in the window' : null}
+          {rel.mishitShare !== null ? `${percent.format(rel.mishitShare)} mishits` : null}
           {rel.mishitShare !== null && rel.score === null ? ' · ' : null}
           {rel.score === null ? withheldReason('reliability', rel) : null}
         </>
@@ -229,49 +250,48 @@ export function RatingBreakdown({
     `${cat.n} shots · ${cat.visits} ${cat.visits === 1 ? 'visit' : 'visits'} · ${EVIDENCE_LABEL[cat.evidence] ?? cat.evidence}`;
   return (
     <div className="rating-breakdown">
-      <p className="rating-overall" data-band={scoreBand(shown.composite.value)}>
-        Overall <strong>{scoreText(shown.composite.value)}</strong>
-        {filtered && <span className="pill"> filtered view · {filterViewLabel(filtered)}</span>}
-        {canonical && (
-          <span className="context">
-            {' '}· all-shots overall {scoreText(canonical.composite.value)}
-          </span>
-        )}
-        {shown.composite.provisional && (
-          <span className="pill"> provisional · {shown.composite.coverage}/4 categories</span>
-        )}
-        {!shown.composite.provisional && shown.composite.value !== null && !filtered && (
-          <span className="context"> · all four categories</span>
-        )}
-        {filtered && (
-          <span className="context">
-            {' '}— selected shots only; reliability kept from all shots in the window; overall rating
-            and goals unchanged
-          </span>
-        )}
-        <HelpPopover label="Sample sizes, evidence and uncertainty behind these scores">
-          <p>
-            Weakest category evidence: {EVIDENCE_LABEL[weakest ?? 'none'] ?? weakest}.{' '}
-            Ratings use the fixed {RATING_BASIS} rating basis ({RATINGS_VERSION}) — changing
-            the display basis never changes them.
-          </p>
-          <p>Distance — {meta(d)}{d.reference && <> · reference: {REFERENCE_LABEL[d.reference.type]} {decimal.format(d.reference.valueM)} m{d.reference.statistic && d.reference.statistic !== 'other' ? ` (${statisticLabels[d.reference.statistic]})` : ''}{d.reference.match === 'family' ? ' · family-level basis' : ''}{d.reference.recordedOn ? ` · recorded ${d.reference.recordedOn}` : ''}</>}{!d.reference && d.p80 !== null && <> · no compatible reference</>}{withheldDetail('distancePotential', d) && <> · withheld: {withheldDetail('distancePotential', d)}</>}{d.independent && <> · post-decision attainment: P80 {d.independent.p80 === null ? '—' : decimal.format(d.independent.p80)} m over {d.independent.n} carries in {d.independent.visits} {d.independent.visits === 1 ? 'visit' : 'visits'} dated after the recorded decision → {scoreText(d.independent.score)} vs goal {d.independent.goalM} m ({d.independent.overlap === 'provenance-unavailable' ? 'the ledger records direct calibration evidence only. Influence from the bag fit cannot be verified' : 'independent of recorded calibration evidence'}); display-only, not part of the composite</>}</p>
-          <p>Consistency — {meta(c)}{withheldDetail('consistency', c) && <> · withheld: {withheldDetail('consistency', c)}</>}</p>
-          <p>
-            Direction — {meta(dir)}
-            {dir.measurementBasis === 'lateral' && dir.corridorSuccess !== null && <> · corridor success {percent.format(dir.corridorSuccess)}</>}
-            {dir.measurementBasis === 'launch' && dir.launchP80Deg !== null && <> · launch P80 {decimal.format(dir.launchP80Deg)}° (display only)</>}
-            {withheldDetail('directionalControl', dir) && <> · withheld: {withheldDetail('directionalControl', dir)}</>}
-          </p>
-          <p>
-            Reliability — {meta(rel)}
-            {rel.mishitShare !== null && <> · {rel.assessed} assessed{rel.unassessed ? `, ${rel.unassessed} unassessed` : ''}</>}
-            {rel.wilson && <> · Wilson 95% {percent.format(rel.wilson[0])}–{percent.format(rel.wilson[1])} (sampling only)</>}
-            {rel.sensitivity && rel.sensitivity.allUnassessedMishit !== rel.sensitivity.allUnassessedClean && <> · if unassessed were mishits: down to {scoreText(rel.sensitivity.allUnassessedMishit)}</>}
-            {withheldDetail('reliability', rel) && <> · withheld: {withheldDetail('reliability', rel)}</>}
-          </p>
-        </HelpPopover>
-      </p>
+      <div className="rating-head">
+        <span className="ds-field-label">
+          Rating breakdown
+          <HelpPopover label="Rating breakdown: filters, sample sizes, evidence and uncertainty">
+            {filtered && canonical && (
+              <p>
+                Filtered view ({filterViewLabel(filtered)}): a display-only diagnostic over the
+                selected shots — the overall rating and goals are unchanged; all-shots overall{' '}
+                {scoreText(canonical.composite.value)}. Reliability is kept from all shots in the
+                window, so hiding mishits cannot make it look perfect.
+              </p>
+            )}
+            <p>
+              Weakest category evidence: {EVIDENCE_LABEL[weakest ?? 'none'] ?? weakest}.{' '}
+              Ratings use the fixed {BASES[RATING_BASIS].label} rating basis ({RATINGS_VERSION}) —
+              changing the display basis never changes them.
+            </p>
+            <p>Distance — {meta(d)}{d.p80 !== null && <> · P80 {decimal.format(d.p80)} m</>}{d.reference && <> · reference: {REFERENCE_LABEL[d.reference.type]} {decimal.format(d.reference.valueM)} m{d.reference.statistic && d.reference.statistic !== 'other' ? ` (${statisticLabels[d.reference.statistic]})` : ''}{d.reference.match === 'family' ? ' · family-level basis' : ''}{d.reference.recordedOn ? ` · recorded ${d.reference.recordedOn}` : ''}</>}{!d.reference && d.p80 !== null && <> · no compatible reference</>}{d.reference?.type === 'automatic-goal' && <> · goal {automaticGoalDescription(d.automatic)}</>}{withheldDetail('distancePotential', d) && <> · withheld: {withheldDetail('distancePotential', d)}</>}{d.independent && <> · post-decision attainment: P80 {d.independent.p80 === null ? '—' : decimal.format(d.independent.p80)} m over {d.independent.n} carries in {d.independent.visits} {d.independent.visits === 1 ? 'visit' : 'visits'} dated after the recorded decision → {scoreText(d.independent.score)} vs goal {d.independent.goalM} m ({d.independent.overlap === 'provenance-unavailable' ? 'the ledger records direct calibration evidence only. Influence from the bag fit cannot be verified' : 'independent of recorded calibration evidence'}); display-only, not part of the composite</>}</p>
+            <p>Consistency — {meta(c)}{c.iqr !== null && c.median !== null && <> · {percent.format(c.relIqr ?? 0)} of median {decimal.format(c.median)} m</>}{withheldDetail('consistency', c) && <> · withheld: {withheldDetail('consistency', c)}</>}</p>
+            <p>
+              Direction — {meta(dir)}
+              {dir.measurementBasis === 'lateral' && <> · P80 offline {dir.relLatP80 === null ? '—' : percent.format(dir.relLatP80)} of carry</>}
+              {dir.measurementBasis === 'lateral' && dir.corridorSuccess !== null && <> · corridor success {percent.format(dir.corridorSuccess)}</>}
+              {dir.measurementBasis === 'launch' && <> · launch-direction score {scoreText(dir.launchScore)} (display only, not in the composite){dir.launchP80Deg !== null ? <> · launch P80 {decimal.format(dir.launchP80Deg)}°</> : null}</>}
+              {withheldDetail('directionalControl', dir) && <> · withheld: {withheldDetail('directionalControl', dir)}</>}
+            </p>
+            <p>
+              Reliability — {meta(rel)}
+              {rel.mishitShare !== null && <> · mishit {percent.format(rel.mishitShare)}{filtered ? ' · from all shots in the window' : ''} · {rel.assessed} assessed{rel.unassessed ? `, ${rel.unassessed} unassessed` : ''}</>}
+              {rel.wilson && <> · Wilson 95% {percent.format(rel.wilson[0])}–{percent.format(rel.wilson[1])} (sampling only)</>}
+              {rel.sensitivity && rel.sensitivity.allUnassessedMishit !== rel.sensitivity.allUnassessedClean && <> · if unassessed were mishits: down to {scoreText(rel.sensitivity.allUnassessedMishit)}</>}
+              {withheldDetail('reliability', rel) && <> · withheld: {withheldDetail('reliability', rel)}</>}
+            </p>
+          </HelpPopover>
+        </span>
+        <p className="rating-overall" data-band={scoreBand(shown.composite.value)}>
+          Overall <strong>{scoreText(shown.composite.value)}</strong>
+          {shown.composite.provisional && (
+            <span className="pill"> provisional · {shown.composite.coverage}/4 categories</span>
+          )}
+        </p>
+      </div>
       {rows.map((row) => (
         <ScoreBar
           key={row.label}

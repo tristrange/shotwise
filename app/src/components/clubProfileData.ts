@@ -151,18 +151,20 @@ export function clubProfileViews(
 
     const lateral = directionStats(reliability, 'fromCentre');
     const launchDir = directionStats(reliability, 'launchDirection');
+    // The left/straight/right split renders as a compact DirectionBar; `detail`
+    // only carries the measured share, not the per-side counts.
     const direction =
       lateral.n > 0
         ? {
             label: 'Lateral from centre',
-            detail: `${lateral.n} of ${reliability.length} measured · ${lateral.left} left · ${lateral.straight} straight · ${lateral.right} right`,
+            detail: `${lateral.n} of ${reliability.length} measured`,
             counts: { n: lateral.n, left: lateral.left, straight: lateral.straight, right: lateral.right },
             launchOnly: false,
           }
         : launchDir.n > 0
           ? {
               label: 'Launch direction',
-              detail: `${launchDir.n} of ${reliability.length} measured · ${launchDir.left} left · ${launchDir.straight} straight · ${launchDir.right} right (no finishing-position data)`,
+              detail: `${launchDir.n} of ${reliability.length} measured`,
               counts: { n: launchDir.n, left: launchDir.left, straight: launchDir.straight, right: launchDir.right },
               launchOnly: true,
             }

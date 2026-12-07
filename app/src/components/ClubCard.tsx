@@ -1,16 +1,17 @@
 import { useId, useState } from 'react';
-import { ArrowUpRight, ChevronDown, Compass } from 'lucide-react';
-import { RATING_BASIS, weakestEvidence } from '../domain/ratings';
-import { BASES, isConventionalWedge } from '../domain/model';
+import { ArrowUpRight, ChevronDown } from 'lucide-react';
+import { weakestEvidence } from '../domain/ratings';
+import { isConventionalWedge } from '../domain/model';
 import type { ClubCardData } from './clubCardData';
 import { clubDisplayName } from './clubNames';
-import { referenceEditHref } from './ClubProfiles';
+import { DirectionBar, referenceEditHref } from './ClubProfiles';
 import { HelpPopover, Metric, MetricGrid } from './ds';
 import {
   BenchmarkBar,
   DistributionPlot,
   RatingBreakdown,
   ScoreRing,
+  filteredRingCaption,
 } from './charts';
 
 const fmtM = (v: number | null) => (v === null ? '—' : `${v.toFixed(0)} m`);
@@ -51,8 +52,9 @@ export function ClubCard({
   const detailId = useId();
   const rating = data.rating;
   // While a contact filter or the likely-mishit exclusion is active, the ring
-  // shows the filter-responsive diagnostic; the canonical overall rating
-  // stays visible as the discreet secondary reference.
+  // shows the filter-responsive diagnostic; the caption underneath carries the
+  // signed difference vs the canonical overall rating (neutral caption when the
+  // category coverage differs).
   const filtered = data.filtered;
   const shown = filtered?.rating ?? rating;
   const weakest = shown
@@ -66,6 +68,9 @@ export function ClubCard({
   const ringValue = composite?.value ?? null;
   const canonicalValue = (filtered?.canonical.composite.value ?? null);
   const canonicalText = canonicalValue === null ? '—' : String(Math.round(canonicalValue));
+  // Signed difference vs the canonical overall rating under the ring — only
+  // when both composites cover the same categories; otherwise a neutral caption.
+  const ringCaption = filtered ? filteredRingCaption(filtered) : null;
   const bandValues = [
     data.band.p10,
     data.band.q1,
@@ -122,9 +127,17 @@ export function ClubCard({
                     : `${data.club} overall rating ${Math.round(ringValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
               }
             />
-            {filtered && (
-              <span className="club-ring-sub" title={`Overall rating (all shots): ${canonicalText} of 100`}>
-                overall {canonicalText}
+            {filtered && ringCaption && (
+              // Visual-only compact caption: the ring's aria-label already
+              // states both ratings, so the bare "+1" is hidden from AT.
+              <span className="club-ring-sub" title={ringCaption.detail} aria-hidden="true">
+                {ringCaption.delta === null ? (
+                  ringCaption.text
+                ) : (
+                  <b className={ringCaption.delta > 0 ? 'pos' : ringCaption.delta < 0 ? 'neg' : ''}>
+                    {ringCaption.text}
+                  </b>
+                )}
               </span>
             )}
           </span>
@@ -249,23 +262,21 @@ export function ClubCard({
             </div>
           )}
           {data.direction && (
-            <p className="club-direction">
-              <Compass size={13} aria-hidden="true" /> {data.direction.label}: {data.direction.detail}
-            </p>
+            <div className="club-card-row">
+              <span className="ds-field-label">
+                {data.direction.label} · {data.direction.detail}
+                {data.direction.launchOnly && ' · no finishing-position data'}
+              </span>
+              {data.direction.counts && <DirectionBar counts={data.direction.counts} />}
+            </div>
           )}
           <div className="club-card-footer">
             <a className="text-button" href={href}>
               Full club profile →
             </a>
-            {/* Only worth spelling out when the view's basis differs from the
-                fixed rating basis — otherwise the breakdown help already states
-                it and this line is pure repetition. */}
-            {BASES[RATING_BASIS].label !== basisLabel && (
-              <span className="context">
-                Ratings use the fixed {BASES[RATING_BASIS].label} basis — independent of the{' '}
-                {basisLabel} view.
-              </span>
-            )}
+            {/* The fixed rating basis is stated in the rating breakdown's
+                contextual help — the selected-basis controls above already
+                show the view's basis, so no permanent repetition here. */}
           </div>
           {/* Provisional/early indicators are not repeated here: the ring
               outline and the rating breakdown already carry them. */}

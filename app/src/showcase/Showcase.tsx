@@ -191,6 +191,23 @@ export default function Showcase() {
   const showcaseProfiles = profileViews.filter(
     (view) => view.profile.club === '7i' || view.profile.club === 'PW',
   );
+  // Same cards with a contact filter + mishit exclusion active: the ring shows
+  // the filter-responsive diagnostic and the caption underneath carries the
+  // signed difference vs the canonical overall rating.
+  const filteredRows = useMemo(
+    () =>
+      clubCardRows(data, basis, {
+        mode: 'all',
+        intent: 'all',
+        contact: 'typical',
+        hideLikelyMishits: true,
+      }),
+    [data, basis],
+  );
+  const filteredScale = useMemo(
+    () => sharedBandScale(filteredRows.map((row) => row.band)),
+    [filteredRows],
+  );
 
   return (
     <div className="showcase">
@@ -391,6 +408,25 @@ export default function Showcase() {
               defaultOpen={i === 1}
               scaleMin={profileScale.min}
               scaleMax={profileScale.max}
+            />
+          ))}
+        </div>
+        <p className="section-note">
+          With a contact filter active (Typical + likely mishits hidden), the ring shows the
+          filter-responsive diagnostic and the caption underneath is the signed difference vs the
+          canonical overall rating (neutral when the category coverage differs). The selected
+          filters communicate the population — no explanatory paragraph.
+        </p>
+        <div className="club-card-list">
+          {filteredRows.map((row, i) => (
+            <ClubCard
+              key={row.club}
+              data={row}
+              href={`#clubs/${encodeURIComponent(row.club)}`}
+              basisLabel={BASES[basis].label}
+              defaultOpen={i === 1}
+              scaleMin={filteredScale.min}
+              scaleMax={filteredScale.max}
             />
           ))}
         </div>
