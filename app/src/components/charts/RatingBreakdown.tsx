@@ -9,6 +9,7 @@ import {
   type CategoryId,
   type CategoryRating,
   type ClubRating,
+  type FilteredClubRating,
 } from '../../domain/ratings';
 import { REFERENCE_STATISTIC_LABEL } from '../../domain/benchmarks';
 import { HelpPopover, Disclosure, Badge } from '../ds';
@@ -98,6 +99,15 @@ function withheldDetail(id: CategoryId, cat: CategoryRating): string | null {
   return `${reason} (${cat.n} of ${MIN_RATING_SAMPLES[id]} needed)`;
 }
 
+/** Short label of the active filters behind a filtered-view rating. */
+export function filterViewLabel(f: FilteredClubRating): string {
+  const parts: string[] = [];
+  if (f.contact === 'typical') parts.push('Typical');
+  if (f.contact === 'strong') parts.push('Strong-strike');
+  if (f.hideLikelyMishits) parts.push('likely mishits hidden');
+  return parts.join(' · ');
+}
+
 /**
  * Four-category rating breakdown (ADR-0005): concise bars, numbers and a
  * one-line measurement each; a withheld category names the actual reason it
@@ -108,16 +118,27 @@ function withheldDetail(id: CategoryId, cat: CategoryRating): string | null {
  */
 export function RatingBreakdown({
   rating,
+  filtered,
   referenceHref,
 }: {
   rating: ClubRating;
+  /**
+   * Filter-responsive diagnostic shown in place of the canonical rating while
+   * a contact filter or the likely-mishit exclusion is active. `rating` stays
+   * the canonical overall rating and is shown as the secondary reference.
+   */
+  filtered?: FilteredClubRating | null;
   /** Deep link to the club profile's personal-reference configuration, offered when no compatible distance reference exists. */
   referenceHref?: string;
 }) {
-  const d = rating.distancePotential;
-  const c = rating.consistency;
-  const dir = rating.directionalControl;
-  const rel = rating.reliability;
+  // With an active filter the breakdown describes the diagnostic composite;
+  // the canonical overall rating is quoted alongside it.
+  const shown = filtered?.rating ?? rating;
+  const canonical = filtered?.canonical ?? null;
+  const d = shown.distancePotential;
+  const c = shown.consistency;
+  const dir = shown.directionalControl;
+  const rel = shown.reliability;
   const categories = [d, c, dir, rel];
   const weakest = weakestEvidence(
     categories.filter((cat) => cat.score !== null).map((cat) => cat.evidence),
@@ -197,6 +218,7 @@ export function RatingBreakdown({
       sub: (
         <>
           {rel.mishitShare !== null ? `mishit ${percent.format(rel.mishitShare)}` : null}
+          {filtered && rel.mishitShare !== null ? ' · from all shots in the window' : null}
           {rel.mishitShare !== null && rel.score === null ? ' · ' : null}
           {rel.score === null ? withheldReason('reliability', rel) : null}
         </>
@@ -207,13 +229,25 @@ export function RatingBreakdown({
     `${cat.n} shots · ${cat.visits} ${cat.visits === 1 ? 'visit' : 'visits'} · ${EVIDENCE_LABEL[cat.evidence] ?? cat.evidence}`;
   return (
     <div className="rating-breakdown">
-      <p className="rating-overall" data-band={scoreBand(rating.composite.value)}>
-        Overall <strong>{scoreText(rating.composite.value)}</strong>
-        {rating.composite.provisional && (
-          <span className="pill"> provisional · {rating.composite.coverage}/4 categories</span>
+      <p className="rating-overall" data-band={scoreBand(shown.composite.value)}>
+        Overall <strong>{scoreText(shown.composite.value)}</strong>
+        {filtered && <span className="pill"> filtered view · {filterViewLabel(filtered)}</span>}
+        {canonical && (
+          <span className="context">
+            {' '}· all-shots overall {scoreText(canonical.composite.value)}
+          </span>
         )}
-        {!rating.composite.provisional && rating.composite.value !== null && (
+        {shown.composite.provisional && (
+          <span className="pill"> provisional · {shown.composite.coverage}/4 categories</span>
+        )}
+        {!shown.composite.provisional && shown.composite.value !== null && !filtered && (
           <span className="context"> · all four categories</span>
+        )}
+        {filtered && (
+          <span className="context">
+            {' '}— selected shots only; reliability kept from all shots in the window; overall rating
+            and goals unchanged
+          </span>
         )}
         <HelpPopover label="Sample sizes, evidence and uncertainty behind these scores">
           <p>
@@ -274,6 +308,13 @@ export function RatingBreakdown({
           display basis never changes ratings or classification. Range-ball and premium measurements
           are never pooled. Anchors are provisional product constants, not population benchmarks.
           Sample sufficiency is shown as evidence strength, not statistical validation.
+          {filtered && (
+            <>
+              {' '}The filtered composite above is a display-only diagnostic over the selected shots —
+              it is never stored and never used for goals, historical progress or practice
+              recommendations; those always use the canonical overall rating.
+            </>
+          )}
         </p>
       </Disclosure>
     </div>

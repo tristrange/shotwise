@@ -568,17 +568,34 @@ export function clubRating(
   club: string,
   references?: UserReferenceValueRecord[],
 ): ClubRating | null {
-  const resolved = resolveShots(data.shots, data.sessions, RATING_BASIS);
-  // ADR-0007 §3: conventional wedges (GW/SW/LW…) carry no numerical rating or
-  // composite; PW remains iron-style and is rated like the irons.
-  if (isUnknownClub(club) || isConventionalWedge(club)) return null;
-  const role = clubRole(club);
   const selected = selectCohort(
     data.shots,
     data.sessions,
     ratingQuery(query, club),
     RATING_BASIS,
   );
+  return computeClubRating(data, query, club, references, selected);
+}
+
+/**
+ * Core rating computation over an already-selected club cohort. `selected` is
+ * the club's window cohort for the canonical rating, or the full selected
+ * (contact-filtered) cohort for the filter-responsive diagnostic — everything
+ * else (formulas, weights, minimum samples, evidence, fixed basis) is
+ * identical, so the two can never disagree about methodology.
+ */
+function computeClubRating(
+  data: Dataset,
+  query: AnalysisQuery,
+  club: string,
+  references: UserReferenceValueRecord[] | undefined,
+  selected: Shot[],
+): ClubRating | null {
+  const resolved = resolveShots(data.shots, data.sessions, RATING_BASIS);
+  // ADR-0007 §3: conventional wedges (GW/SW/LW…) carry no numerical rating or
+  // composite; PW remains iron-style and is rated like the irons.
+  if (isUnknownClub(club) || isConventionalWedge(club)) return null;
+  const role = clubRole(club);
   const reliabilityShots = filterCohort(selected, resolved, 'reliability');
   const broader = filterCohort(selected, resolved, 'broader');
   const key = BASES[RATING_BASIS].carry;
@@ -820,6 +837,146 @@ export function clubRatings(
     .sort((a, b) => clubOrder(a) - clubOrder(b) || a.localeCompare(b))
     .map((club) => clubRating(data, query, club, references)!)
     .filter((r) => r !== null);
+}
+
+// ---------------------------------------------------------------------------
+// Filter-responsive diagnostic composite (display-only)
+// ---------------------------------------------------------------------------
+
+/**
+ * True when a contact filter (Typical / Strong-strike) or the likely-mishit
+ * exclusion narrows the selected shot population. Intent and the display
+ * basis never activate the diagnostic; only the filters the owner can press
+ * on the analysis screens do.
+ */
+export function contactFilterActive(query: AnalysisQuery): boolean {
+  return query.contact !== 'all' || (query.hideLikelyMishits ?? false);
+}
+
+export type FilteredClubRating = {
+  /**
+   * Diagnostic rating recomputed on the selected (filtered) contact
+   * population. Never stored, never used for goals, historical progress or
+   * practice recommendations — those always read the canonical rating.
+   */
+  rating: ClubRating;
+  /** Canonical overall rating for the same window, shown as the secondary reference. */
+  canonical: ClubRating;
+  contact: 'all' | 'typical' | 'strong';
+  hideLikelyMishits: boolean;
+  /**
+   * Reliability is always copied from the canonical (unfiltered) window
+   * population: filtering out mishits would otherwise make it artificially
+   * perfect. Disclosed in the rating breakdown.
+   */
+  reliabilityFromUnfiltered: true;
+};
+
+/**
+ * Filter-responsive diagnostic for one club. Distance, consistency and
+ * directional control are recalculated on the intersection of their existing
+ * eligible populations with the selected contact population — the very cohort
+ * `selectCohort` returns for this query, so the diagnostic can never disagree
+ * with the displayed shot counts, statistics and charts. Scoring formulas,
+ * category weights, the fixed rating basis, minimum sample requirements,
+ * evidence indicators and missing-category handling are all unchanged; sparse
+ * filtered populations withhold categories/composites rather than fabricating
+ * scores. Automatic and manual distance goals stay fixed at the canonical
+ * (unfiltered) resolution, and reliability is preserved from the unfiltered
+ * population within the selected time window.
+ */
+export function filteredClubRating(
+  data: Dataset,
+  query: AnalysisQuery,
+  club: string,
+  references?: UserReferenceValueRecord[],
+  canonicalOverride?: ClubRating,
+): FilteredClubRating | null {
+  if (!contactFilterActive(query)) return null;
+  const canonical = canonicalOverride ?? clubRating(data, query, club, references);
+  if (!canonical) return null;
+  const selected = selectCohort(
+    data.shots,
+    data.sessions,
+    { ...query, club },
+    RATING_BASIS,
+  );
+  const rating = computeClubRating(data, query, club, references, selected);
+  if (!rating) return null;
+  // Fixed goals: the distance reference, automatic goal and post-decision
+  // attainment stay those of the unfiltered window population.
+  const distance = rating.distancePotential;
+  distance.reference = canonical.distancePotential.reference;
+  distance.automatic = canonical.distancePotential.automatic;
+  distance.independent = canonical.distancePotential.independent;
+  distance.note =
+    distance.p80 === null
+      ? `Needs ${MIN_RATING_SAMPLES.distancePotential} measured carries on the ${BASES[RATING_BASIS].label} rating basis`
+      : distance.reference === null
+        ? automaticGoalUnavailable(distance.automatic)
+        : null;
+  // Reliability exception: kept from the unfiltered population within the
+  // selected window, with an explicit note for the breakdown.
+  const rel = canonical.reliability;
+  rating.reliability = {
+    ...rel,
+    note: [
+      rel.note,
+      'kept from the unfiltered population — hiding mishits must not make reliability look perfect',
+    ]
+      .filter((n): n is string => n !== null)
+      .join(' · '),
+  };
+  // The composite was computed before the reliability/goal overrides above, so
+  // recompute it from the final category scores with the same weights.
+  rating.composite = compositeScore({
+    distancePotential: rating.distancePotential.score,
+    consistency: rating.consistency.score,
+    directionalControl: rating.directionalControl.score,
+    reliability: rating.reliability.score,
+  });
+  return {
+    rating,
+    canonical,
+    contact: query.contact,
+    hideLikelyMishits: query.hideLikelyMishits ?? false,
+    reliabilityFromUnfiltered: true,
+  };
+}
+
+/**
+ * Filter-responsive diagnostics for every club present in the selected
+ * (filtered) cohort, keyed by club. Empty when no contact filter or mishit
+ * exclusion is active — callers then display the canonical rating normally.
+ */
+export function filteredClubRatings(
+  data: Dataset,
+  query: AnalysisQuery,
+  references?: UserReferenceValueRecord[],
+  canonicalByClub?: Map<string, ClubRating>,
+): Map<string, FilteredClubRating> {
+  const out = new Map<string, FilteredClubRating>();
+  if (!contactFilterActive(query)) return out;
+  const resolved = resolveShots(data.shots, data.sessions, RATING_BASIS);
+  const selected = selectCohort(data.shots, data.sessions, query, RATING_BASIS);
+  const clubs = new Set(
+    selected
+      .map((s) => resolved.get(s.id))
+      .filter((r): r is ResolvedShot => r !== undefined && isFullSwingResolved(r))
+      .map((r) => resolvedClub(r)),
+  );
+  for (const club of clubs) {
+    if (isUnknownClub(club) || isConventionalWedge(club)) continue;
+    const filtered = filteredClubRating(
+      data,
+      query,
+      club,
+      references,
+      canonicalByClub?.get(club),
+    );
+    if (filtered) out.set(club, filtered);
+  }
+  return out;
 }
 
 /**

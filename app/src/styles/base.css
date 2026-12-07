@@ -2,8 +2,20 @@
    styles/ds.css (design-system primitives) and styles/showcase.css (dev-only
    showcase, bundled with the lazily loaded showcase chunk). */
 
-* { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+/* Native scroll anchoring is disabled app-wide: it adjusts scrollTop by
+   engine-specific heuristics when content above the viewport changes height
+   (visible as a viewport jump on phone WebKit when analysis filters change).
+   Viewport preservation across filter changes is done explicitly and
+   deterministically in App.tsx (useLayoutEffect + instant scrollTo). The
+   universal selector is deliberate: engines pick the anchor node anywhere in
+   the tree, so html/body alone do not suppress the adjustment everywhere. */
+* {
+  box-sizing: border-box;
+  overflow-anchor: none;
+}
+html {
+  scroll-behavior: smooth;
+}
 body {
   margin: 0;
   background: var(--bg);

@@ -92,12 +92,14 @@ export function Analysis({
     (a, b) => clubOrder(a) - clubOrder(b) || a.localeCompare(b),
   );
   // The collapsed line names the selected cohort's statistic explicitly, so a
-  // strong-strike median is never read as typical carry.
+  // strong-strike median is never read as typical carry. The labels stay short
+  // so both the median and the potential survive at phone widths before the
+  // line ellipsizes (the full text is in the line's title attribute).
   const carryLabel =
     settings.contact === 'strong'
-      ? 'strong-strike median'
+      ? 'strong median'
       : settings.contact === 'typical'
-        ? 'typical carry'
+        ? 'typical'
         : 'carry';
   return (
     <>

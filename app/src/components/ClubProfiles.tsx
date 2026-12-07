@@ -663,7 +663,7 @@ export function ClubProfileCard({
   /** Open the personal-reference editor (?reference=edit deep link). */
   openReferenceEdit?: boolean;
 }) {
-  const { profile, scores, rating, band } = view;
+  const { profile, scores, rating, filtered, band } = view;
   const {
     club,
     window: range,
@@ -693,15 +693,21 @@ export function ClubProfileCard({
     : null;
   const latestSpread = latest ? latest.recap.reliability.spread : null;
   const contact = latest?.recap.reliability.contact;
-  const composite = rating?.composite ?? null;
+  // While a contact filter or the likely-mishit exclusion is active, the ring
+  // shows the filter-responsive diagnostic; the canonical overall rating is
+  // the discreet secondary reference under it.
+  const shownRating = filtered?.rating ?? rating;
+  const composite = shownRating?.composite ?? null;
   const compositeValue = composite?.value ?? null;
-  const weakest = rating
+  const canonicalValue = filtered?.canonical.composite.value ?? null;
+  const canonicalText = canonicalValue === null ? '—' : String(Math.round(canonicalValue));
+  const weakest = shownRating
     ? weakestEvidence(
         [
-          rating.distancePotential,
-          rating.consistency,
-          rating.directionalControl,
-          rating.reliability,
+          shownRating.distancePotential,
+          shownRating.consistency,
+          shownRating.directionalControl,
+          shownRating.reliability,
         ]
           .filter((cat) => cat.score !== null)
           .map((cat) => cat.evidence),
@@ -730,14 +736,22 @@ export function ClubProfileCard({
             value={compositeValue}
             provisional={composite?.provisional ?? false}
             early={weakest === 'early'}
+            filtered={filtered !== null}
             size={64}
             stroke={6}
             label={
               compositeValue === null
                 ? `${club}: no rating yet`
-                : `${club} overall rating ${Math.round(compositeValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
+                : filtered
+                  ? `${club} filtered-view rating ${Math.round(compositeValue)} of 100; overall rating ${canonicalText} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
+                  : `${club} overall rating ${Math.round(compositeValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
             }
           />
+          {filtered && (
+            <span className="club-profile-ring-basis" title={`Overall rating (all shots): ${canonicalText} of 100`}>
+              filtered view · overall {canonicalText}
+            </span>
+          )}
           <span className="club-profile-ring-basis">
             rating · {BASES[RATING_BASIS].label}
           </span>
@@ -824,18 +838,24 @@ export function ClubProfileCard({
 
       <section className="profile-section">
         <span className="ds-field-label">
-          Overall rating
+          Overall rating{filtered ? ' (filtered view)' : ''}
           <HelpPopover label="Rating basis and evidence">
             <p>
               Ratings use the fixed {BASES[RATING_BASIS].label} rating basis — independent of the{' '}
               {basisLabel} view. Weakest category evidence:{' '}
               {weakest ?? 'none'}. Sample sizes, visits, uncertainty intervals and reference
               metadata are in the breakdown below.
+              {filtered &&
+                ' With a contact filter or mishit exclusion active, the breakdown describes the filtered diagnostic; the canonical overall rating is quoted alongside it.'}
             </p>
           </HelpPopover>
         </span>
-        {rating ? (
-          <RatingBreakdown rating={rating} referenceHref={referenceEditHref(club)} />
+        {shownRating ? (
+          <RatingBreakdown
+            rating={shownRating}
+            filtered={filtered}
+            referenceHref={referenceEditHref(club)}
+          />
         ) : (
           <p className="context">
             {isConventionalWedge(club)
