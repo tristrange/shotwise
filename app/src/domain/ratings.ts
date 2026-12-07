@@ -904,11 +904,16 @@ export function filteredClubRating(
   const rating = computeClubRating(data, query, club, references, selected);
   if (!rating) return null;
   // Fixed goals: the distance reference, automatic goal and post-decision
-  // attainment stay those of the unfiltered window population.
+  // attainment stay those of the unfiltered window population. The filtered
+  // population can resolve a different reference (e.g. an equipment-specific
+  // goal that only the filtered subset matches), so the distance score must
+  // be recomputed from the filtered P80 against the restored canonical
+  // reference — never left over from the filtered resolution.
   const distance = rating.distancePotential;
   distance.reference = canonical.distancePotential.reference;
   distance.automatic = canonical.distancePotential.automatic;
   distance.independent = canonical.distancePotential.independent;
+  distance.score = distanceScore(distance.p80, distance.reference?.valueM ?? null);
   distance.note =
     distance.p80 === null
       ? `Needs ${MIN_RATING_SAMPLES.distancePotential} measured carries on the ${BASES[RATING_BASIS].label} rating basis`

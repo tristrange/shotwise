@@ -1050,3 +1050,58 @@ describe('filter-responsive diagnostic composite (display-only)', () => {
     expect(f.rating.reliability.score).toBe(reliabilityScore(f.canonical.reliability.mishitShare));
   });
 });
+
+describe('filter-responsive diagnostic: distance score follows the restored canonical reference', () => {
+  it('nulls the distance score when only the filtered subset could resolve a reference', () => {
+    // 100 full-swing 7i shots: 50 with equipment A at high carries, 50 with
+    // equipment B at low carries. The full distance population is mixed, so
+    // the equipment-tagged goal is withheld canonically; the strong-strike
+    // subset is all equipment A, so the filtered resolution WOULD match it.
+    const data = structuredClone(emptyDataset);
+    const session = makeSession({ date: TODAY });
+    data.sessions.push(session);
+    const a = makeEquipment({
+      id: 'aaaaaaaa-0000-4000-8000-000000000001',
+      inrangeLabel: '7i',
+    });
+    const b = makeEquipment({
+      id: 'bbbbbbbb-0000-4000-8000-000000000002',
+      inrangeLabel: '7i',
+    });
+    data.equipment.push(a, b);
+    for (let i = 0; i < 100; i++) {
+      const eqA = i < 50;
+      const shot = makeShot({
+        sessionId: session.id,
+        rowIndex: i + 1,
+        recordedClub: '7i',
+        measurements: {
+          flatCarryPremium: eqA ? 170 + (i % 30) : 120 + (i % 20),
+          fromCentre: 2,
+          launchDirection: 1,
+        },
+        review: { intent: 'full', contact: 'typical' },
+      });
+      data.shots.push(shot);
+      data.equipmentAssignments.push({
+        shotId: shot.id,
+        equipmentId: eqA ? a.id : b.id,
+        clubLabel: '7i',
+      });
+    }
+    const references = [ref({ equipmentId: a.id, valueM: 200 })];
+    const canonical = clubRating(data, query, '7i', references)!;
+    // Mixed equipment in the full population: the tagged goal cannot apply.
+    expect(canonical.distancePotential.reference).toBeNull();
+    const f = filteredClubRating(data, { ...query, contact: 'strong' }, '7i', references)!;
+    // The strong-strike subset is all equipment A and has a P80...
+    expect(f.rating.distancePotential.p80).not.toBeNull();
+    expect(f.rating.distancePotential.n).toBeGreaterThanOrEqual(10);
+    // ...but the canonical reference (null) is restored, so the distance
+    // score must be recomputed to null, never left over from the filtered
+    // resolution against the equipment-specific goal.
+    expect(f.rating.distancePotential.reference).toBeNull();
+    expect(f.rating.distancePotential.score).toBeNull();
+    expect(f.canonical).toEqual(canonical);
+  });
+});
