@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Compass, Wrench } from 'lucide-react';
+import { Wrench } from 'lucide-react';
 import type { ClubProfile } from '../domain/clubProfiles';
 import { validateUserReferenceValue } from '../domain/benchmarks';
 import type { Repository } from '../data/contracts';
@@ -53,6 +53,7 @@ import {
   DistributionPlot,
   RatingBreakdown,
   ScoreRing,
+  filteredRingCaption,
   sharedBandScale,
 } from './charts';
 
@@ -223,7 +224,7 @@ function CategoryScoresDisclosure({ scores }: { scores: CategoryScores }) {
 }
 
 /** Left/straight/right shares of a measured directional metric, with counts. */
-function DirectionBar({ counts }: { counts: DirectionCounts }) {
+export function DirectionBar({ counts }: { counts: DirectionCounts }) {
   const total = counts.left + counts.straight + counts.right;
   if (total === 0) return null;
   const seg = (n: number) => (n / total) * 100;
@@ -681,10 +682,8 @@ export function ClubProfileCard({
     heading.current?.focus({ preventScroll: true });
     heading.current?.scrollIntoView({ block: 'start' });
   }, [focus]);
-  const windowText =
-    range.mode === 'recent'
-      ? `Last 60 days (${range.start ?? '—'} to ${range.end}), up to 50 shots per club`
-      : `All-time (to ${range.end})`;
+  // The window (Recent/All-time) and filters are already shown by the controls
+  // in the page header card, so the profile header does not repeat them.
   const rangeText = range.firstDate
     ? `${range.firstDate} to ${range.lastDate}`
     : 'no dated shots';
@@ -701,6 +700,9 @@ export function ClubProfileCard({
   const compositeValue = composite?.value ?? null;
   const canonicalValue = filtered?.canonical.composite.value ?? null;
   const canonicalText = canonicalValue === null ? '—' : String(Math.round(canonicalValue));
+  // Signed difference vs the canonical overall rating — only when both
+  // composites cover the same categories; otherwise a neutral caption.
+  const ringCaption = filtered ? filteredRingCaption(filtered) : null;
   const weakest = shownRating
     ? weakestEvidence(
         [
@@ -726,9 +728,8 @@ export function ClubProfileCard({
             <span aria-hidden="true">{clubDisplayName(club)}</span>
           </h3>
           <p className="context">
-            {basisLabel} · {windowText} · {range.sessions}{' '}
-            {range.sessions === 1 ? 'session' : 'sessions'} · {range.shots} shots ·{' '}
-            {rangeText}
+            {basisLabel} · {range.sessions} {range.sessions === 1 ? 'session' : 'sessions'} ·{' '}
+            {range.shots} shots · {rangeText}
           </p>
         </div>
         <div className="club-profile-ring">
@@ -747,9 +748,18 @@ export function ClubProfileCard({
                   : `${club} overall rating ${Math.round(compositeValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
             }
           />
-          {filtered && (
-            <span className="club-profile-ring-basis" title={`Overall rating (all shots): ${canonicalText} of 100`}>
-              filtered view · overall {canonicalText}
+          {filtered && ringCaption && (
+            <span className="club-profile-ring-basis" title={ringCaption.detail}>
+              <span className="sr-only">{ringCaption.detail}</span>
+              <span aria-hidden="true">
+                {ringCaption.delta === null ? (
+                  ringCaption.text
+                ) : (
+                  <b className={ringCaption.delta > 0 ? 'pos' : ringCaption.delta < 0 ? 'neg' : ''}>
+                    {ringCaption.text}
+                  </b>
+                )}
+              </span>
             </span>
           )}
           <span className="club-profile-ring-basis">
@@ -837,19 +847,8 @@ export function ClubProfileCard({
       </div>
 
       <section className="profile-section">
-        <span className="ds-field-label">
-          Overall rating{filtered ? ' (filtered view)' : ''}
-          <HelpPopover label="Rating basis and evidence">
-            <p>
-              Ratings use the fixed {BASES[RATING_BASIS].label} rating basis — independent of the{' '}
-              {basisLabel} view. Weakest category evidence:{' '}
-              {weakest ?? 'none'}. Sample sizes, visits, uncertainty intervals and reference
-              metadata are in the breakdown below.
-              {filtered &&
-                ' With a contact filter or mishit exclusion active, the breakdown describes the filtered diagnostic; the canonical overall rating is quoted alongside it.'}
-            </p>
-          </HelpPopover>
-        </span>
+        {/* The breakdown carries its own compact "Rating breakdown" heading and
+            info popover (rating basis, evidence, filtered-view explanation). */}
         {shownRating ? (
           <RatingBreakdown
             rating={shownRating}
@@ -863,16 +862,17 @@ export function ClubProfileCard({
               : 'No rating yet — fewer than 10 measured shots on the rating basis.'}
           </p>
         )}
-        <p className="context">
-          Ratings use the fixed {BASES[RATING_BASIS].label} basis — independent of the{' '}
-          {basisLabel} view.
-        </p>
         <CategoryScoresDisclosure scores={scores} />
       </section>
 
       <section className="profile-section">
         <span className="ds-field-label">
+          {/* Stretched to the full width on the shared scale (marks only, no
+              SVG text); the percentile range sits in this label. */}
           Carry distribution
+          {band.p10 !== null && band.p90 !== null
+            ? ` · P10–P90 ${band.p10.toFixed(0)}–${band.p90.toFixed(0)} m`
+            : ' · P10–P90 needs 10+ measured shots'}
           <HelpPopover label="How to read this distribution">
             <p>
               The wide band is the middle 80% of carries (P10–P90); the darker band is the middle
@@ -880,6 +880,12 @@ export function ClubProfileCard({
               just the selected performance mode. The scale is shared across every club on this
               page, so bands compare across clubs.
             </p>
+            {recent.lowerTail.p10 !== null && (
+              <p>
+                Lower carry tail (P10) {fmt(recent.lowerTail.p10)} m from {recent.lowerTail.n}{' '}
+                measured carries.
+              </p>
+            )}
           </HelpPopover>
         </span>
         <DistributionPlot
@@ -887,13 +893,12 @@ export function ClubProfileCard({
           min={scale.min}
           max={scale.max}
           label={`${club} carry distribution`}
+          labels={false}
+          stretch
         />
         <p className="context">
           Carry spread (IQR) {fmt(recent.spread.iqr)} m · middle half of {recent.spread.n}{' '}
           measured carries · {recent.spread.missing} missing
-          {recent.lowerTail.p10 !== null && (
-            <> · Lower carry tail (P10) {fmt(recent.lowerTail.p10)} m from {recent.lowerTail.n} measured carries</>
-          )}
         </p>
       </section>
 
@@ -932,20 +937,13 @@ export function ClubProfileCard({
       </section>
 
       <section className="profile-section">
-        <span className="ds-field-label">Direction</span>
+        <span className="ds-field-label">
+          Direction{view.direction ? ` · ${view.direction.detail}` : ''}
+          {view.direction?.launchOnly && ' · no finishing-position data'}
+        </span>
         {view.direction ? (
           <>
-            <p className="club-direction">
-              <Compass size={13} aria-hidden="true" /> {view.direction.label}:{' '}
-              {view.direction.detail}
-            </p>
             {view.direction.counts && <DirectionBar counts={view.direction.counts} />}
-            {view.direction.launchOnly && (
-              <p className="context">
-                Launch direction only — no finishing-position data, so landing dispersion is not
-                measured.
-              </p>
-            )}
             <DispersionSection view={view} />
           </>
         ) : (
@@ -1194,9 +1192,9 @@ export function ClubProfiles({
               ? `Profile: ${clubDisplayName(focused.profile.club)}`
               : 'One profile per club'
           }
-          sub={`${settings.mode === 'recent' ? 'Last 60 days' : 'All-time'} · ${
-            settings.hideLikelyMishits ? 'Unusual-shot filter on · ' : ''
-          }${views.length} ${views.length === 1 ? 'club' : 'clubs'}${focused ? ' · showing 1' : ''}`}
+          // The window, contact filter, mishit exclusion and basis are already
+          // shown by the controls beside this header — no repetition here.
+          sub={`${views.length} ${views.length === 1 ? 'club' : 'clubs'}${focused ? ' · showing 1' : ''}`}
           aside={
             <div className="card-controls">
               <Button variant="secondary" small onClick={onManageBag}>

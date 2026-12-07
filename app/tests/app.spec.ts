@@ -3787,11 +3787,19 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
     'middle half of 25 measured carries',
   );
   await coverage.click();
-  // Distribution plot + spread line stay visible.
+  // Distribution plot + spread line stay visible; the plot stretches full
+  // width on the shared scale and its label carries the P10–P90 range.
   await expect(card.locator('.ds-distribution svg')).toBeVisible();
+  await expect(card).toContainText('P10–P90');
   await expect(card).toContainText('Carry spread (IQR) 10 m');
   await expect(card).toContainText('middle half of 25 measured carries');
-  await expect(card).toContainText('Lower carry tail (P10) 110.4 m');
+  // The lower-tail sample detail moved into the contextual help popover.
+  const distHelp = card.getByRole('button', { name: 'How to read this distribution' });
+  await distHelp.click();
+  await expect(card.locator('.ds-help-popover')).toContainText(
+    'Lower carry tail (P10) 110.4 m',
+  );
+  await page.keyboard.press('Escape');
   // The fixture has no directional measurements: no fabricated direction.
   await expect(card).toContainText('Direction not measured on this basis');
   // Interactive history chart on the Progress cohort, above the table.
@@ -3868,8 +3876,16 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // Signing in backfills eligible history without another import.
   const distanceRow = rating.locator('.rating-row').first();
   await expect(distanceRow).toContainText('automatic goal');
-  await expect(distanceRow).toContainText('partial calibration overlap');
   const beforeOverride = await distanceRow.innerText();
+  // Goal status / calibration overlap moved into the info popover.
+  const ratingHelp = rating.getByRole('button', {
+    name: 'Rating breakdown: filters, sample sizes, evidence and uncertainty',
+  });
+  await ratingHelp.click();
+  await expect(rating.locator('.ds-help-popover')).toContainText(
+    'partial calibration overlap',
+  );
+  await page.keyboard.press('Escape');
   await expect(scores).not.toContainText('clubs in your bag');
   const ratingMethodology = rating.locator('details');
   await ratingMethodology.locator('summary').click();
@@ -3895,7 +3911,9 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await expect(personal).toContainText(
     'Personal reference (user-entered): 142 m carry',
   );
-  await expect(distanceRow).toContainText('personal goal 142 m');
+  // The distance row stays compact: P80 / reference · reference type.
+  await expect(distanceRow).toContainText('personal goal');
+  await expect(distanceRow).toContainText('142 m');
   await personal.getByRole('button', { name: 'Return to automatic' }).click();
   await expect(distanceRow).toHaveText(beforeOverride, { useInnerText: true });
   await personal.getByRole('button', { name: 'Set custom carry goal' }).click();
@@ -4076,7 +4094,11 @@ test('wraps the club profile context on a full-width row at phone widths', async
       const head = card.locator('.club-profile-head');
       const context = card.locator('.club-profile-title .context');
       const heading = card.getByRole('heading', { name: '7i', exact: true });
-      await expect(context).toContainText('All-time');
+      // The window (All-time) is already shown by the control above; the header
+      // context carries basis, counts and the dated range, not a repeat of it.
+      await expect(context).toContainText(
+        /\d{4}-\d{2}-\d{2} to \d{4}-\d{2}-\d{2}|no dated shots/,
+      );
       const headBox = (await head.boundingBox())!;
       const contextBox = (await context.boundingBox())!;
       const headingBox = (await heading.boundingBox())!;

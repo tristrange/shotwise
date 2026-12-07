@@ -185,11 +185,8 @@ export function PracticeInsights({
           <h2 id="practice-insights">
             {overview ? 'Next practice' : 'Practice insights'}
           </h2>
-          <p className="context">
-            {settings.mode === 'recent' ? 'Last 60 days' : 'All-time'} ·{' '}
-            {BASES[basis].label}
-            {settings.hideLikelyMishits && ' · Unusual-shot filter on'}
-          </p>
+          {/* Window, basis and filters are already shown by the controls above
+              this panel — the active population is not restated here. */}
         </div>
         {overview && insights.length > shown.length && (
           <a href="#gapping">See all in Gapping</a>

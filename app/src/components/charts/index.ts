@@ -6,7 +6,7 @@ export { ScoreRing } from './ScoreRing';
 export { ScoreBar } from './ScoreBar';
 export { scoreBand } from './scoreBand';
 export type { ScoreBand } from './scoreBand';
-export { RatingBreakdown } from './RatingBreakdown';
+export { RatingBreakdown, filteredRingCaption, filterViewLabel } from './RatingBreakdown';
 export { Sparkline } from './Sparkline';
 export type { SparklinePoint } from './Sparkline';
 export { DistributionPlot, sharedBandScale } from './DistributionPlot';

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { RatingBreakdown } from './RatingBreakdown';
+import { RatingBreakdown, filteredRingCaption } from './RatingBreakdown';
 import { ScoreBar } from './ScoreBar';
 import { ScoreRing } from './ScoreRing';
 import { scoreBand } from './scoreBand';
@@ -132,7 +132,52 @@ describe('RatingBreakdown withheld reasons (coverage audit)', () => {
     expect(html).not.toContain('of 10 needed');
     expect(html).not.toContain('3 shots');
     // The contextual help trigger that holds counts/evidence is present.
-    expect(html).toContain('Sample sizes, evidence and uncertainty behind these scores');
+    expect(html).toContain('Rating breakdown: filters, sample sizes, evidence and uncertainty');
+  });
+
+  it('keeps the compact heading and moves the filtered-view explanation into the info popover trigger', () => {
+    const r = clubRating(clubDataset(12), query, '7i', [])!;
+    const html = renderBreakdown(r);
+    expect(html).toContain('Rating breakdown');
+    // The overall line stays compact: just the number and the provisional pill.
+    const overall = html.match(/<p class="rating-overall"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? '';
+    expect(overall).toContain('Overall');
+    expect(overall).not.toContain('all four categories');
+  });
+});
+
+describe('filteredRingCaption (signed difference vs canonical)', () => {
+  const composite = (value: number | null, coverage: number) => ({
+    value,
+    coverage,
+    provisional: coverage < 4,
+  });
+  const makeFiltered = (shown: number | null, shownCov: number, canonical: number | null, canonicalCov: number) =>
+    ({
+      rating: { composite: composite(shown, shownCov) },
+      canonical: { composite: composite(canonical, canonicalCov) },
+      contact: 'typical',
+      hideLikelyMishits: true,
+      reliabilityFromUnfiltered: true,
+    }) as unknown as Parameters<typeof filteredRingCaption>[0];
+
+  it('shows a signed difference when both composites cover the same categories', () => {
+    expect(filteredRingCaption(makeFiltered(72, 4, 68, 4)).text).toBe('+4');
+    expect(filteredRingCaption(makeFiltered(65, 4, 70, 4)).text).toBe('−5');
+    expect(filteredRingCaption(makeFiltered(68, 4, 68, 4)).text).toBe('±0');
+    const cap = filteredRingCaption(makeFiltered(72, 3, 68, 3));
+    expect(cap.delta).toBe(4);
+    expect(cap.detail).toContain('Filtered-view rating 72');
+    expect(cap.detail).toContain('overall rating (all shots) 68 of 100');
+  });
+
+  it('uses a neutral caption when the category coverage differs or a value is missing', () => {
+    const different = filteredRingCaption(makeFiltered(80, 3, 68, 4));
+    expect(different.delta).toBeNull();
+    expect(different.text).toBe('overall 68');
+    const missing = filteredRingCaption(makeFiltered(null, 1, 68, 4));
+    expect(missing.delta).toBeNull();
+    expect(missing.text).toBe('overall 68');
   });
 });
 

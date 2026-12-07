@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts';
 import { GAP_THRESHOLDS, type AnalysisSettings } from '../domain/analytics';
-import { BASES, type Basis } from '../domain/model';
 import { clubDisplayName } from './clubNames';
 import { clubHref } from './ClubProfiles';
 import { type GappingRow, type GappingView } from './gappingData';
@@ -140,11 +139,9 @@ function rowLabel(row: GappingRow): string {
  */
 export function GappingChart({
   view,
-  basis,
   settings,
 }: {
   view: GappingView;
-  basis: Basis;
   settings: AnalysisSettings;
 }) {
   const { rows, scale } = view;
@@ -210,7 +207,9 @@ export function GappingChart({
     <Card className="gapping-chart">
       <SectionHeader
         title="Club distances"
-        sub={`${rows.length} ${rows.length === 1 ? 'club' : 'clubs'} · ${BASES[basis].label} · ${scaleSub}`}
+        // The basis is already shown by the BasisButton in the controls card
+        // above; the sub only names the club count and the active view's scale.
+        sub={`${rows.length} ${rows.length === 1 ? 'club' : 'clubs'} · ${scaleSub}`}
         aside={
           <div className="card-controls">
             <SegmentedControl

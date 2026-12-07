@@ -24,6 +24,7 @@ import {
 } from '../domain/ratings';
 import { compareWithReference } from '../domain/benchmarks';
 import { quantile } from '../domain/statistics';
+import type { DirectionCounts } from './clubProfileData';
 import type { DistributionBand } from './charts';
 
 /** Distribution band of the measured (non-null) carries — same population as metricStats. */
@@ -83,7 +84,16 @@ export type ClubCardData = {
     compatible: boolean;
     reason: string | null;
   } | null;
-  direction: { label: string; detail: string } | null;
+  /**
+   * Directional summary rendered as a compact left/straight/right bar; the
+   * counts are the accessible label, `detail` only the measured share.
+   */
+  direction: {
+    label: string;
+    detail: string;
+    counts: DirectionCounts | null;
+    launchOnly: boolean;
+  } | null;
 };
 
 export function clubCardRows(
@@ -155,12 +165,26 @@ export function clubCardRows(
         lateral.n > 0
           ? {
               label: 'Lateral from centre',
-              detail: `${lateral.n} of ${broadShots.length} measured · ${lateral.left} left · ${lateral.straight} straight · ${lateral.right} right`,
+              detail: `${lateral.n} of ${broadShots.length} measured`,
+              counts: {
+                n: lateral.n,
+                left: lateral.left,
+                straight: lateral.straight,
+                right: lateral.right,
+              },
+              launchOnly: false,
             }
           : launchDir.n > 0
             ? {
                 label: 'Launch direction',
-                detail: `${launchDir.n} of ${broadShots.length} measured · ${launchDir.left} left · ${launchDir.straight} straight · ${launchDir.right} right (no finishing-position data)`,
+                detail: `${launchDir.n} of ${broadShots.length} measured`,
+                counts: {
+                  n: launchDir.n,
+                  left: launchDir.left,
+                  straight: launchDir.straight,
+                  right: launchDir.right,
+                },
+                launchOnly: true,
               }
             : null;
       return {

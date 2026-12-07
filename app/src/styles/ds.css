@@ -676,6 +676,24 @@
 .rating-breakdown {
   margin: var(--space-3) 0;
 }
+/* Compact heading row: "Rating breakdown" label + info icon on the left, the
+   overall composite on the right — methodology and evidence stay in the
+   popover, never as permanent prose. */
+.rating-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.rating-head .ds-field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.rating-head .rating-overall {
+  margin: 0;
+}
 /* the overall composite number takes the shared score-band colour */
 .rating-overall strong {
   color: var(--score-fg, var(--text));
@@ -908,13 +926,27 @@
   align-items: center;
   gap: 1px;
 }
-/* Discreet canonical reference under the ring while a filter is active —
-   small enough to fit the 64px header without growing the card. */
+/* Discreet reference under the ring while a filter is active — the signed
+   difference vs the canonical overall rating when both composites cover the
+   same categories, otherwise a neutral "overall N" caption. Small enough to
+   fit the 64px header without growing the card. */
 .club-ring-sub {
   font: 400 9px/1 var(--font-sans);
   color: var(--text-3);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.club-ring-sub b,
+.club-profile-ring-basis b {
+  font-weight: 600;
+}
+.club-ring-sub b.pos,
+.club-profile-ring-basis b.pos {
+  color: var(--pos);
+}
+.club-ring-sub b.neg,
+.club-profile-ring-basis b.neg {
+  color: var(--neg);
 }
 .club-chevron {
   flex: none;
@@ -965,6 +997,10 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+}
+/* The direction distribution bar uses the card's full row width. */
+.club-card-row .direction-bar {
+  max-width: none;
 }
 .club-direction {
   display: flex;

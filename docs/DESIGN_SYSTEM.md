@@ -173,6 +173,26 @@ layer, Recharts unused.
 7. Colour communicates meaning; never colour alone (pair with label/icon/shape — provisional =
    dashed ring, early = dotted ring, missing = `—`, per current `ClubRating.tsx` semantics).
 
+### 2a. "Show, don't tell" — permanent principle for analytical UI (owner directive, 2026-12-07)
+
+Applies to every analytical screen, not just club cards:
+
+- **Show data visually before explaining it** — numbers with meaningful units, visual
+  comparisons, charts/distributions, semantic colours, compact indicators.
+- **Explain methodology on demand** — sample sizes, calibration overlap, goal status, equipment
+  provenance, measurement methodology and population explanations belong in contextual help
+  (HelpPopover / Disclosure), never as permanent prose.
+- **Do not repeat context already established by controls** — the selected filters, window,
+  basis and date range communicate the active population; panels and cards must not restate them.
+- **Reserve permanent explanatory prose for meaningful analytical insights or necessary
+  warnings** — missing-data states, withheld scores with their actual reason, and actionable
+  insights stay visible.
+- **Prefer compact, accessible disclosure mechanisms that work on touch devices** — icon-button
+  popovers and `<details>` with 44px targets; never rely on hover or HTML `title` attributes as
+  the only access path (titles may supplement, never carry required information).
+- When a compact indicator would mislead (e.g. a numerical difference between composites with
+  different category coverage), use a neutral indicator instead of a misleading number.
+
 ## 3. Design tokens
 
 Single source of truth in a new `app/src/styles/tokens.css`, imported first from `main.tsx`.
