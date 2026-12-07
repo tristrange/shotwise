@@ -1,5 +1,11 @@
 import { useMemo } from 'react';
-import { BASES, clubOrder, localToday, type Dataset } from '../domain/model';
+import {
+  BASES,
+  clubOrder,
+  formatDateRange,
+  localToday,
+  type Dataset,
+} from '../domain/model';
 import {
   selectCohort,
   summarize,
@@ -60,7 +66,14 @@ export function Analysis({
     .filter((s) => shots.some((x) => x.sessionId === s.id))
     .map((s) => s.date)
     .sort();
-  const dateRange = dates.length ? `${dates[0]} → ${dates.at(-1)}` : 'No dates';
+  const firstDate = dates.at(0);
+  const lastDate = dates.at(-1);
+  const dateRange =
+    firstDate && lastDate ? `${firstDate} → ${lastDate}` : 'No dates';
+  // The hero metadata uses the compact human-readable range; the ISO range
+  // stays in the section context lines below.
+  const dateRangeLabel =
+    firstDate && lastDate ? formatDateRange(firstDate, lastDate) : 'No dates';
   const cohort = `${summary.n} shots · ${summary.sessions} sessions · ${dateRange}`;
   // Club cards: every figure comes from the shared domain cohort functions via
   // clubCardRows; ratings stay on the fixed premium-flat rating basis. Skipped
@@ -98,14 +111,13 @@ export function Analysis({
           <Hero
             shots={summary.n}
             sessions={summary.sessions}
-            dateRange={dateRange}
+            dateRange={dateRangeLabel}
             compact
           />
           <div className="overview-metrics reveal" data-reveal>
             <Metric label="Shots in view" value={summary.n} />
             <Metric label="Sessions" value={summary.sessions} />
             <Metric label="Clubs" value={clubs.length} />
-            <Metric label="Date range" value={dateRange} small />
           </div>
           <PracticeInsights data={data} settings={settings} overview />
         </>
