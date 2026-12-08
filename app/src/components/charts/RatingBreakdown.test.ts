@@ -135,58 +135,123 @@ describe('RatingBreakdown withheld reasons (coverage audit)', () => {
     expect(html).toContain('Rating breakdown: filters, sample sizes, evidence and uncertainty');
   });
 
-  it('keeps the compact heading and moves the filtered-view explanation into the info popover trigger', () => {
+  it('keeps the compact heading, shows no overall score (the ring owns it), and moves the filtered-view explanation into the info popover trigger', () => {
     const r = clubRating(clubDataset(12), query, '7i', [])!;
     const html = renderBreakdown(r);
     expect(html).toContain('Rating breakdown');
-    // The overall line stays compact: just the number and the provisional pill.
-    const overall = html.match(/<p class="rating-overall"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? '';
-    expect(overall).toContain('Overall');
-    expect(overall).not.toContain('all four categories');
+    // The overall score is visible in the score ring beside the breakdown, so
+    // the breakdown must not repeat it.
+    expect(html).not.toContain('Overall');
+    // The provisional coverage pill stays when the composite is provisional.
+    if (r.composite.provisional) {
+      const overall = html.match(/<p class="rating-overall"[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? '';
+      expect(overall).toContain('provisional');
+      expect(overall).not.toContain('Overall');
+    }
+  });
+
+  it('keeps the early-estimate badge visible while its disclaimer is not permanent text', () => {
+    // 12 shots → weakest evidence is "early". The badge stays as the visual
+    // indicator; the "small sample" sentence moved into the info popover
+    // (asserted in e2e, popover content renders on open only).
+    const r = clubRating(clubDataset(12), query, '7i', [])!;
+    const html = renderBreakdown(r);
+    expect(html).toContain('early estimate');
+    expect(html).not.toContain('indicative, not validated');
+    expect(html).toContain('Rating breakdown: filters, sample sizes, evidence and uncertainty');
+  });
+
+  it('consolidates the calculation methodology into the info popover (no separate disclosure)', () => {
+    const r = clubRating(clubDataset(12), query, '7i', [])!;
+    const html = renderBreakdown(r);
+    expect(html).not.toContain('<details');
+    expect(html).not.toContain('How this rating is calculated');
+    // The popover itself still carries the methodology (content asserted in e2e).
+    expect(html).toContain('Rating breakdown: filters, sample sizes, evidence and uncertainty');
+  });
+
+  it('labels direction with the compact P80-offline-of-carry wording', () => {
+    const r = clubRating(clubDataset(12), query, '7i', [])!;
+    expect(r.directionalControl.relLatP80).not.toBeNull();
+    const html = renderBreakdown(r);
+    expect(html).toContain('P80 offline ·');
+    expect(html).toContain('of carry');
+    expect(html).not.toMatch(/\d+% offline/);
   });
 });
 
 describe('filteredRingCaption (signed difference vs canonical)', () => {
-  const composite = (value: number | null, coverage: number) => ({
+  const ALL = ['distancePotential', 'consistency', 'directionalControl', 'reliability'] as const;
+  const composite = (value: number | null, categories: readonly string[]) => ({
     value,
-    coverage,
-    provisional: coverage < 4,
+    coverage: categories.length,
+    categories,
+    provisional: categories.length < 4,
   });
-  const makeFiltered = (shown: number | null, shownCov: number, canonical: number | null, canonicalCov: number) =>
+  const makeFiltered = (
+    shown: number | null,
+    shownCats: readonly string[],
+    canonical: number | null,
+    canonicalCats: readonly string[],
+  ) =>
     ({
-      rating: { composite: composite(shown, shownCov) },
-      canonical: { composite: composite(canonical, canonicalCov) },
+      rating: { composite: composite(shown, shownCats) },
+      canonical: { composite: composite(canonical, canonicalCats) },
       contact: 'typical',
       hideLikelyMishits: true,
       reliabilityFromUnfiltered: true,
     }) as unknown as Parameters<typeof filteredRingCaption>[0];
 
-  it('shows a signed difference when both composites cover the same categories', () => {
-    expect(filteredRingCaption(makeFiltered(72, 4, 68, 4)).text).toBe('+4');
-    expect(filteredRingCaption(makeFiltered(65, 4, 70, 4)).text).toBe('−5');
-    expect(filteredRingCaption(makeFiltered(68, 4, 68, 4)).text).toBe('±0');
-    const cap = filteredRingCaption(makeFiltered(72, 3, 68, 3));
+  it('shows a signed difference when both composites contain the same categories', () => {
+    expect(filteredRingCaption(makeFiltered(72, ALL, 68, ALL)).text).toBe('+4');
+    expect(filteredRingCaption(makeFiltered(65, ALL, 70, ALL)).text).toBe('−5');
+    expect(filteredRingCaption(makeFiltered(68, ALL, 68, ALL)).text).toBe('±0');
+    // Identical non-full sets are still comparable.
+    const pair = ['distancePotential', 'consistency'] as const;
+    const cap = filteredRingCaption(makeFiltered(72, pair, 68, pair));
     expect(cap.delta).toBe(4);
+    expect(cap.text).toBe('+4');
     expect(cap.detail).toContain('Filtered-view rating 72');
     expect(cap.detail).toContain('overall rating (all shots) 68 of 100');
   });
 
+  it('uses a neutral caption for equal-sized but DIFFERENT category sets', () => {
+    // Both composites cover 2 categories, but different ones — a signed
+    // difference between {distance, consistency} and {direction, reliability}
+    // would mislead, so the neutral indicator is retained.
+    const shown = ['distancePotential', 'consistency'] as const;
+    const canonical = ['directionalControl', 'reliability'] as const;
+    const cap = filteredRingCaption(makeFiltered(80, shown, 68, canonical));
+    expect(cap.delta).toBeNull();
+    expect(cap.text).toBe('overall 68');
+    // Same size, same first category, but one category differs.
+    const almost = ['distancePotential', 'reliability'] as const;
+    const cap2 = filteredRingCaption(makeFiltered(80, shown, 68, almost));
+    expect(cap2.delta).toBeNull();
+    expect(cap2.text).toBe('overall 68');
+  });
+
   it('uses a neutral caption when the category coverage differs or a value is missing', () => {
-    const different = filteredRingCaption(makeFiltered(80, 3, 68, 4));
+    const different = filteredRingCaption(
+      makeFiltered(80, ['distancePotential', 'consistency', 'reliability'], 68, ALL),
+    );
     expect(different.delta).toBeNull();
     expect(different.text).toBe('overall 68');
-    const missing = filteredRingCaption(makeFiltered(null, 1, 68, 4));
+    const missing = filteredRingCaption(makeFiltered(null, ['reliability'], 68, ALL));
     expect(missing.delta).toBeNull();
     expect(missing.text).toBe('overall 68');
+    const canonicalMissing = filteredRingCaption(makeFiltered(72, ALL, null, ALL));
+    expect(canonicalMissing.delta).toBeNull();
+    expect(canonicalMissing.text).toBe('overall —');
   });
 });
 
 describe('score-band attributes on rating indicators', () => {
-  it('tags the overall score and each bar with the shared band', () => {
+  it('tags each category bar with the shared band and does not duplicate the ring score', () => {
     const r = clubRating(clubDataset(12), query, '7i', [])!;
     const html = renderBreakdown(r);
-    const overall = html.match(/<p class="rating-overall" data-band="([^"]*)"/)?.[1];
-    expect(overall).toBe(scoreBand(r.composite.value));
+    // The overall score lives in the score ring, not in the breakdown.
+    expect(html).not.toContain('Overall');
     const bars = [...html.matchAll(/class="ds-score-bar rating-row[^"]*" data-band="([^"]*)"/g)].map(
       (m) => m[1],
     );

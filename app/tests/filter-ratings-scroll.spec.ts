@@ -223,13 +223,15 @@ test('club card ring shows the filter-responsive diagnostic with the canonical r
     signedDelta(filtered.shown, filtered.canonical),
   );
 
-  // The breakdown's permanent overall line stays compact (no filtered-view
-  // paragraph); the filtered-view explanation, the all-shots comparison and
-  // the reliability exception live in the touch-accessible info popover.
+  // The breakdown does not repeat the ring's overall score and carries no
+  // filtered-view paragraph; the filtered-view explanation, the all-shots
+  // comparison and the reliability exception live in the info popover.
   await card.getByRole('button', { name: /7i/ }).first().click();
   const breakdown = card.locator('.rating-breakdown');
-  await expect(breakdown.locator('.rating-overall')).toContainText('Overall');
-  await expect(breakdown.locator('.rating-overall')).not.toContainText('filtered view');
+  await expect(breakdown).not.toContainText('Overall');
+  await expect(breakdown).not.toContainText('filtered view');
+  // Directional measurements use the compact "P80 offline · x% of carry" wording.
+  await expect(breakdown).toContainText(/P80 offline · \d+% of carry/);
   const help = breakdown.getByRole('button', {
     name: 'Rating breakdown: filters, sample sizes, evidence and uncertainty',
   });
@@ -238,6 +240,9 @@ test('club card ring shows the filter-responsive diagnostic with the canonical r
   await expect(popover).toContainText('Filtered view');
   await expect(popover).toContainText(`all-shots overall ${canonicalValue}`);
   await expect(popover).toContainText('kept from all shots in the window');
+  // The calculation methodology lives in the same popover — no separate disclosure.
+  await expect(popover).toContainText('How this rating is calculated');
+  await expect(breakdown.locator('details')).toHaveCount(0);
   await page.keyboard.press('Escape');
 
   // Removing the filter restores the canonical ring exactly.
@@ -298,9 +303,11 @@ test('club profiles show the filtered ring and keep canonical rating in the brea
   await expect(profile.locator('.club-profile-ring-basis').first()).toContainText(
     `overall rating (all shots) ${filtered.canonical} of 100`,
   );
-  // The filtered-view explanation lives in the breakdown's info popover.
+  // The filtered-view explanation lives in the breakdown's info popover; the
+  // breakdown itself repeats neither the ring's overall score nor that text.
   const pBreakdown = profile.locator('.rating-breakdown');
-  await expect(pBreakdown.locator('.rating-overall')).not.toContainText('filtered view');
+  await expect(pBreakdown).not.toContainText('Overall');
+  await expect(pBreakdown).not.toContainText('filtered view');
   const pHelp = pBreakdown.getByRole('button', {
     name: 'Rating breakdown: filters, sample sizes, evidence and uncertainty',
   });

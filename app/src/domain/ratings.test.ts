@@ -178,14 +178,32 @@ describe('ADR-0005 §4 pure scoring functions (regression fixtures from §8)', (
 
   it('composite: full at 4/4, renormalized provisional at 2–3/4, none below 2', () => {
     const full = compositeScore({ distancePotential: 100, consistency: 80, directionalControl: 60, reliability: 40 });
-    expect(full).toEqual({ value: 68, coverage: 4, provisional: false }); // 20+20+18+10
+    expect(full).toEqual({
+      value: 68,
+      coverage: 4,
+      categories: ['distancePotential', 'consistency', 'directionalControl', 'reliability'],
+      provisional: false,
+    }); // 20+20+18+10
     const prov = compositeScore({ distancePotential: 100, consistency: 80, directionalControl: null, reliability: 40 });
     expect(prov.provisional).toBe(true);
     expect(prov.coverage).toBe(3);
+    expect(prov.categories).toEqual(['distancePotential', 'consistency', 'reliability']);
     expect(prov.value).toBeCloseTo((0.2 * 100 + 0.25 * 80 + 0.25 * 40) / 0.7, 10);
     const one = compositeScore({ distancePotential: 100, consistency: null, directionalControl: null, reliability: null });
     expect(one.value).toBeNull();
     expect(one.coverage).toBe(1);
+    expect(one.categories).toEqual(['distancePotential']);
+  });
+
+  it('composite records the contributing categories — equal counts can be different sets', () => {
+    const a = compositeScore({ distancePotential: 80, consistency: 70, directionalControl: null, reliability: null });
+    const b = compositeScore({ distancePotential: null, consistency: null, directionalControl: 60, reliability: 90 });
+    expect(a.coverage).toBe(2);
+    expect(b.coverage).toBe(2); // equal counts…
+    expect(a.categories).toEqual(['distancePotential', 'consistency']);
+    expect(b.categories).toEqual(['directionalControl', 'reliability']); // …but different sets
+    expect(a.value).not.toBeNull();
+    expect(b.value).not.toBeNull();
   });
 
   it('evidence levels: 30+ shots in 1–2 visits stay provisional-high-sample, not outside the scale', () => {
@@ -980,6 +998,35 @@ describe('filter-responsive diagnostic composite (display-only)', () => {
     expect(f.rating.composite.value).toBeNull();
     // The canonical rating for the same club is unaffected and stays full.
     expect(f.canonical.composite.coverage).toBe(4);
+  });
+
+  it('keeps a diagnostic for a club with no eligible full swings in the filtered population — never a silent fallback to the canonical rating', () => {
+    // 12 full-swing shots with uncertain contact (kept canonically, dropped by
+    // a Typical filter) plus 5 partial swings with typical contact: under the
+    // Typical filter the club is still listed (its partials are selected) but
+    // has no eligible full swings.
+    const data = clubDataset({
+      sessions: [{ date: TODAY, count: 17, base: 140 }],
+      unassessed: 12,
+      partials: 5,
+      fromCentre: [3],
+      launchDirection: [2],
+    });
+    const q = { ...query, contact: 'typical' as const };
+    const map = filteredClubRatings(data, q, [ref()]);
+    // The club IS present in the diagnostic map (previously it was absent, so
+    // the UI silently displayed the canonical rating under an active filter).
+    expect(map.has('7i')).toBe(true);
+    const f = map.get('7i')!;
+    // The canonical rating has full-swing evidence and a composite…
+    expect(f.canonical.composite.value).not.toBeNull();
+    // …but the filtered population has no eligible full swings, so the
+    // filtered composite is withheld rather than replaced by the canonical one.
+    expect(f.rating.composite.value).toBeNull();
+    expect(f.rating.composite.value).not.toBe(f.canonical.composite.value);
+    expect(filteredClubRating(data, q, '7i', [ref()])!.rating.composite.value).toBeNull();
+    // Sanity: the same club without a filter has no diagnostic at all.
+    expect(filteredClubRatings(data, query, [ref()]).size).toBe(0);
   });
 
   it('applies the selected time window (Recent / All-time) to both ratings', () => {
