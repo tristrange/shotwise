@@ -197,18 +197,31 @@
 }
 
 /* ---------- segmented control ---------- */
+/* Always a single row: tabs never wrap to a second line. On the narrowest
+   screens the row scrolls horizontally instead (scrollbar hidden, so it still
+   reads as one segmented pill). The 2px padding plus the pill radius of a
+   single-row container keep the active tab's pill inside the track outline. */
 .ds-segmented {
-  display: inline-flex;
+  display: flex;
+  width: fit-content;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: nowrap;
   gap: 2px;
   padding: 2px;
-  max-width: 100%;
-  flex-wrap: wrap;
-  row-gap: 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
 }
+.ds-segmented::-webkit-scrollbar {
+  display: none;
+}
 .ds-segmented button {
+  flex: 0 0 auto;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -221,9 +234,15 @@
     background var(--dur) var(--ease),
     color var(--dur) var(--ease);
 }
-@media (max-width: 380px) {
+@media (max-width: 480px) {
   .ds-segmented button {
     padding-inline: var(--space-2);
+  }
+}
+@media (max-width: 400px) {
+  .ds-segmented button {
+    padding-inline: 6px;
+    font-size: 11px;
   }
 }
 .ds-segmented button:hover {
@@ -1321,6 +1340,13 @@
   gap: var(--space-2);
   flex-wrap: wrap;
   margin-bottom: var(--space-3);
+}
+@media (max-width: 700px) {
+  /* On phones the metric tabs own the full row (the P80 toggle wraps below)
+     so all six labels get the widest possible single-line track. */
+  .trend-controls .ds-segmented {
+    flex: 1 1 100%;
+  }
 }
 /* Accessible alternative to tapping a chart point: a real select, reliable
    for keyboard and touch. */
