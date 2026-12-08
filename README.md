@@ -6,6 +6,10 @@ Private golf practice analytics for Inrange CSV exports. Import dated sessions, 
 
 React, TypeScript and Vite run the interface and analytics. Supabase provides PostgreSQL and password authentication. Shotwise derives provisional intent, contact and club assessments while preserving the original measurements and recorded labels. Analytics are available after import. Manual review is optional.
 
+## Release status
+
+**v1.0.0** is the verified release baseline — see the [release notes](docs/releases/v1.0.0.md). Known limitations: ratings are personal performance indices, not validated handicap or population skill measures; automatic shot classifications are advisory and lack real-world ground-truth validation; exact historical bag-fit provenance is unavailable; external benchmarks are not implemented (link-only references); Practice Intelligence is a proposed future milestone, not part of this release.
+
 ## Run locally
 
 Install Node.js 22.12 or newer, Docker and a PostgreSQL client (`psql`). Development and CI are verified with Node 26.

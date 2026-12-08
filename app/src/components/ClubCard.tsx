@@ -121,7 +121,9 @@ export function ClubCard({
               size={44}
               label={
                 ringValue === null
-                  ? `${data.club}: no rating yet`
+                  ? filtered
+                    ? `${data.club}: no filtered-view rating in this view; overall rating ${canonicalText} of 100`
+                    : `${data.club}: no rating yet`
                   : filtered
                     ? `${data.club} filtered-view rating ${Math.round(ringValue)} of 100; overall rating ${canonicalText} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
                     : `${data.club} overall rating ${Math.round(ringValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`

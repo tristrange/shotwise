@@ -1,4 +1,4 @@
-import { metricStats, selectCohort, type AnalysisQuery } from './analytics';
+import { clubBenchmarkEligible, metricStats, selectCohort, type AnalysisQuery } from './analytics';
 import { isFullSwingResolved, resolveShots, resolvedClub, type ResolvedShot } from './assessment';
 import { referenceBasisCompatible } from './benchmarks';
 import {
@@ -220,6 +220,13 @@ export type CompositeScore = {
   value: number | null;
   /** How many of the four categories are present. */
   coverage: number;
+  /**
+   * Which categories contribute, in weight order. Equal coverage counts do
+   * NOT imply identical category sets, so comparisons must use this list —
+   * a signed difference between {distance, consistency} and {direction,
+   * reliability} composites would mislead.
+   */
+  categories: CategoryId[];
   /** True when 2–3 categories are present: renormalized, never ranked against a different category set. */
   provisional: boolean;
 };
@@ -236,12 +243,22 @@ export function compositeScore(
     (k) => cats[k] !== null,
   );
   if (entries.length < 2)
-    return { value: null, coverage: entries.length, provisional: entries.length > 0 };
+    return {
+      value: null,
+      coverage: entries.length,
+      categories: entries,
+      provisional: entries.length > 0,
+    };
   const weightSum = entries.reduce((s, k) => s + RATING_WEIGHTS[k], 0);
   const value =
     entries.reduce((s, k) => s + RATING_WEIGHTS[k] * (cats[k] as number), 0) /
     weightSum;
-  return { value, coverage: entries.length, provisional: entries.length < 4 };
+  return {
+    value,
+    coverage: entries.length,
+    categories: entries,
+    provisional: entries.length < 4,
+  };
 }
 
 export type EvidenceLevel =
@@ -953,6 +970,12 @@ export function filteredClubRating(
  * Filter-responsive diagnostics for every club present in the selected
  * (filtered) cohort, keyed by club. Empty when no contact filter or mishit
  * exclusion is active — callers then display the canonical rating normally.
+ *
+ * The club set matches the benchmark-eligible clubs the analysis screens
+ * list for the same cohort (not just clubs with eligible full swings): a
+ * club with no eligible full swings in the filtered population still gets a
+ * diagnostic whose categories/composite are withheld, so an unavailable
+ * filtered rating is never silently displayed as the unfiltered rating.
  */
 export function filteredClubRatings(
   data: Dataset,
@@ -967,7 +990,7 @@ export function filteredClubRatings(
   const clubs = new Set(
     selected
       .map((s) => resolved.get(s.id))
-      .filter((r): r is ResolvedShot => r !== undefined && isFullSwingResolved(r))
+      .filter((r): r is ResolvedShot => r !== undefined && clubBenchmarkEligible(r))
       .map((r) => resolvedClub(r)),
   );
   for (const club of clubs) {

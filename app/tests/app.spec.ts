@@ -3866,11 +3866,15 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // rating breakdown — the disclosure points there instead of denying it.
   await expect(methodology).toContainText('ADR-0005');
 
-  // Normalized ratings (ADR-0005): the breakdown shows the exported version label
-  // composite and the four category bars; the ADR-0004 raw-metric within-bag
-  // standings are removed.
+  // Normalized ratings (ADR-0005): the overall score lives in the score ring,
+  // and the breakdown shows the four category bars without repeating it; the
+  // ADR-0004 raw-metric within-bag standings are removed.
   const rating = card.locator('.rating-breakdown');
-  await expect(rating.locator('.rating-overall')).toContainText('Overall');
+  await expect(card.locator('.ds-score-ring').first()).toHaveAttribute(
+    'aria-label',
+    /rating \d+ of 100/,
+  );
+  await expect(rating).not.toContainText('Overall');
   await expect(rating.locator('.rating-row').first()).toContainText('Distance');
   await expect(rating.locator('.rating-row')).toHaveCount(4);
   // Signing in backfills eligible history without another import.
@@ -3885,11 +3889,13 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await expect(rating.locator('.ds-help-popover')).toContainText(
     'partial calibration overlap',
   );
+  // The calculation methodology is consolidated into the same info popover —
+  // no separate "How this rating is calculated" disclosure remains.
+  await expect(rating.locator('.ds-help-popover')).toContainText('How this rating is calculated');
+  await expect(rating.locator('.ds-help-popover')).toContainText(RATINGS_VERSION);
   await page.keyboard.press('Escape');
+  await expect(rating.locator('details')).toHaveCount(0);
   await expect(scores).not.toContainText('clubs in your bag');
-  const ratingMethodology = rating.locator('details');
-  await ratingMethodology.locator('summary').click();
-  await expect(ratingMethodology).toContainText(RATINGS_VERSION);
 
   // Personal reference (user-entered): add with validation, persist, edit.
   const personal = card.locator('.personal-reference');

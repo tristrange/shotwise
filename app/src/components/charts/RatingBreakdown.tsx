@@ -13,7 +13,7 @@ import {
 } from '../../domain/ratings';
 import { REFERENCE_STATISTIC_LABEL } from '../../domain/benchmarks';
 import { BASES } from '../../domain/model';
-import { HelpPopover, Disclosure, Badge } from '../ds';
+import { HelpPopover, Badge } from '../ds';
 import { ScoreBar } from './ScoreBar';
 import { scoreBand } from './scoreBand';
 
@@ -111,11 +111,14 @@ export function filterViewLabel(f: FilteredClubRating): string {
 
 /**
  * Caption for the secondary reference under a score ring while a filter is
- * active. When the filtered and canonical composites cover the same categories,
- * the signed difference is meaningful (+2 / −5 / ±0); with different category
- * coverage a numerical difference would mislead, so a neutral "overall N"
- * caption is shown instead. `detail` carries the full comparison (used for the
- * tooltip / accessible context); `delta` is null when not comparable.
+ * active. When the filtered and canonical composites are built from the same
+ * category set and both values are available, the signed difference is
+ * meaningful (+2 / −5 / ±0). Equal category COUNTS do not imply equal sets,
+ * so the actual contributing categories are compared; with different sets (or
+ * a missing value) a numerical difference would mislead, so a neutral
+ * "overall N" caption is shown instead. `detail` carries the full comparison
+ * (used for the tooltip / accessible context); `delta` is null when not
+ * comparable.
  */
 export function filteredRingCaption(filtered: FilteredClubRating): {
   text: string;
@@ -128,10 +131,11 @@ export function filteredRingCaption(filtered: FilteredClubRating): {
   const canonicalText =
     canonical.value === null ? '—' : String(Math.round(canonical.value));
   const detail = `Filtered-view rating ${shownText} vs overall rating (all shots) ${canonicalText} of 100`;
+  const sameCategories =
+    shown.categories.length === canonical.categories.length &&
+    shown.categories.every((category) => canonical.categories.includes(category));
   const comparable =
-    shown.value !== null &&
-    canonical.value !== null &&
-    shown.coverage === canonical.coverage;
+    shown.value !== null && canonical.value !== null && sameCategories;
   if (!comparable || shown.value === null || canonical.value === null)
     return { text: `overall ${canonicalText}`, delta: null, detail };
   const delta = Math.round(shown.value) - Math.round(canonical.value);
@@ -143,11 +147,13 @@ export function filteredRingCaption(filtered: FilteredClubRating): {
  * Four-category rating breakdown (ADR-0005): a compact "Rating breakdown"
  * heading with a contextual info icon, then concise bars, numbers and one
  * essential measurement each ("141 / 130 m · automatic goal", "IQR 36 m",
- * "13% offline", "8% mishits"); a withheld category names the actual reason it
- * is missing. The selected filters already communicate the active population,
- * so the filtered-view explanation, sample counts, visit counts, evidence
- * levels, uncertainty intervals, goal status, provenance and reference
- * metadata live behind the info popover — dense evidence stays available
+ * "P80 offline · 13% of carry", "8% mishits"); a withheld category names the
+ * actual reason it is missing. The overall score itself lives in the score
+ * ring next to this breakdown and is not repeated here. The selected filters
+ * already communicate the active population, so the filtered-view
+ * explanation, sample counts, visit counts, evidence levels, uncertainty
+ * intervals, goal status, provenance, reference metadata and the calculation
+ * methodology live behind the info popover — dense evidence stays available
  * without permanent text. Keeps the legacy rating-breakdown/rating-row classes
  * for existing tests.
  */
@@ -187,7 +193,9 @@ export function RatingBreakdown({
     dir.measurementBasis === 'lateral'
       ? (
           <>
-            {dir.relLatP80 !== null ? `${percent.format(dir.relLatP80)} offline` : null}
+            {dir.relLatP80 !== null
+              ? `P80 offline · ${percent.format(dir.relLatP80)} of carry`
+              : null}
             {dir.relLatP80 !== null && dir.score === null ? ' · ' : null}
             {dir.score === null ? withheldReason('directionalControl', dir) : null}
           </>
@@ -196,7 +204,7 @@ export function RatingBreakdown({
         ? <>launch-only view · {withheldReason('directionalControl', dir)}</>
         : withheldReason('directionalControl', dir);
   // Each row shows only the essential measurement (e.g. "141 / 130 m ·
-  // automatic goal", "IQR 36 m", "13% offline", "8% mishits"); goal status,
+  // automatic goal", "IQR 36 m", "P80 offline · 13% of carry", "8% mishits"); goal status,
   // calibration overlap, equipment provenance, post-decision attainment,
   // relative-spread bases and sample sizes stay in the contextual help.
   const rows: { label: string; score: number | null; sub: ReactNode }[] = [
@@ -264,6 +272,9 @@ export function RatingBreakdown({
             )}
             <p>
               Weakest category evidence: {EVIDENCE_LABEL[weakest ?? 'none'] ?? weakest}.{' '}
+              {weakest === 'early' && (
+                <>An early estimate rests on a small sample — treat it as indicative, not validated. </>
+              )}
               Ratings use the fixed {BASES[RATING_BASIS].label} rating basis ({RATINGS_VERSION}) —
               changing the display basis never changes them.
             </p>
@@ -283,14 +294,38 @@ export function RatingBreakdown({
               {rel.sensitivity && rel.sensitivity.allUnassessedMishit !== rel.sensitivity.allUnassessedClean && <> · if unassessed were mishits: down to {scoreText(rel.sensitivity.allUnassessedMishit)}</>}
               {withheldDetail('reliability', rel) && <> · withheld: {withheldDetail('reliability', rel)}</>}
             </p>
+            <p>
+              How this rating is calculated: designed performance index ({RATINGS_VERSION}), not a
+              validated skill measure. Weights: distance {RATING_WEIGHTS.distancePotential * 100}%,
+              consistency {RATING_WEIGHTS.consistency * 100}%, direction{' '}
+              {RATING_WEIGHTS.directionalControl * 100}%, reliability{' '}
+              {RATING_WEIGHTS.reliability * 100}%. Distance = min(100, 100 × P80 ÷ reference);
+              consistency uses a logarithmic curve with provisional role-based anchors, direction
+              uses provisional role-based anchors on relative spread; reliability = 100 × (1 −
+              mishit share). Computed on the fixed {RATING_BASIS} rating basis — changing the
+              display basis never changes ratings or classification. Range-ball and premium
+              measurements are never pooled. Anchors are provisional product constants, not
+              population benchmarks. Sample sufficiency is shown as evidence strength, not
+              statistical validation.
+              {filtered && (
+                <>
+                  {' '}The filtered composite shown in the ring is a display-only diagnostic over
+                  the selected shots — it is never stored and never used for goals, historical
+                  progress or practice recommendations; those always use the canonical overall
+                  rating.
+                </>
+              )}
+            </p>
           </HelpPopover>
         </span>
-        <p className="rating-overall" data-band={scoreBand(shown.composite.value)}>
-          Overall <strong>{scoreText(shown.composite.value)}</strong>
-          {shown.composite.provisional && (
-            <span className="pill"> provisional · {shown.composite.coverage}/4 categories</span>
-          )}
-        </p>
+        {/* The overall score itself is shown in the score ring beside this
+            breakdown, so it is not duplicated here; the provisional pill stays
+            as the visible coverage indicator. */}
+        {shown.composite.provisional && (
+          <p className="rating-overall" data-band={scoreBand(shown.composite.value)}>
+            <span className="pill">provisional · {shown.composite.coverage}/4 categories</span>
+          </p>
+        )}
       </div>
       {rows.map((row) => (
         <ScoreBar
@@ -312,31 +347,13 @@ export function RatingBreakdown({
           }
         />
       ))}
+      {/* The early-estimate disclaimer text lives in the info popover above;
+          the badge stays as the permanent visual uncertainty indicator. */}
       {weakest === 'early' && (
         <p className="context">
-          <Badge early>early estimate</Badge> small sample — treat as indicative, not validated.
+          <Badge early>early estimate</Badge>
         </p>
       )}
-      <Disclosure summary="How this rating is calculated">
-        <p className="context">
-          Designed performance index ({RATINGS_VERSION}), not a validated skill measure. Weights:
-          distance {RATING_WEIGHTS.distancePotential * 100}%, consistency{' '}
-          {RATING_WEIGHTS.consistency * 100}%, direction {RATING_WEIGHTS.directionalControl * 100}%,
-          reliability {RATING_WEIGHTS.reliability * 100}%. Distance = min(100, 100 × P80 ÷ reference);
-          consistency uses a logarithmic curve with provisional role-based anchors, direction uses provisional role-based anchors on relative spread; reliability =
-          100 × (1 − mishit share). Computed on the fixed {RATING_BASIS} rating basis — changing the
-          display basis never changes ratings or classification. Range-ball and premium measurements
-          are never pooled. Anchors are provisional product constants, not population benchmarks.
-          Sample sufficiency is shown as evidence strength, not statistical validation.
-          {filtered && (
-            <>
-              {' '}The filtered composite above is a display-only diagnostic over the selected shots —
-              it is never stored and never used for goals, historical progress or practice
-              recommendations; those always use the canonical overall rating.
-            </>
-          )}
-        </p>
-      </Disclosure>
     </div>
   );
 }

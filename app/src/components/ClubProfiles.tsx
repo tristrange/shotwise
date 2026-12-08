@@ -742,7 +742,9 @@ export function ClubProfileCard({
             stroke={6}
             label={
               compositeValue === null
-                ? `${club}: no rating yet`
+                ? filtered
+                  ? `${club}: no filtered-view rating in this view; overall rating ${canonicalText} of 100`
+                  : `${club}: no rating yet`
                 : filtered
                   ? `${club} filtered-view rating ${Math.round(compositeValue)} of 100; overall rating ${canonicalText} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`
                   : `${club} overall rating ${Math.round(compositeValue)} of 100${composite?.provisional ? `, provisional, ${composite.coverage} of 4 categories` : ''}${weakest === 'early' ? ', early estimate' : ''}`

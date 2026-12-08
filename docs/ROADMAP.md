@@ -12,7 +12,7 @@ Shotwise is a golf practice analytics application built around shot-level Inrang
 | Status | Work |
 | --- | --- |
 | Delivered | CSV import, history, review, equipment, backups, comparisons, practice insights, the mobile-first PWA and desktop navigation, category ratings, and versioned personal carry goals through ADR-0008. |
-| Release baseline | Close the chronology, evidence and ledger issues in the [stabilization review](release-baseline.md). Verify the hosted owner smoke checks before calling the release stable. |
+| Release baseline | **v1.0.0** — the chronology, evidence and ledger issues in the [stabilization review](release-baseline.md) are closed, the final correctness/presentation fixes and [release notes](releases/v1.0.0.md) are in the release PR. Remaining gate before tagging `v1.0.0`: owner review of the release PR, hosted migration confirmation (incl. `20261205162126_validate_goal_transitions.sql`) and the authenticated smoke checks. |
 | Next | Use Shotwise for regular practice and collect fresh sessions. Observe whether imports, goal history and existing insights hold up in day-to-day use. |
 | Proposed after real usage | [Practice Intelligence](practice-intelligence.md) adds compact, deterministic objectives and evaluates comparable follow-up visits. |
 | Deferred | Immutable bag-fit input provenance, lifecycle policy changes and external population benchmarks. The accepted scoring and design decisions remain the baseline. |
