@@ -1,0 +1,420 @@
+.caddie-shell {
+  --map-ground: #e8eee1;
+  --map-turf: #d7e5cd;
+  --map-grid: #a4b49b;
+  --map-text: #536653;
+  --map-green: #91be84;
+  --map-green-edge: #387753;
+  --map-bunker: #ead7a6;
+  --map-bunker-edge: #8d692c;
+  --map-water: #b6d2dd;
+  --map-water-edge: #2d6682;
+  --map-other: #44524b;
+  --map-pin: #173d31;
+  --map-ball: #fff;
+  --point-edge: #fcfff8;
+  min-height: 100dvh;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme='dark'] .caddie-shell {
+  --map-ground: #232e27;
+  --map-turf: #2e4033;
+  --map-grid: #5a705e;
+  --map-text: #b1c3ad;
+  --map-green: #365b40;
+  --map-green-edge: #9dc58c;
+  --map-bunker: #5e4d32;
+  --map-bunker-edge: #ebc287;
+  --map-water: #294d60;
+  --map-water-edge: #a1cce0;
+  --map-other: #d1d8d1;
+  --map-pin: #f1f8ed;
+  --map-ball: #eaf5e7;
+  --point-edge: #23342b;
+}
+
+.caddie-header {
+  min-height: 62px;
+  padding: 0 max(var(--space-4), env(safe-area-inset-left));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.caddie-brand {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-family: var(--font-brand);
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+.caddie-brand-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 13%, var(--surface));
+  border-radius: var(--radius-s);
+}
+
+.caddie-header a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  text-decoration: none;
+}
+
+.caddie-header a:hover {
+  color: var(--brand);
+}
+
+.caddie-main {
+  width: min(100%, 1120px);
+  margin-inline: auto;
+  padding: var(--space-6) max(var(--space-4), env(safe-area-inset-right))
+    max(var(--space-6), env(safe-area-inset-bottom))
+    max(var(--space-4), env(safe-area-inset-left));
+}
+
+.caddie-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.caddie-heading h1 {
+  margin-bottom: 2px;
+  font-size: clamp(28px, 3.5vw, 42px);
+  letter-spacing: -0.04em;
+}
+
+.caddie-heading p,
+.map-header p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-3);
+}
+
+.caddie-workspace,
+.caddie-controls {
+  display: grid;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.caddie-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+
+.caddie-card h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.map-header {
+  min-height: 66px;
+  padding: var(--space-3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.map-header .ds-button[aria-pressed='true'] {
+  background: var(--surface-2);
+}
+
+.landing-map {
+  display: block;
+  width: 100%;
+  height: 335px;
+  background: var(--map-ground);
+  border-block: 1px solid var(--border);
+}
+
+.map-turf {
+  fill: var(--map-turf);
+}
+.map-grid line {
+  stroke: var(--map-grid);
+  stroke-width: 0.4;
+  stroke-dasharray: 1 1.5;
+}
+.map-grid text,
+.map-ball-label {
+  fill: var(--map-text);
+  font-size: 4.5px;
+  font-weight: 600;
+}
+
+.map-green {
+  fill: var(--map-green);
+  stroke: var(--map-green-edge);
+  stroke-width: 0.65;
+}
+.map-bunker {
+  fill: var(--map-bunker);
+  stroke: var(--map-bunker-edge);
+  stroke-width: 0.65;
+}
+.sand-grain {
+  fill: var(--map-bunker-edge);
+  opacity: 0.52;
+}
+.map-water {
+  fill: var(--map-water);
+  stroke: var(--map-water-edge);
+  stroke-width: 0.65;
+}
+.water-line {
+  fill: none;
+  stroke: var(--map-water-edge);
+  stroke-width: 0.5;
+  opacity: 0.4;
+}
+.map-aim {
+  stroke: var(--map-pin);
+  stroke-width: 0.75;
+  stroke-dasharray: 2.4 2.4;
+  opacity: 0.8;
+}
+.map-shot {
+  fill: var(--outcome-ink);
+  stroke: var(--point-edge);
+  stroke-width: 0.38;
+}
+.map-crosshair,
+.map-pin,
+.map-ball {
+  stroke: var(--map-pin);
+  stroke-width: 0.75;
+}
+.map-crosshair {
+  fill: none;
+}
+.map-crosshair circle {
+  stroke: var(--point-edge);
+  stroke-width: 1.15;
+}
+.map-pin {
+  fill: var(--map-pin);
+}
+.map-ball {
+  fill: var(--map-ball);
+}
+
+.outcome-green {
+  --outcome-ink: var(--pos-text);
+}
+.outcome-bunker {
+  --outcome-ink: var(--map-bunker-edge);
+}
+.outcome-water {
+  --outcome-ink: var(--map-water-edge);
+}
+.outcome-other {
+  --outcome-ink: var(--map-other);
+}
+.landing-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.landing-total {
+  padding: var(--space-3) var(--space-2);
+  min-width: 0;
+}
+.landing-total + .landing-total {
+  border-left: 1px solid var(--border);
+}
+.landing-total span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+  color: var(--text-2);
+}
+.landing-total i {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: var(--outcome-ink);
+}
+.landing-total strong {
+  display: block;
+  font-size: clamp(20px, 5vw, 27px);
+  letter-spacing: -0.04em;
+}
+
+.control-card {
+  padding: var(--space-4);
+}
+.control-card h2 {
+  margin-bottom: var(--space-3);
+}
+
+.caddie-shell .ds-field {
+  min-width: 0;
+}
+.caddie-shell .ds-field-label {
+  font-size: var(--text-sm);
+}
+.caddie-shell .ds-select select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+}
+.caddie-shell .ds-slider-row {
+  width: 100%;
+}
+.caddie-shell .ds-slider input[type='range'] {
+  min-width: 0;
+  height: 44px;
+}
+.control-card > .ds-slider {
+  margin-top: var(--space-4);
+}
+
+.aim-control {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.aim-control .ds-icon-button {
+  border-color: var(--border);
+  border-radius: var(--radius-m);
+}
+
+.caddie-details {
+  margin-top: var(--space-2);
+}
+.caddie-details summary {
+  width: 100%;
+  min-height: 44px;
+}
+.caddie-details .ds-select {
+  margin-bottom: var(--space-3);
+}
+.control-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.caddie-comparison {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--text-sm);
+}
+
+.caddie-comparison thead th {
+  color: var(--text-3);
+  font-weight: 500;
+  font-size: var(--text-xs);
+}
+.caddie-comparison :is(th, td) {
+  text-align: right;
+  padding: 0 4px;
+  white-space: nowrap;
+}
+.caddie-comparison th:first-child {
+  text-align: left;
+}
+.caddie-comparison tbody tr > * {
+  border-bottom: 1px solid var(--border);
+}
+.caddie-comparison tbody th {
+  padding: 0;
+}
+.caddie-comparison tr.is-selected {
+  background: color-mix(in srgb, var(--brand) 11%, var(--surface));
+}
+.caddie-comparison tr.is-selected td {
+  font-weight: 600;
+}
+.caddie-comparison button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.search-controls {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  align-items: end;
+}
+.ds-button.search-button {
+  border-color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 12%, var(--surface));
+}
+.ds-button.search-button:hover {
+  background: color-mix(in srgb, var(--brand) 23%, var(--surface));
+}
+.search-status {
+  margin: 2px 0 0;
+  min-height: 22px;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+.methodology {
+  max-width: 650px;
+  margin-top: var(--space-4);
+}
+.methodology p {
+  margin-bottom: var(--space-2);
+}
+
+@media (min-width: 450px) {
+  .search-controls {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .landing-total {
+    padding-inline: var(--space-4);
+  }
+}
+
+@media (min-width: 800px) {
+  .caddie-header {
+    padding-inline: max(var(--space-6), calc((100% - 1088px) / 2));
+  }
+  .caddie-main {
+    padding-top: var(--space-7);
+  }
+  .caddie-workspace {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+  .map-header {
+    padding-inline: var(--space-4);
+  }
+  .landing-map {
+    height: 510px;
+  }
+}
