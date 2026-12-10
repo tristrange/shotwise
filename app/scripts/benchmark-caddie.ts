@@ -147,7 +147,7 @@ for (const { engine, device, label } of [
               Math.max(0, Math.round(line.total - 150)),
             ),
             centre: view.greenAnchor,
-            surfaces: mapped.surfaces,
+            surfaces: view.surfaces ?? mapped.surfaces,
           },
         });
       }

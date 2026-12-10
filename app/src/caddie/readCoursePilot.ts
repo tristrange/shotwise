@@ -3,6 +3,7 @@ import {
   parseCourseGeometryText,
   type CourseGeometry,
 } from '../domain/caddie/course';
+import type { MappedSurface } from '../domain/caddie/approach';
 import { containsSurface, type Point } from '../domain/caddie/geometry';
 import type { CourseMapContext, CoursePilot, HolePilot } from './coursePilot';
 
@@ -14,6 +15,28 @@ function ringCentre(ring: readonly Point[]) {
     { x: 0, y: 0 },
   );
   return { x: centre.x / ring.length, y: centre.y / ring.length };
+}
+
+/** Surfaces with only `targetGreenId` counted as a successful green. Other
+ * holes' target greens render and classify as other-green, so a neighbouring
+ * hole's green can never inflate the selected hole's Green frequency. */
+function surfacesFor(
+  course: CourseGeometry,
+  targetGreenId: string | undefined,
+): MappedSurface[] {
+  return course.features.flatMap(({ id, role, geometry, verification }) => {
+    if (geometry.kind !== 'polygon' || role === 'route') return [];
+    const kind =
+      role === 'other' ||
+      (role === 'out-of-bounds' && verification !== 'verified')
+        ? 'unknown'
+        : role === 'tee'
+          ? 'fairway'
+          : role === 'green' && id !== targetGreenId
+            ? 'other-green'
+            : role;
+    return [{ id, kind, polygons: geometry.polygon }];
+  });
 }
 
 function holeView(
@@ -49,15 +72,16 @@ function holeView(
     },
   );
 
-  return { label, route: route.line, tees, greenAnchor };
+  return {
+    label,
+    route: route.line,
+    tees,
+    greenAnchor,
+    surfaces: surfacesFor(course, targetGreen.id),
+  };
 }
 
 export function coursePilot(course: CourseGeometry): CoursePilot {
-  const targetGreenIds = new Set(
-    course.associations
-      .filter(({ role }) => role === 'target-green')
-      .map(({ feature }) => feature),
-  );
   const holes: HolePilot[] = course.holes.map((hole) => {
     const label = `${course.name} · ${hole.id}`;
     if (hole.status === 'unmapped')
@@ -79,21 +103,9 @@ export function coursePilot(course: CourseGeometry): CoursePilot {
     id: course.id,
     name: course.name,
     holes,
-    surfaces: course.features.flatMap(
-      ({ id, role, geometry, verification }) => {
-        if (geometry.kind !== 'polygon' || role === 'route') return [];
-        const kind =
-          role === 'other' ||
-          (role === 'out-of-bounds' && verification !== 'verified')
-            ? 'unknown'
-            : role === 'tee'
-              ? 'fairway'
-              : role === 'green' && !targetGreenIds.has(id)
-                ? 'other-green'
-                : role;
-        return [{ id, kind, polygons: geometry.polygon }];
-      },
-    ),
+    // Context surfaces for views without a selected mapped hole: no green
+    // counts as successful there.
+    surfaces: surfacesFor(course, undefined),
     attribution: course.source.attribution,
     attributionUrl: course.source.attributionUrl ?? course.source.url,
     license: course.source.license.id,

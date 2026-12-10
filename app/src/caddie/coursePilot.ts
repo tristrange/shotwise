@@ -5,6 +5,9 @@ export type CourseMapContext = {
   route?: readonly Point[];
   tees?: readonly Point[];
   greenAnchor?: Point;
+  /** Evaluation and render surfaces for this hole: only its target green
+   * counts as a successful green. */
+  surfaces?: readonly MappedSurface[];
 };
 export type HoleStatus = 'mapped' | 'unmapped';
 export type HolePilot = {

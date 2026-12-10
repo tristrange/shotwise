@@ -224,15 +224,18 @@ export default function CaddieLab() {
           ? {
               player: coursePosition.player,
               centre: coursePosition.target,
-              surfaces: pilot.surfaces,
+              surfaces: activeHoleView.surfaces ?? pilot.surfaces,
             }
           : undefined
         : virtualHole,
     [pilot, activeHoleView, coursePosition, virtualHole],
   );
   const surfaces = useMemo(
-    () => (pilot ? pilot.surfaces : virtualSurfaces(virtualHole)),
-    [pilot, virtualHole],
+    () =>
+      pilot
+        ? (activeHoleView?.surfaces ?? pilot.surfaces)
+        : virtualSurfaces(virtualHole),
+    [pilot, activeHoleView, virtualHole],
   );
   const aim = useMemo(
     () => (hole ? aimAtOffset(hole, offset) : undefined),
@@ -252,7 +255,7 @@ export default function CaddieLab() {
     [search, preference],
   );
   const outcomes = pilot
-    ? pilot.surfaces.some(({ kind }) => kind === 'out-of-bounds')
+    ? surfaces.some(({ kind }) => kind === 'out-of-bounds')
       ? ([...mappedOutcomes, 'out-of-bounds'] as const)
       : mappedOutcomes
     : virtualOutcomes;
@@ -391,11 +394,14 @@ export default function CaddieLab() {
         ? `Hole ${entry.number ?? entry.id}${entry.par ? ` · par ${entry.par}` : ''}`
         : `Hole ${entry.number ?? entry.id} — unmapped in extract`,
   }));
-  const unmappedNotice = pilot
-    ? pilot.holes.every((entry) => entry.status !== 'mapped')
+  const selectedHole = pilot?.holes.find((entry) => entry.id === holeId);
+  const unmappedNotice = !pilot
+    ? ''
+    : pilot.holes.every((entry) => entry.status !== 'mapped')
       ? `${pilot.name}: all ${pilot.holes.length} declared holes are unmapped in this extract (no route, tee or green). Geometry is unknown, not fabricated — strategy comparison needs a mapped hole.`
-      : `Hole ${holeId} is unmapped in this extract; select a mapped hole to run the strategy comparison.`
-    : '';
+      : selectedHole && selectedHole.status !== 'mapped'
+        ? `Hole ${selectedHole.number ?? selectedHole.id} is unmapped in this extract; select a mapped hole to run the strategy comparison.`
+        : '';
 
   return (
     <div className="caddie-shell">
