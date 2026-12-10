@@ -1608,3 +1608,24 @@ are recorded in `docs/adr/0007-realworld-owner-decisions.md`; headline results:
 No scoring formulas, classification rules, database records or UI were changed; the ADR-0007
 implementation items (suspect-evidence handling, monotonic goal constraint, wedge exclusion,
 directional recalibration) are gated on explicit owner approval.
+
+# 14. Caddie lab and pre-round strategy
+
+| Phase | Current work | Gate for the next slice |
+| --- | --- | --- |
+| C0 · Measurement readiness | Vendor definitions checked and owner CSVs audited locally. [Measurement report](caddie-measurements.md). | Verify the landing endpoint and axes, ball and flat basis, aim protocol, equipment and confirmed intent. Gather independent practice dates and holdouts. |
+| C1 · Prediction engine | Deterministic, visit-balanced empirical landing model, fixed-seed paired sampler and review-aware dataset adapter. [ADR-0009](adr/0009-caddie-prediction-and-geometry.md). | Approve the real-data eligibility and uncertainty policy after chronological validation and missingness review. |
+| C2 · Virtual approach | Interactive dev-only synthetic geometry with landing markers and club comparison. [Desktop](caddie/shots/caddie-desktop.png) and [phone](caddie/shots/caddie-mobile.png) screenshots. | Owner reviews the workflow and frequencies before exposing an experimental entry in the app. |
+| C3 · Course pilot | Six Copenhagen-area course outlines audited and one local Furesø F4 map rendered from OSM. [Mapping report](caddie-mapping.md). | Select a verified course, confirm hazards and hole membership, preserve ODbL attribution and separate geometry licensing, then decide whether to publish a curated offline course bundle. |
+| C4 · Strategy search | Exact club × aim grid over fixed landing points, with interpretable green, water and distance objectives. [Methods](caddie-methodology.md). | Measure ranking stability on held-out visits. Add cost controls only with disclosed meaning and sensitivity. Require on-course transition evidence before expected strokes. |
+| C5 · Future course context | Deferred GPS location and permissions, live course selection, wind, elevation and plays-like distances, lie, rollout, offline course files and multi-shot planning. | Validate each added measurement and transfer assumption. Competition features require a separate rules review with the applicable Committee conditions. |
+
+See the [verification results and remaining limits](caddie-verification.md).
+
+## Shared infrastructure with Practice Intelligence
+
+Use the paired landing population, evidence counts, date-respecting evaluation and scenario evaluator for later [Practice Intelligence](practice-intelligence.md) follow-ups. A recurring landing problem can be linked to the comparable visits that produced it. Compare a shorter club on the same scenario and aim, or compare recent and all-time visits using the same basis and physical club. To explore carry or lateral consistency, alter the specified axis around an explicit centre while holding shot membership and the other axis fixed. Include tail sensitivity and report simulated landing changes across scenarios. A synthetic change is a counterfactual, with no causal training claim. The first Practice Intelligence slice can continue with the already proposed carry spread and curve measures while landing evidence is pending.
+
+## Rules and future on-course use
+
+The lab is for practice and pre-round planning. R&A Rule 4.3a allows obtaining distance or directional information in general, subject to the applicable Model Local Rule G-5. The rule prohibits measuring elevation changes and using a device to interpret distance or direction into a recommended club or line based on the ball's location during a round. Forecast weather and information gathered before the round can be used within Rule 4.3's conditions. On-site wind measurement and live recommendations require separate treatment. Check the current Rules, clarifications and event Local Rules before designing any competition mode. [R&A Rule 4](https://www.randa.org/rog/the-rules-of-golf/rule-4), [Model Local Rules](https://www.randa.org/rog/committee-procedures/8).

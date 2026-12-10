@@ -106,3 +106,7 @@ The Pages build runs `npm run build -- --base=/shotwise/` in `app/` and uploads 
 Free hosted projects can pause when inactive. Keep exported backups; a free tier is not a recovery plan. Never deploy test users, personal CSV files, service-role keys or local service credentials.
 
 See the [design system](docs/DESIGN_SYSTEM.md), [roadmap and completion history](docs/ROADMAP.md), and [database guide](docs/database.md) for implementation details and current limitations.
+
+## Caddie Lab
+
+Run `npm run dev` from `app/` and open `/caddie.html` on the printed local URL. Set the virtual green, hazards, ball position and aim, then compare first-landing frequencies or search the demo bag by objective. The lab uses synthetic shots and is served only by the development entry. See the [Caddie roadmap](docs/ROADMAP.md#14-caddie-lab-and-pre-round-strategy) and [measurement report](docs/caddie-measurements.md).
