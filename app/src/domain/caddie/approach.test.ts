@@ -48,6 +48,7 @@ function model(
       used: 30,
       qualifyingVisits: 3,
       usedMishits: 0,
+      usedUncertainContact: 0,
     },
   };
 }
@@ -120,6 +121,32 @@ describe('virtual approach', () => {
     expect(() =>
       evaluateApproach(hole, origin, model('7i', [landing(100, 0)])),
     ).toThrow(RangeError);
+  });
+
+  it('withholds a strategy when there are no clubs or no aims', () => {
+    const objective = { kind: 'green' } as const;
+    const models = [model('7i', [landing(100, 0)])];
+    expect(optimizeApproach({ hole, models, aims: [], objective })).toBeNull();
+    expect(
+      optimizeApproach({ hole, models: [], aims: [hole.centre], objective }),
+    ).toBeNull();
+  });
+
+  it('minimizes mean remaining distance and resolves exact ties by club ID', () => {
+    const long = model('7i', [landing(106, 0)]);
+    const near = model('8i', [landing(104, 0)]);
+    const tied = { ...near, clubId: '9i' };
+    const search = {
+      hole,
+      aims: [hole.centre],
+      objective: { kind: 'distance' },
+    } as const;
+    expect(
+      optimizeApproach({ ...search, models: [long, tied, near] }),
+    ).toMatchObject({ clubId: '8i', meanDistanceM: 4 });
+    expect(
+      optimizeApproach({ ...search, models: [near, tied, long] }),
+    ).toMatchObject({ clubId: '8i', meanDistanceM: 4 });
   });
 
   it('refuses to rank clubs across incompatible landing bases or protocols', () => {

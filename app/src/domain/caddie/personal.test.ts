@@ -143,4 +143,37 @@ it('uses current physical equipment and authoritative reviews across comparable 
     kind: 'withheld',
     evidence: { paired: 30, qualifyingVisits: 1 },
   });
+
+  const dateWindow = personalLandingModel({
+    data,
+    equipmentId: equipment.id,
+    endpoints: landings,
+    basis: 'range-flat',
+    protocolId: 'aimed-flat-range',
+    from: '2026-10-11',
+    through: '2026-10-12',
+  });
+  expect(dateWindow).toMatchObject({
+    kind: 'withheld',
+    evidence: { paired: 20, qualifyingVisits: 2 },
+  });
+
+  const archived = personalLandingModel({
+    data: {
+      ...data,
+      sessions: sessions.map((session) => ({
+        ...session,
+        archived: session.date === '2026-10-10',
+      })),
+    },
+    equipmentId: equipment.id,
+    endpoints: landings,
+    basis: 'range-flat',
+    protocolId: 'aimed-flat-range',
+    through: '2026-10-12',
+  });
+  expect(archived).toMatchObject({
+    kind: 'withheld',
+    evidence: { paired: 20, qualifyingVisits: 2 },
+  });
 });

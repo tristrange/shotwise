@@ -5,7 +5,8 @@ export type LandingPair = { forwardM: number; rightM: number };
 export type WeightedLanding = LandingPair & { weight: number; visitId: string };
 
 /** Coordinates must describe one first-landing endpoint in the shot's aim frame.
- * Replicate imports share a shot ID. Visits represent independent practice days.
+ * Exact duplicates share a shot ID. Conflicting copies of an ID are invalid.
+ * Visits represent independent practice days.
  * A source adapter must establish endpoint and basis compatibility before
  * setting a basis other than "unverified". The engine has no CSV conversion.
  */
@@ -41,6 +42,7 @@ type LandingEvidence = {
   used: number;
   qualifyingVisits: number;
   usedMishits: number;
+  usedUncertainContact: number;
 };
 
 export type AvailableLandingModel = LandingRequest & {
@@ -54,6 +56,22 @@ export type LandingModel =
       kind: 'withheld';
       evidence: LandingEvidence;
     });
+
+function sameObservation(
+  a: LandingObservation,
+  b: LandingObservation,
+): boolean {
+  return (
+    a.clubId === b.clubId &&
+    a.visitId === b.visitId &&
+    a.basis === b.basis &&
+    a.intent === b.intent &&
+    a.contact === b.contact &&
+    a.excluded === b.excluded &&
+    Object.is(a.forwardM, b.forwardM) &&
+    Object.is(a.rightM, b.rightM)
+  );
+}
 
 export function buildLandingModel(
   observations: readonly LandingObservation[],
@@ -72,17 +90,24 @@ export function buildLandingModel(
     used: 0,
     qualifyingVisits: 0,
     usedMishits: 0,
+    usedUncertainContact: 0,
   };
   const visits = new Map<
     string,
     { pair: LandingPair; contact: LandingObservation['contact'] }[]
   >();
-  const seen = new Set<string>();
+  const seen = new Map<string, LandingObservation>();
   for (const shot of [...observations].sort((a, b) =>
     a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
   )) {
-    if (shot.clubId !== request.clubId || seen.has(shot.id)) continue;
-    seen.add(shot.id);
+    const prior = seen.get(shot.id);
+    if (prior) {
+      if (!sameObservation(prior, shot))
+        throw new RangeError('Conflicting copies of a landing observation');
+      continue;
+    }
+    seen.set(shot.id, shot);
+    if (shot.clubId !== request.clubId) continue;
     evidence.clubRows += 1;
     if (shot.excluded) evidence.excluded += 1;
     else if (shot.intent === 'partial') evidence.partial += 1;
@@ -116,6 +141,7 @@ export function buildLandingModel(
     const weight = 1 / (qualifying.length * visit.length);
     return visit.map(({ pair, contact }) => {
       if (contact === 'mishit') evidence.usedMishits += 1;
+      if (contact === 'uncertain') evidence.usedUncertainContact += 1;
       return { ...pair, weight, visitId };
     });
   });

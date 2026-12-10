@@ -19,6 +19,8 @@ npx tsx scripts/benchmark-caddie.ts
 - **Private evidence.** The current parser and resolver read 757 shots across seven exports and generated only aggregate reports. The local proximity diagnostic reproduced the target-row result and withheld projections. No participant records or measured shot values were written to the repo.
 - **Mapping proof.** Six OSM facility outlines were checked against features. The stand-alone Furesø F4 map rendered with scale and attribution and no console errors. [Audit and licensing](caddie-mapping.md).
 
+The engine review follow-up passed 521 unit tests and both focused Caddie browser tests. Typecheck, lint and the GitHub Pages build also passed. The added coverage checks conflicting copies, sparse visits, uncertain contact and strategy search boundaries.
+
 ## Browser computation latency
 
 Measured on Apple M5 in Playwright Chromium 159 and WebKit 27.2 with iPhone 13 viewport and touch settings. Each case warmed up for 10 runs, then measured 40 runs per browser. The comparison evaluates every club at one aim and returns classified markers. The search evaluates 49 aims per club using the same fixed pairs. Stress test club IDs repeat distributions at the same sample size to test workload rather than data coverage. Outputs were consumed and checksums agreed across engines.

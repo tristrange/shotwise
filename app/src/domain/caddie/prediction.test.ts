@@ -38,6 +38,50 @@ const sample = [
 const request = { clubId: 'current-7i', basis: 'synthetic' } as const;
 
 describe('landing population', () => {
+  it('rejects conflicting copies of a shot in either order', () => {
+    const original = shot({ id: 'replicate' });
+    const conflict = { ...original, forwardM: 200 };
+    for (const copies of [
+      [original, conflict],
+      [conflict, original],
+    ]) {
+      expect(() => buildLandingModel([...sample, ...copies], request)).toThrow(
+        RangeError,
+      );
+    }
+  });
+
+  it('counts exact duplicates once and reports uncertain contact without dropping it', () => {
+    const original = shot({ id: 'replicate', contact: 'uncertain' });
+    expect(
+      buildLandingModel([...sample, original, { ...original }], request),
+    ).toMatchObject({
+      kind: 'available',
+      evidence: { paired: 31, used: 31, usedUncertainContact: 1 },
+    });
+  });
+
+  it('requires 30 pairs from qualifying dates and assigns no mass to a sparse visit', () => {
+    const sparse = Array.from({ length: 4 }, (_, i) =>
+      shot({ id: `d${i}`, visitId: 'sparse' }),
+    );
+    const below = sample.filter(({ id }) => id !== 'a0');
+    expect(buildLandingModel([...below, ...sparse], request)).toMatchObject({
+      kind: 'withheld',
+      evidence: { paired: 33, used: 29, pairedVisits: 4, qualifyingVisits: 3 },
+    });
+    const result = buildLandingModel([...sample, ...sparse], request);
+    expect(result).toMatchObject({
+      kind: 'available',
+      evidence: { paired: 34, used: 30, pairedVisits: 4, qualifyingVisits: 3 },
+    });
+    if (result.kind !== 'available')
+      throw new Error('Expected available model');
+    expect(result.landings.some(({ visitId }) => visitId === 'sparse')).toBe(
+      false,
+    );
+  });
+
   it('gives visits equal mass and retains the short, wide mishit cluster', () => {
     const model = buildLandingModel(sample, request);
     expect(model.kind).toBe('available');
