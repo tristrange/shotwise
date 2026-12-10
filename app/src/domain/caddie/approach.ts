@@ -158,13 +158,22 @@ function rank(
       break;
     case 'weighted': {
       const c = objective.costs;
+      // Virtual callers have no unknown or OB outcome. Mapped searches
+      // require deliberate costs when either of those outcomes is possible.
+      if (
+        (f.unknown > 0 && c.unknown === undefined) ||
+        (f['out-of-bounds'] > 0 && c['out-of-bounds'] === undefined)
+      )
+        throw new RangeError(
+          'Set explicit costs for unknown and out-of-bounds landings',
+        );
       score =
         f.green * c.green +
         f.bunker * c.bunker +
         f.water * c.water +
         f.other * c.other +
-        f.unknown * (c.unknown ?? c.other) +
-        f['out-of-bounds'] * (c['out-of-bounds'] ?? c.water);
+        f.unknown * (c.unknown ?? 0) +
+        f['out-of-bounds'] * (c['out-of-bounds'] ?? 0);
       break;
     }
   }

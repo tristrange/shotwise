@@ -16,8 +16,9 @@ import {
 
 const hole = makeApproach(DEFAULT_SCENARIO);
 const models = demoModels();
-const [base] = prepareCandidateEvaluation(hole, models)([hole.centre]);
-if (!base) throw new Error('Expected a demo action');
+const [demoAction] = prepareCandidateEvaluation(hole, models)([hole.centre]);
+if (!demoAction) throw new Error('Expected a demo action');
+const base = demoAction;
 
 function candidate(
   clubId: string,

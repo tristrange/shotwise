@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { containsSurface, surfacePath, type MultiPolygon } from './geometry';
+import {
+  containsSurface,
+  surfacePath,
+  validateSurface,
+  type MultiPolygon,
+} from './geometry';
 
 const box = (west: number, south: number, east: number, north: number) => [
   { x: west, y: south },
@@ -39,5 +44,28 @@ describe('mapped surfaces', () => {
         y: 1,
       }),
     ).toThrow(RangeError);
+  });
+
+  it('rejects self-crossings, exterior holes and nested holes in imported surfaces', () => {
+    const crossed = [
+      { x: 0, y: 0 },
+      { x: 8, y: 6 },
+      { x: 0, y: 9 },
+      { x: 8, y: 0 },
+    ];
+    expect(() => validateSurface([{ outer: crossed, holes: [] }])).toThrow(
+      RangeError,
+    );
+    expect(() =>
+      validateSurface([
+        { outer: box(0, 0, 10, 10), holes: [box(8, 8, 12, 12)] },
+      ]),
+    ).toThrow(RangeError);
+    expect(() =>
+      validateSurface([
+        { outer: box(0, 0, 10, 10), holes: [box(2, 2, 8, 8), box(3, 3, 4, 4)] },
+      ]),
+    ).toThrow(RangeError);
+    expect(() => validateSurface(shape)).not.toThrow();
   });
 });

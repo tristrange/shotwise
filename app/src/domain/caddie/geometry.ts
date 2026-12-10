@@ -96,3 +96,88 @@ export function surfacePath(surface: MultiPolygon) {
     )
     .join(' ');
 }
+
+function samePoint(a: Point, b: Point) {
+  return a.x === b.x && a.y === b.y;
+}
+
+function segments(ring: readonly Point[]) {
+  const first = ring[0];
+  const last = ring.at(-1);
+  const vertices =
+    first && last && samePoint(first, last) ? ring.slice(0, -1) : ring;
+  return vertices.flatMap((a, i) => {
+    const b = vertices[(i + 1) % vertices.length];
+    return b ? [{ a, b }] : [];
+  });
+}
+
+function intersect(
+  { a, b }: { a: Point; b: Point },
+  { a: c, b: d }: { a: Point; b: Point },
+) {
+  if (
+    Math.max(a.x, b.x) < Math.min(c.x, d.x) ||
+    Math.max(c.x, d.x) < Math.min(a.x, b.x) ||
+    Math.max(a.y, b.y) < Math.min(c.y, d.y) ||
+    Math.max(c.y, d.y) < Math.min(a.y, b.y)
+  )
+    return false;
+  const side = (a: Point, b: Point, c: Point) =>
+    Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  return (
+    side(a, b, c) * side(a, b, d) <= 0 && side(c, d, a) * side(c, d, b) <= 0
+  );
+}
+
+/** Validate untrusted course topology once, before using it in the planner. */
+export function validateSurface(surface: MultiPolygon) {
+  if (!surface.length) throw new RangeError('Surface has no polygons');
+  prepareSurface(surface);
+  for (const { outer, holes } of surface) {
+    const edges = [outer, ...holes].map(segments);
+    for (const ring of edges) {
+      if (ring.length > 1024)
+        throw new RangeError('Course polygon ring exceeds 1,024 vertices');
+      for (const [i, edge] of ring.entries()) {
+        if (
+          samePoint(edge.a, edge.b) ||
+          ring.some(
+            (other, j) =>
+              j > i + 1 &&
+              !(i === 0 && j === ring.length - 1) &&
+              intersect(edge, other),
+          )
+        )
+          throw new RangeError(
+            'Polygon ring has a duplicate vertex or intersects itself',
+          );
+      }
+    }
+
+    for (const [i, hole] of holes.entries()) {
+      const first = hole[0];
+      if (
+        !first ||
+        ringLocation(outer, first) !== 'inside' ||
+        holes
+          .slice(0, i)
+          .some(
+            (other) =>
+              containsPoint(other, first) ||
+              other.some((point) => containsPoint(hole, point)),
+          ) ||
+        edges
+          .slice(0, i + 1)
+          .some((other) =>
+            edges[i + 1]?.some((edge) =>
+              other.some((part) => intersect(edge, part)),
+            ),
+          )
+      )
+        throw new RangeError(
+          'Polygon holes must lie wholly inside the shell and be disjoint',
+        );
+    }
+  }
+}
