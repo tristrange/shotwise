@@ -170,6 +170,12 @@
   stroke: var(--map-green-edge);
   stroke-width: 0.65;
 }
+.map-other-green {
+  fill: var(--map-turf);
+  stroke: var(--map-green-edge);
+  stroke-width: 0.65;
+  stroke-dasharray: 2 2;
+}
 .map-bunker {
   fill: var(--map-bunker);
   stroke: var(--map-bunker-edge);

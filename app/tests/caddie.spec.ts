@@ -118,6 +118,7 @@ test('maps a local course and uses the same surfaces for rendering and outcomes'
   await expect(
     zoom.locator('[data-surface="green"] path').first(),
   ).toHaveAttribute('fill-rule', 'evenodd');
+  await expect(zoom.locator('[data-surface="other-green"]')).toHaveCount(1);
   await expect(zoom.locator('[data-outcome]')).toHaveCount(96);
   const surfaceMismatches = await zoom.evaluate((svg) => {
     const surfaces = Array.from(
@@ -140,6 +141,7 @@ test('maps a local course and uses the same surfaces for rendering and outcomes'
         ),
       );
       const fairway = kinds.delete('fairway');
+      if (kinds.delete('other-green')) kinds.add('other');
       const outcome =
         kinds.size > 1
           ? 'unknown'

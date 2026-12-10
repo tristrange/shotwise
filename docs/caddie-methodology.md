@@ -38,7 +38,7 @@ For real evidence, compare 10 pairs from one date, 20 from two and 30 from at le
 
 ### Risk preference in the pilot
 
-The candidate record retains club, aim, direction, outcome frequencies, mean distance to the chosen target, evidence counts and source basis. It measures first landing. Mapped severe frequency is the sum of water and verified out-of-bounds surfaces where such surfaces are available. Water describes mapped water geometry and gives no penalty ruling. The F4 bundle has unknown OB. Missing map coverage and conflicting primary surfaces are shown as unknown. A mapped fairway can contribute to Other. It provides limited evidence about the surface at that location.
+The candidate record retains club, aim, direction, outcome frequencies, mean distance to the chosen target, evidence counts and source basis. It measures first landing. Mapped severe frequency is the sum of water and verified out-of-bounds surfaces where such surfaces are available. Water describes mapped water geometry and gives no penalty ruling. The F4 bundle has unknown OB. Missing map coverage and conflicting primary surfaces are shown as unknown. Green frequency counts only the selected hole’s target green. Mapped fairway and neighbouring greens can contribute to Other.
 
 - A unitless **weighted utility** can express many trade-offs but requires choosing relative penalties and can change the ranking when units or weights change.
 - A pure **lexicographic** water-first order can choose a much wider or shorter action for one fewer observed severe landing.

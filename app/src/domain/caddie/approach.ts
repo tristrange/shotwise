@@ -17,7 +17,14 @@ export type VirtualApproach = Position & {
 };
 export type MappedSurface = {
   id: string;
-  kind: 'green' | 'bunker' | 'water' | 'fairway' | 'unknown' | 'out-of-bounds';
+  kind:
+    | 'green'
+    | 'other-green'
+    | 'bunker'
+    | 'water'
+    | 'fairway'
+    | 'unknown'
+    | 'out-of-bounds';
   polygons: MultiPolygon;
 };
 export type MappedApproach = Position & { surfaces: readonly MappedSurface[] };
@@ -49,11 +56,11 @@ function prepareClassifier(hole: Approach): (point: Point) => Outcome {
         if (!contains(point)) continue;
         if (kind === 'fairway') {
           fairway = true;
-        } else if (outcome && outcome !== kind) {
-          return 'unknown';
-        } else {
-          outcome = kind;
+          continue;
         }
+        const landing = kind === 'other-green' ? 'other' : kind;
+        if (outcome && outcome !== landing) return 'unknown';
+        outcome = landing;
       }
       return outcome ?? (fairway ? 'other' : 'unknown');
     };

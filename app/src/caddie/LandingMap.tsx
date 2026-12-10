@@ -17,6 +17,7 @@ type View = { x: number; y: number; width: number; height: number };
 const paintOrder: readonly MappedSurface['kind'][] = [
   'fairway',
   'unknown',
+  'other-green',
   'green',
   'bunker',
   'water',

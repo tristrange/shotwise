@@ -20,8 +20,9 @@ export function coursePilot(course: CourseGeometry): CoursePilot {
   const hole = course.holes.find(({ id }) => id === 'F4') ?? course.holes[0];
   if (!hole) throw new RangeError('Course has no playable hole.');
   const route = featuresForHole(course, hole.id, 'route')[0]?.geometry;
-  const green = featuresForHole(course, hole.id, 'target-green')[0]?.geometry;
-  if (route?.kind !== 'line' || green?.kind !== 'polygon')
+  const targetGreen = featuresForHole(course, hole.id, 'target-green')[0];
+  const green = targetGreen?.geometry;
+  if (!targetGreen || route?.kind !== 'line' || green?.kind !== 'polygon')
     throw new RangeError(
       'The selected hole needs a routing line and target green.',
     );
@@ -60,7 +61,9 @@ export function coursePilot(course: CourseGeometry): CoursePilot {
             ? 'unknown'
             : role === 'tee'
               ? 'fairway'
-              : role;
+              : role === 'green' && id !== targetGreen.id
+                ? 'other-green'
+                : role;
         return [{ id, kind, polygons: geometry.polygon }];
       },
     ),

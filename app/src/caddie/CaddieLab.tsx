@@ -528,6 +528,7 @@ export default function CaddieLab() {
                       Tap the map to place the selected marker. N shows grid
                       north. Shading comes from the extract. Hazard coverage,
                       feature assignments and rules need field verification.
+                      Landings on dashed greens count as Other.
                     </p>
                     <p>
                       <a
