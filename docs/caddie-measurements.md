@@ -28,16 +28,18 @@ Reparsed seven unique exports on seven distinct dates (757 shots, no parser warn
 
 Assume the target lies on the reference line at the reported target distance, and that reported proximity is the planar distance from that target to the same endpoint. For each of the 135 positive-target rows, compute `hypot(forward − target, From Centre)` and compare with proximity. The 2 m tolerance allows for rounding of multiple fields. It is a diagnostic, with no calibrated error bound.
 
-| Candidate | Longitudinal within 2 m | Radial within 2 m |
+Each cell gives the number within 2 m out of the usable rows for that candidate. A row is unusable if the candidate distance is missing or, for the radial interpretation, if it is less than the absolute lateral displacement. All 135 rows were usable for every candidate in this audit.
+
+| Candidate | Longitudinal within 2 m / usable | Radial within 2 m / usable |
 | --- | ---: | ---: |
-| Range carry | 111 | 135 |
-| Flat range carry | 112 | 133 |
-| Premium carry | 73 | 89 |
-| Flat premium carry | 79 | 98 |
-| Range total | 19 | 21 |
-| Flat range total | 19 | 20 |
-| Premium total | 13 | 16 |
-| Flat premium total | 15 | 17 |
+| Range carry | 111 / 135 | 135 / 135 |
+| Flat range carry | 112 / 135 | 133 / 135 |
+| Premium carry | 73 / 135 | 89 / 135 |
+| Flat premium carry | 79 / 135 | 98 / 135 |
+| Range total | 19 / 135 | 21 / 135 |
+| Flat range total | 19 / 135 | 20 / 135 |
+| Premium total | 13 / 135 | 16 / 135 |
+| Flat premium total | 15 / 135 | 17 / 135 |
 
 This strongly favours radial range-ball carry and a range-ball landing lateral on these target rows. The comparison discriminates against the tested total and premium pairings under the stated assumptions. It has no independent coordinates, and both proximity and From Centre may be derived by the same vendor pipeline. The two visit dates and near agreement of range and flat carry limit what the test establishes about elevation. The diagnostic cannot verify ordinary mode, premium conversion, real selected aim or comparable swings. Keep the compatibility gate and use this candidate in the controlled validation protocol.
 
@@ -47,7 +49,7 @@ Across all clubs, **zero rows supply an independently verified first-landing pai
 npx tsx scripts/audit-caddie-exports.ts /absolute/path/to/dated-exports/*.csv
 ```
 
-The audit reads bytes, deduplicates identical content and uses the existing resolved assessment. Populated distance × lateral counts are optimistic coverage bounds. It prints aggregate counts with no row values. It cannot incorporate any reviews saved only in the app. In particular, the previously reviewed high-side 4-iron measurement from [ADR-0007](adr/0007-realworld-owner-decisions.md) stays in this CSV-only coverage audit. No shot was used in a real-data model.
+The audit reads bytes, deduplicates identical content and uses the existing resolved assessment. Populated distance × lateral counts are optimistic coverage bounds. The automatic wedge intent rule can use the recorded Target field as one signal. Its labels show what the classifier estimated and do not verify shot intent or mode. Personal Caddie would require explicitly confirmed full intent. The audit prints aggregate counts with no row values. It cannot incorporate any reviews saved only in the app. In particular, the previously reviewed high-side 4-iron measurement from [ADR-0007](adr/0007-realworld-owner-decisions.md) stays in this CSV-only coverage audit. No shot was used in a real-data model.
 
 ## Evidence needed to lift the gate
 

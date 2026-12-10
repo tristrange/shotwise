@@ -45,6 +45,10 @@ const labels = [...new Set(resolved.map(resolvedClub))].sort(
   (a, b) => clubOrder(a) - clubOrder(b) || a.localeCompare(b),
 );
 const lateral = (shot: Shot) => shot.measurements.fromCentre !== null;
+const hasLaunchDirection = (shot: Shot) =>
+  shot.measurements.launchDirection !== null;
+const hasBothDirections = (shot: Shot) =>
+  lateral(shot) && hasLaunchDirection(shot);
 const dateCount = (rows: readonly Shot[]) =>
   new Set(rows.map(({ sessionId }) => dates.get(sessionId))).size;
 const allDates = [...new Set(dates.values())].sort();
@@ -52,6 +56,7 @@ const positiveTarget = (shot: Shot) => (shot.measurements.target ?? 0) > 0;
 const hasProximity = (shot: Shot) => shot.measurements.proximity !== null;
 
 console.log({
+  lateralWithLaunchDirection: shots.filter(hasBothDirections).length,
   shots: shots.length,
   exports: sessions.length,
   distinctDates: allDates.length,
@@ -78,9 +83,8 @@ console.table(
       date,
       rows: group.length,
       FromCentre: group.filter(lateral).length,
-      launchDirection: group.filter(
-        (s) => s.measurements.launchDirection !== null,
-      ).length,
+      launchDirection: group.filter(hasLaunchDirection).length,
+      lateralWithLaunchDirection: group.filter(hasBothDirections).length,
       curve: group.filter((s) => s.measurements.curve !== null).length,
       positiveTarget: group.filter(positiveTarget).length,
       targetWithProximity: group.filter(
