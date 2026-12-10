@@ -19,6 +19,10 @@ Numbers count mapped OSM features, including possible practice surfaces and sepa
 
 Start at Furesø or Københavns Golf Klub. Furesø's club confirms the three loops and publishes a course guide to compare with the layout. Use it for verification and resolve any copying rights before incorporating separate club data. Hørsholm needs loop and route reconciliation. Copenhagen Golf Center needs official hole assignment. Dragør and Royal need substantial completion before approach strategy. [Furesø course guide](https://fggolf.dk/banen/#baneguide), [Hørsholm's course description](https://www.hoersholm-golf.dk/).
 
+## City Golf Copenhagen (Center Boulevard 4, Amager)
+
+A targeted audit for the nine-hole Pay & Play course beside Copenhagen Driving Range found **no mapped routing in the extract**: no facility outline, no `golf=hole` routes and no named object for City Golf anywhere in Denmark. The site is covered by the Royal Golf Center Course outline, whose 8 routes (refs 15–18 and four unreferenced) all belong to Royal; only an attribution-ambiguous cluster of greens/tees/bunkers/water near the clubhouse lies in the City Golf area. Do not confuse these with City Golf holes. The course is cross-checked against official scorecard facts (par 33/66, tee totals 2031/1797/1770/1475 m) and packaged as a context bundle with nine `unmapped` holes — see the [City Golf audit](caddie-city-golf.md). It is the primary pilot course on the roadmap; Furesø F4 remains the mapped-geometry fixture.
+
 ## Sources and costs
 
 | Source | Fit for a handful of courses | Access, caching and publication |

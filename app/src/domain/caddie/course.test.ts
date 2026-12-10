@@ -127,3 +127,51 @@ describe('local course geometry files', () => {
     ).toThrow(/boundary/);
   });
 });
+
+describe('hole status', () => {
+  it('accepts declared unmapped holes without geometry associations', () => {
+    const file = {
+      ...projected,
+      holes: [
+        { id: '1', number: 1, par: 4 },
+        { id: '2', number: 2, par: 3, status: 'unmapped' as const },
+      ],
+    };
+    const result = parseCourseGeometry(file);
+    expect(result.holes).toEqual([
+      { id: '1', number: 1, par: 4, status: 'mapped' },
+      { id: '2', number: 2, par: 3, status: 'unmapped' },
+    ]);
+  });
+
+  it('rejects unmapped holes that still declare route, tee or green associations', () => {
+    expect(() =>
+      parseCourseGeometry({
+        ...projected,
+        holes: [{ id: '1', status: 'unmapped' as const }],
+      }),
+    ).toThrow(/Unmapped hole "1"/);
+    expect(() =>
+      parseCourseGeometry({
+        ...projected,
+        holes: [{ id: '1', status: 'unmapped' as const }],
+        associations: [
+          { hole: '1', role: 'route', feature: 'route' },
+        ],
+      }),
+    ).toThrow(/Unmapped hole "1"/);
+  });
+
+  it('still requires route, target green and tee for mapped holes', () => {
+    expect(() =>
+      parseCourseGeometry({
+        ...projected,
+        holes: [{ id: '1', status: 'mapped' as const }],
+        associations: [
+          { hole: '1', role: 'route', feature: 'route' },
+          { hole: '1', role: 'target-green', feature: 'green' },
+        ],
+      }),
+    ).toThrow(/at least one tee/);
+  });
+});

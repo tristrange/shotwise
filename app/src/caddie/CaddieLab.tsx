@@ -29,7 +29,7 @@ import {
   lateralAimOffset,
   searchStrategies,
 } from '../domain/caddie/strategy';
-import { LandingMap } from './LandingMap';
+import { LandingMap, virtualSurfaces } from './LandingMap';
 import {
   LandingTotals,
   StrategyPanel,
@@ -39,9 +39,10 @@ import {
 import {
   positionOnRoute,
   routeSegments,
+  type CourseMapContext,
   type CoursePilot,
 } from './coursePilot';
-import { readCoursePilot } from './readCoursePilot';
+import { mappedHoleView, readCoursePilot } from './readCoursePilot';
 import { ReadinessPanel } from './ReadinessPanel';
 import {
   DEFAULT_SCENARIO,
@@ -77,6 +78,7 @@ type CoursePosition = {
   distance: number;
   offRoute: boolean;
 };
+type LoadedCourse = { fileName: string; pilot: CoursePilot };
 
 function VirtualSettings({
   scenario,
@@ -164,11 +166,25 @@ function VirtualSettings({
   );
 }
 
+function initialPosition(view: CourseMapContext): CoursePosition {
+  if (!view.route || !view.greenAnchor)
+    throw new RangeError('The selected hole needs a route and target green.');
+  const line = routeSegments(view.route);
+  const distance = Math.max(0, Math.round(line.total - 150));
+  const player = positionOnRoute(line, distance);
+  if (Math.hypot(player.x - view.greenAnchor.x, player.y - view.greenAnchor.y) < 5)
+    throw new RangeError(
+      'The selected route needs a start at least 5 m from the target.',
+    );
+  return { player, target: view.greenAnchor, distance, offRoute: false };
+}
+
 export default function CaddieLab() {
   const [scenario, setScenario] = useState(DEFAULT_SCENARIO);
-  const [pilot, setPilot] = useState<CoursePilot>();
+  const [courses, setCourses] = useState<LoadedCourse[]>([]);
+  const [courseId, setCourseId] = useState('virtual');
+  const [holeId, setHoleId] = useState('');
   const [coursePosition, setCoursePosition] = useState<CoursePosition>();
-  const [source, setSource] = useState<'virtual' | 'course'>('virtual');
   const [courseError, setCourseError] = useState('');
   const [loadingCourse, setLoadingCourse] = useState(false);
   const [mapNotice, setMapNotice] = useState('');
@@ -177,40 +193,84 @@ export default function CaddieLab() {
   const [offset, setOffset] = useState(0);
   const [preference, setPreference] = useState(50);
   const [zoom, setZoom] = useState(false);
-  const route = useMemo(() => pilot && routeSegments(pilot.route), [pilot]);
-  const course = source === 'course' ? pilot : undefined;
-  const hole = useMemo<Approach>(
+  const loaded = useMemo(
     () =>
-      course && coursePosition
-        ? {
-            player: coursePosition.player,
-            centre: coursePosition.target,
-            surfaces: course.surfaces,
-          }
-        : makeApproach(scenario),
-    [course, coursePosition, scenario],
+      courseId === 'virtual'
+        ? undefined
+        : courses.find((entry) => entry.pilot.id === courseId),
+    [courseId, courses],
   );
-  const aim = useMemo(() => aimAtOffset(hole, offset), [hole, offset]);
+  const pilot = loaded?.pilot;
+  const activeHoleView = useMemo(
+    () => (pilot ? mappedHoleView(pilot, holeId) : undefined),
+    [pilot, holeId],
+  );
+  const courseContext = useMemo<CourseMapContext | undefined>(
+    () =>
+      pilot
+        ? (activeHoleView ?? { label: pilot.name })
+        : undefined,
+    [pilot, activeHoleView],
+  );
+  const route = useMemo(
+    () => activeHoleView?.route && routeSegments(activeHoleView.route),
+    [activeHoleView],
+  );
+  const virtualHole = useMemo(() => makeApproach(scenario), [scenario]);
+  const hole = useMemo<Approach | undefined>(
+    () =>
+      pilot
+        ? activeHoleView && coursePosition
+          ? {
+              player: coursePosition.player,
+              centre: coursePosition.target,
+              surfaces: pilot.surfaces,
+            }
+          : undefined
+        : virtualHole,
+    [pilot, activeHoleView, coursePosition, virtualHole],
+  );
+  const surfaces = useMemo(
+    () => (pilot ? pilot.surfaces : virtualSurfaces(virtualHole)),
+    [pilot, virtualHole],
+  );
+  const aim = useMemo(
+    () => (hole ? aimAtOffset(hole, offset) : undefined),
+    [hole, offset],
+  );
   const model = models.find((entry) => entry.clubId === clubId) ?? models[0];
   const result = useMemo(
-    () => model && evaluateApproach(hole, aim, model),
+    () => (hole && aim && model ? evaluateApproach(hole, aim, model) : undefined),
     [hole, aim, model],
   );
-  const search = useMemo(() => searchStrategies(hole, models), [hole]);
+  const search = useMemo(
+    () => (hole ? searchStrategies(hole, models) : undefined),
+    [hole],
+  );
   const comparison = useMemo(
-    () => compareStrategies(search.front, preference),
+    () => (search ? compareStrategies(search.front, preference) : undefined),
     [search, preference],
   );
-  const outcomes = course
-    ? course.surfaces.some(({ kind }) => kind === 'out-of-bounds')
+  const outcomes = pilot
+    ? pilot.surfaces.some(({ kind }) => kind === 'out-of-bounds')
       ? ([...mappedOutcomes, 'out-of-bounds'] as const)
       : mappedOutcomes
     : virtualOutcomes;
-  const distance = Math.hypot(
-    hole.player.x - hole.centre.x,
-    hole.player.y - hole.centre.y,
-  );
-  if (!comparison || !result) return null;
+  const distance = hole
+    ? Math.hypot(hole.player.x - hole.centre.x, hole.player.y - hole.centre.y)
+    : 0;
+  if (hole && (!comparison || !result)) return null;
+
+  function selectHole(pilot: CoursePilot, nextHoleId: string) {
+    setHoleId(nextHoleId);
+    const view = mappedHoleView(pilot, nextHoleId);
+    if (view) {
+      setCoursePosition(initialPosition(view));
+      setMapNotice('');
+    } else {
+      setCoursePosition(undefined);
+    }
+  }
 
   function changeAim(value: number) {
     setOffset(
@@ -219,7 +279,7 @@ export default function CaddieLab() {
   }
   function applyAction(action: Candidate) {
     setClub(action.clubId);
-    changeAim(lateralAimOffset(hole, action.aim));
+    if (hole) changeAim(lateralAimOffset(hole, action.aim));
   }
 
   async function loadCourse(event: ChangeEvent<HTMLInputElement>) {
@@ -229,27 +289,19 @@ export default function CaddieLab() {
     setLoadingCourse(true);
     setCourseError('');
     try {
-      const loaded = await readCoursePilot(file);
-      const line = routeSegments(loaded.route);
-      const distance = Math.max(0, Math.round(line.total - 150));
-      const player = positionOnRoute(line, distance);
-      if (
-        Math.hypot(
-          player.x - loaded.greenAnchor.x,
-          player.y - loaded.greenAnchor.y,
-        ) < 5
-      )
-        throw new RangeError(
-          'The selected route needs a start at least 5 m from the target.',
-        );
-      setPilot(loaded);
-      setCoursePosition({
-        player,
-        target: loaded.greenAnchor,
-        distance,
-        offRoute: false,
-      });
-      setSource('course');
+      const loadedPilot = await readCoursePilot(file);
+      setCourses((current) => [
+        ...current.filter((entry) => entry.pilot.id !== loadedPilot.id),
+        { fileName: file.name, pilot: loadedPilot },
+      ]);
+      setCourseId(loadedPilot.id);
+      const firstMapped = loadedPilot.holes.find(
+        (entry) => entry.status === 'mapped',
+      );
+      selectHole(
+        loadedPilot,
+        firstMapped?.id ?? loadedPilot.holes[0]?.id ?? '',
+      );
       setZoom(true);
       setOffset(0);
       setCourseError('');
@@ -285,11 +337,11 @@ export default function CaddieLab() {
   }
 
   function placeTarget(point: Point) {
-    if (!coursePosition || !course) return;
+    if (!coursePosition || !activeHoleView?.greenAnchor) return;
     if (
       Math.hypot(
-        point.x - course.greenAnchor.x,
-        point.y - course.greenAnchor.y,
+        point.x - activeHoleView.greenAnchor.x,
+        point.y - activeHoleView.greenAnchor.y,
       ) > 40 ||
       Math.hypot(
         point.x - coursePosition.player.x,
@@ -306,7 +358,7 @@ export default function CaddieLab() {
   }
 
   function mapPoint(point: Point) {
-    if (!coursePosition) return;
+    if (!coursePosition || !hole) return;
     if (mapTool === 'target') {
       placeTarget(point);
     } else if (mapTool === 'aim') {
@@ -332,6 +384,19 @@ export default function CaddieLab() {
     }
   }
 
+  const holeOptions = (pilot ? pilot.holes : []).map((entry) => ({
+    value: entry.id,
+    label:
+      entry.status === 'mapped'
+        ? `Hole ${entry.number ?? entry.id}${entry.par ? ` · par ${entry.par}` : ''}`
+        : `Hole ${entry.number ?? entry.id} — unmapped in extract`,
+  }));
+  const unmappedNotice = pilot
+    ? pilot.holes.every((entry) => entry.status !== 'mapped')
+      ? `${pilot.name}: all ${pilot.holes.length} declared holes are unmapped in this extract (no route, tee or green). Geometry is unknown, not fabricated — strategy comparison needs a mapped hole.`
+      : `Hole ${holeId} is unmapped in this extract; select a mapped hole to run the strategy comparison.`
+    : '';
+
   return (
     <div className="caddie-shell">
       <header className="caddie-header">
@@ -354,10 +419,15 @@ export default function CaddieLab() {
           <section className="caddie-card map-card" aria-labelledby="map-title">
             <div className="map-header">
               <div>
-                <h2 id="map-title">{course?.label ?? 'Virtual approach'}</h2>
+                <h2 id="map-title">
+                  {courseContext?.label ?? 'Virtual approach'}
+                </h2>
                 <p>
-                  {formatMetres(distance)} to{' '}
-                  {course ? 'target · Experimental map' : 'green centre'}
+                  {hole
+                    ? `${formatMetres(distance)} to ${pilot ? 'target · Experimental map' : 'green centre'}`
+                    : pilot
+                      ? 'No mapped hole selected · Experimental map'
+                      : 'Virtual approach'}
                 </p>
               </div>
               <Button
@@ -371,13 +441,14 @@ export default function CaddieLab() {
             </div>
             <LandingMap
               hole={hole}
-              course={course}
+              course={courseContext}
+              surfaces={surfaces}
               aim={aim}
-              markers={result.markers}
+              markers={result?.markers}
               zoom={zoom}
-              onMapPoint={course ? mapPoint : undefined}
+              onMapPoint={hole && pilot ? mapPoint : undefined}
             />
-            {course && (
+            {pilot && (
               <div className="map-caption">
                 <div
                   className="map-tools"
@@ -390,54 +461,59 @@ export default function CaddieLab() {
                       key={value}
                       aria-pressed={mapTool === value}
                       onClick={() => setMapTool(value)}
+                      disabled={!hole}
                     >
                       {label}
                     </button>
                   ))}
                 </div>
                 <a
-                  href={course.attributionUrl}
+                  href={pilot.attributionUrl}
                   target="_blank"
                   rel="noreferrer"
                 >
-                  {course.attribution}
+                  {pilot.attribution}
                 </a>
               </div>
             )}
-            {mapNotice && course && (
+            {mapNotice && pilot && (
               <p className="map-notice" role="status">
                 {mapNotice}
               </p>
             )}
-            <LandingTotals
-              frequencies={result.frequencies}
-              outcomes={outcomes}
-            />
-            <div className="aim-control">
-              <IconButton
-                label="Aim 1 metre left"
-                onClick={() => changeAim(offset - 1)}
-                disabled={offset <= -MAX_AIM_OFFSET}
-              >
-                <MoveLeft size={17} aria-hidden />
-              </IconButton>
-              <Slider
-                label="Aim offset"
-                value={offset}
-                min={-MAX_AIM_OFFSET}
-                max={MAX_AIM_OFFSET}
-                step={0.25}
-                onChange={changeAim}
-                format={offsetLabel}
+            {result && (
+              <LandingTotals
+                frequencies={result.frequencies}
+                outcomes={outcomes}
               />
-              <IconButton
-                label="Aim 1 metre right"
-                onClick={() => changeAim(offset + 1)}
-                disabled={offset >= MAX_AIM_OFFSET}
-              >
-                <MoveRight size={17} aria-hidden />
-              </IconButton>
-            </div>
+            )}
+            {hole && aim && (
+              <div className="aim-control">
+                <IconButton
+                  label="Aim 1 metre left"
+                  onClick={() => changeAim(offset - 1)}
+                  disabled={offset <= -MAX_AIM_OFFSET}
+                >
+                  <MoveLeft size={17} aria-hidden />
+                </IconButton>
+                <Slider
+                  label="Aim offset"
+                  value={offset}
+                  min={-MAX_AIM_OFFSET}
+                  max={MAX_AIM_OFFSET}
+                  step={0.25}
+                  onChange={changeAim}
+                  format={offsetLabel}
+                />
+                <IconButton
+                  label="Aim 1 metre right"
+                  onClick={() => changeAim(offset + 1)}
+                  disabled={offset >= MAX_AIM_OFFSET}
+                >
+                  <MoveRight size={17} aria-hidden />
+                </IconButton>
+              </div>
+            )}
           </section>
           <div className="caddie-controls">
             <section
@@ -448,18 +524,35 @@ export default function CaddieLab() {
               <div className="control-pair">
                 <Select
                   label="Hole"
-                  value={source}
+                  value={courseId}
                   onChange={(value) => {
-                    setSource(value);
+                    setCourseId(value);
                     setMapNotice('');
                     setOffset(0);
+                    if (value !== 'virtual') {
+                      const next = courses.find(
+                        (entry) => entry.pilot.id === value,
+                      );
+                      if (next) {
+                        const firstMapped = next.pilot.holes.find(
+                          (entry) => entry.status === 'mapped',
+                        );
+                        selectHole(
+                          next.pilot,
+                          firstMapped?.id ?? next.pilot.holes[0]?.id ?? '',
+                        );
+                      }
+                    } else {
+                      setCoursePosition(undefined);
+                      setHoleId('');
+                    }
                   }}
                   options={[
                     { value: 'virtual', label: 'Virtual hole' },
-                    {
-                      value: 'course',
-                      label: pilot ? 'Local course' : 'Real hole',
-                    },
+                    ...courses.map(({ pilot: entry, fileName }) => ({
+                      value: entry.id,
+                      label: `${entry.name} (${fileName})`,
+                    })),
                   ]}
                 />
                 <Select
@@ -469,12 +562,21 @@ export default function CaddieLab() {
                   options={clubOptions}
                 />
               </div>
-              {source === 'course' && !course && (
+              {pilot && holeOptions.length > 0 && (
+                <Select
+                  label="Course hole"
+                  value={holeId}
+                  onChange={(value) => pilot && selectHole(pilot, value)}
+                  options={holeOptions}
+                />
+              )}
+              {courseId !== 'virtual' && !pilot && (
                 <p className="inline-notice">
                   Choose a local course file to open the real hole.
                 </p>
               )}
-              {course && coursePosition && route ? (
+              {unmappedNotice && <p className="inline-notice">{unmappedNotice}</p>}
+              {hole && coursePosition && route ? (
                 <>
                   <Slider
                     label="Ball along route"
@@ -496,13 +598,14 @@ export default function CaddieLab() {
                       <Slider
                         label="Target east or west"
                         value={Math.round(
-                          coursePosition.target.x - course.greenAnchor.x,
+                          coursePosition.target.x -
+                            (activeHoleView?.greenAnchor?.x ?? 0),
                         )}
                         min={-25}
                         max={25}
                         onChange={(x) =>
                           placeTarget({
-                            x: course.greenAnchor.x + x,
+                            x: (activeHoleView?.greenAnchor?.x ?? 0) + x,
                             y: coursePosition.target.y,
                           })
                         }
@@ -511,14 +614,15 @@ export default function CaddieLab() {
                       <Slider
                         label="Target north or south"
                         value={Math.round(
-                          coursePosition.target.y - course.greenAnchor.y,
+                          coursePosition.target.y -
+                            (activeHoleView?.greenAnchor?.y ?? 0),
                         )}
                         min={-25}
                         max={25}
                         onChange={(y) =>
                           placeTarget({
                             x: coursePosition.target.x,
-                            y: course.greenAnchor.y + y,
+                            y: (activeHoleView?.greenAnchor?.y ?? 0) + y,
                           })
                         }
                         format={formatMetres}
@@ -532,30 +636,32 @@ export default function CaddieLab() {
                     </p>
                     <p>
                       <a
-                        href={course.sourceUrl}
+                        href={pilot?.sourceUrl ?? '#'}
                         target="_blank"
                         rel="noreferrer"
                       >
                         Source extract
                       </a>{' '}
-                      · {course.extracted} ·{' '}
+                      · {pilot?.extracted} ·{' '}
                       <a
-                        href={course.licenseUrl}
+                        href={pilot?.licenseUrl ?? '#'}
                         target="_blank"
                         rel="noreferrer"
                       >
-                        {course.license}
+                        {pilot?.license}
                       </a>
                     </p>
                   </Disclosure>
                 </>
               ) : (
-                <VirtualSettings
-                  scenario={scenario}
-                  onChange={(key, value) =>
-                    setScenario((current) => ({ ...current, [key]: value }))
-                  }
-                />
+                !pilot && (
+                  <VirtualSettings
+                    scenario={scenario}
+                    onChange={(key, value) =>
+                      setScenario((current) => ({ ...current, [key]: value }))
+                    }
+                  />
+                )
               )}
               <Disclosure
                 className="caddie-details"
@@ -574,18 +680,36 @@ export default function CaddieLab() {
                 {courseError && <p role="alert">{courseError}</p>}
               </Disclosure>
             </section>
-            <StrategyPanel
-              hole={hole}
-              models={models}
-              aims={search.aims}
-              comparison={comparison}
-              preference={preference}
-              onPreference={setPreference}
-              onAction={applyAction}
-              clubId={clubId}
-              aim={aim}
-              outcomes={outcomes}
-            />
+            {hole && search && comparison && result && aim ? (
+              <StrategyPanel
+                hole={hole}
+                models={models}
+                aims={search.aims}
+                comparison={comparison}
+                preference={preference}
+                onPreference={setPreference}
+                onAction={applyAction}
+                clubId={clubId}
+                aim={aim}
+                outcomes={outcomes}
+              />
+            ) : (
+              pilot && (
+                <section
+                  className="caddie-card control-card strategy-panel"
+                  aria-labelledby="strategy-title"
+                >
+                  <div className="strategy-heading">
+                    <h2 id="strategy-title">Strategy</h2>
+                  </div>
+                  <p>
+                    Strategy comparison needs a mapped hole (route, tee and
+                    green). This extract only declares unmapped holes or the
+                    selected hole has no mapped routing.
+                  </p>
+                </section>
+              )
+            )}
           </div>
         </div>
         <Disclosure

@@ -181,7 +181,7 @@ export function StrategyPanel({
   aim: Point;
   outcomes: readonly Outcome[];
 }) {
-  const { recommended, alternatives, exposureLimit } = comparison;
+  const { recommended, alternatives, exposureLimit, unknownLimit } = comparison;
   const options = [
     { label: 'Suggested', action: recommended },
     ...alternatives,
@@ -201,7 +201,10 @@ export function StrategyPanel({
     >
       <div className="strategy-heading">
         <h2 id="strategy-title">Strategy</h2>
-        <span>{percent(exposureLimit)} mapped severe limit</span>
+        <span>
+          {percent(exposureLimit)} mapped severe limit · {percent(unknownLimit)}{' '}
+          unknown limit
+        </span>
       </div>
       <Slider
         label="Risk preference"
@@ -259,8 +262,10 @@ export function StrategyPanel({
         summary={`Evidence · ${recommended.evidence.used} pairs / ${recommended.evidence.qualifyingVisits} visits`}
       >
         <p>
-          The preference caps observed water and mapped OB. An observed zero
-          gives no guarantee of future safety.
+          The preference caps observed water and mapped OB, and caps landings
+          in unmapped terrain so a conservative strategy cannot shift risk into
+          areas the extract does not cover. An observed zero gives no guarantee
+          of future safety.
         </p>
         <Sensitivity
           hole={hole}

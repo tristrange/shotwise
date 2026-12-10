@@ -4,16 +4,12 @@ import {
   type MappedSurface,
   type Outcome,
   type Point,
+  type VirtualApproach,
 } from '../domain/caddie/approach';
 import { surfacePath } from '../domain/caddie/geometry';
+import type { CourseMapContext } from './coursePilot';
 
-export type CourseMapContext = {
-  label: string;
-  route: readonly Point[];
-  tees: readonly Point[];
-  greenAnchor: Point;
-};
-type View = { x: number; y: number; width: number; height: number };
+export type LandingMarker = { point: Point; outcome: Outcome };
 const paintOrder: readonly MappedSurface['kind'][] = [
   'fairway',
   'unknown',
@@ -23,26 +19,71 @@ const paintOrder: readonly MappedSurface['kind'][] = [
   'water',
   'out-of-bounds',
 ];
+type View = { x: number; y: number; width: number; height: number };
+
+/** Virtual-hole surfaces rendered when no course file is loaded. */
+export function virtualSurfaces(hole: VirtualApproach): MappedSurface[] {
+  return [
+    { id: 'green', kind: 'green', polygons: [{ outer: hole.green, holes: [] }] },
+    ...hole.hazards.map(({ kind, ring }) => ({
+      id: kind,
+      kind,
+      polygons: [{ outer: ring, holes: [] }],
+    })),
+  ];
+}
+
+function surfaceBounds(surfaces: readonly MappedSurface[]) {
+  let west = Infinity;
+  let east = -Infinity;
+  let south = Infinity;
+  let north = -Infinity;
+  for (const { polygons } of surfaces)
+    for (const { outer } of polygons)
+      for (const { x, y } of outer) {
+        west = Math.min(west, x);
+        east = Math.max(east, x);
+        south = Math.min(south, y);
+        north = Math.max(north, y);
+      }
+  if (!Number.isFinite(west)) return undefined;
+  return { west, east, south, north };
+}
 
 function frame(
-  hole: Approach,
+  hole: Approach | undefined,
   course: CourseMapContext | undefined,
+  surfaces: readonly MappedSurface[],
   zoom: boolean,
 ): View {
-  if (!course)
+  if (!course) {
+    if (!hole) return { x: -96, y: -224, width: 192, height: 244 };
     return zoom
       ? { x: -76, y: -hole.centre.y - 47, width: 152, height: 111 }
       : { x: -96, y: -224, width: 192, height: 244 };
-  if (zoom)
+  }
+  if (zoom && hole)
     return {
       x: hole.centre.x - 67,
       y: -hole.centre.y - 53,
       width: 134,
       height: 106,
     };
-  const points = [...course.route, ...course.tees, hole.player, hole.centre];
-  const xs = points.map(({ x }) => x);
-  const ys = points.map(({ y }) => -y);
+  const bounds = surfaceBounds(surfaces);
+  const xs = [
+    ...(course.route ?? []).map(({ x }) => x),
+    ...(course.tees ?? []).map(({ x }) => x),
+    ...(hole ? [hole.player.x, hole.centre.x] : []),
+    bounds?.west ?? 0,
+    bounds?.east ?? 0,
+  ];
+  const ys = [
+    ...(course.route ?? []).map(({ y }) => -y),
+    ...(course.tees ?? []).map(({ y }) => -y),
+    ...(hole ? [-hole.player.y, -hole.centre.y] : []),
+    -(bounds?.south ?? 0),
+    -(bounds?.north ?? 0),
+  ];
   const x = Math.min(...xs) - 48;
   const y = Math.min(...ys) - 48;
   return {
@@ -60,35 +101,21 @@ function scaleSize(width: number) {
 export function LandingMap({
   hole,
   course,
+  surfaces,
   aim,
   markers,
   zoom,
   onMapPoint,
 }: {
-  hole: Approach;
+  hole?: Approach;
   course?: CourseMapContext;
-  aim: Point;
-  markers: readonly { point: Point; outcome: Outcome }[];
+  surfaces: readonly MappedSurface[];
+  aim?: Point;
+  markers?: readonly LandingMarker[];
   zoom: boolean;
   onMapPoint?: (point: Point) => void;
 }) {
-  const view = frame(hole, course, zoom);
-  const { player, centre } = hole;
-  const surfaces: readonly MappedSurface[] =
-    'surfaces' in hole
-      ? hole.surfaces
-      : [
-          {
-            id: 'green',
-            kind: 'green',
-            polygons: [{ outer: hole.green, holes: [] }],
-          },
-          ...hole.hazards.map(({ kind, ring }) => ({
-            id: kind,
-            kind,
-            polygons: [{ outer: ring, holes: [] }],
-          })),
-        ];
+  const view = frame(hole, course, surfaces, zoom);
   const scale = scaleSize(view.width);
   const mapScale = Math.min(view.width, view.height) / 170;
 
@@ -142,7 +169,7 @@ export function LandingMap({
           <path d="M 0 2.5 Q 2 .8 4 2.5 T 8 2.5" className="water-line" />
         </pattern>
       </defs>
-      {!course && (
+      {!course && hole && (
         <>
           <path
             className="map-turf"
@@ -178,13 +205,13 @@ export function LandingMap({
             </g>
           )),
       )}
-      {course && (
+      {course?.route && (
         <>
           <polyline
             className="map-route"
             points={course.route.map(({ x, y }) => `${x},${-y}`).join(' ')}
           />
-          {course.tees.map(({ x, y }, i) => (
+          {(course.tees ?? []).map(({ x, y }, i) => (
             <rect
               key={i}
               className="map-tee"
@@ -197,14 +224,16 @@ export function LandingMap({
           ))}
         </>
       )}
-      <line
-        className="map-aim"
-        x1={player.x}
-        y1={-player.y}
-        x2={aim.x}
-        y2={-aim.y}
-      />
-      {markers.map(({ point, outcome }, index) => (
+      {hole && aim && (
+        <line
+          className="map-aim"
+          x1={hole.player.x}
+          y1={-hole.player.y}
+          x2={aim.x}
+          y2={-aim.y}
+        />
+      )}
+      {(markers ?? []).map(({ point, outcome }, index) => (
         <circle
           key={index}
           cx={point.x}
@@ -214,27 +243,33 @@ export function LandingMap({
           data-outcome={outcome}
         />
       ))}
-      <g
-        transform={`translate(${centre.x} ${-centre.y}) scale(${mapScale})`}
-        className="map-pin"
-      >
-        <path d="M 0 0 V -12 L 7 -9 L 0 -7" />
-        <circle r="1.25" />
-      </g>
-      <g
-        transform={`translate(${aim.x} ${-aim.y}) scale(${mapScale})`}
-        className="map-crosshair"
-      >
-        <circle r="3.15" />
-        <path d="M -5 0 H -3.2 M 3.2 0 H 5 M 0 -5 V -3.2 M 0 3.2 V 5" />
-      </g>
-      <circle
-        cx={player.x}
-        cy={-player.y}
-        r={2.55 * mapScale}
-        className="map-ball"
-        data-testid="map-player"
-      />
+      {hole && (
+        <g
+          transform={`translate(${hole.centre.x} ${-hole.centre.y}) scale(${mapScale})`}
+          className="map-pin"
+        >
+          <path d="M 0 0 V -12 L 7 -9 L 0 -7" />
+          <circle r="1.25" />
+        </g>
+      )}
+      {hole && aim && (
+        <g
+          transform={`translate(${aim.x} ${-aim.y}) scale(${mapScale})`}
+          className="map-crosshair"
+        >
+          <circle r="3.15" />
+          <path d="M -5 0 H -3.2 M 3.2 0 H 5 M 0 -5 V -3.2 M 0 3.2 V 5" />
+        </g>
+      )}
+      {hole && (
+        <circle
+          cx={hole.player.x}
+          cy={-hole.player.y}
+          r={2.55 * mapScale}
+          className="map-ball"
+          data-testid="map-player"
+        />
+      )}
       <g
         className="map-reference"
         transform={`translate(${view.x + 8 * mapScale} ${view.y + view.height - 10 * mapScale})`}
