@@ -152,10 +152,9 @@ export function searchStrategies(
   const evaluate = prepareCandidateEvaluation(hole, models);
   const offsets = new Set<number>();
   const add = (offset: number) => {
-    if (Math.abs(offset) <= MAX_OFFSET)
-      offsets.add(Math.round(offset * 1000) / 1000);
+    if (Math.abs(offset) <= MAX_OFFSET) offsets.add(Math.round(offset * 4) / 4);
   };
-  for (let offset = -MAX_OFFSET; offset <= MAX_OFFSET; offset += 2) add(offset);
+  for (let offset = -MAX_OFFSET; offset <= MAX_OFFSET; offset += 1) add(offset);
   // Stay ahead of the ball when the golfer is a few metres from the target.
   const depth = Math.min(12, distance / 4);
   for (let offset = -MAX_OFFSET; offset <= MAX_OFFSET; offset += 6) {
@@ -251,4 +250,14 @@ export function visitSensitivity(
   return omissions.length
     ? ({ kind: 'available', omissions } as const)
     : ({ kind: 'withheld' } as const);
+}
+
+export function bearingOffset(hole: Approach, point: Point) {
+  const { distance, right } = aimFrame(hole);
+  const x = point.x - hole.player.x;
+  const y = point.y - hole.player.y;
+  const forward = -x * right.y + y * right.x;
+  return forward > 0
+    ? (distance * (x * right.x + y * right.y)) / forward
+    : null;
 }

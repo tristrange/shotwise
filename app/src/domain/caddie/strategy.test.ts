@@ -6,6 +6,7 @@ import {
 } from '../../caddie/scenario';
 import { prepareCandidateEvaluation, type Candidate } from './approach';
 import {
+  aimAtOffset,
   compareStrategies,
   paretoStrategies,
   searchStrategies,
@@ -99,4 +100,45 @@ describe('strategy preferences', () => {
       'withheld',
     );
   });
+});
+
+describe('adaptive aim search', () => {
+  it.each([
+    DEFAULT_SCENARIO,
+    { ...DEFAULT_SCENARIO, distance: 120, width: 16, depth: 12, playerX: -16 },
+    { ...DEFAULT_SCENARIO, distance: 152, width: 16, depth: 20, playerX: 12 },
+    { ...DEFAULT_SCENARIO, distance: 161, width: 23, depth: 18, playerX: 16 },
+  ])(
+    'compares coarse and refined search with a 5 cm reference ($distance m)',
+    (setup) => {
+      const hole = makeApproach(setup);
+      const evaluate = prepareCandidateEvaluation(hole, models);
+      const grid = evaluate(
+        Array.from({ length: 49 }, (_, i) => aimAtOffset(hole, i - 24)),
+      );
+      const ref = evaluate(
+        Array.from({ length: 961 }, (_, i) => aimAtOffset(hole, i / 20 - 24)),
+      );
+      const adaptive = searchStrategies(hole, models);
+      const mostGreen = (set: readonly Candidate[]) =>
+        set.reduce((best, row) => Math.max(best, row.frequencies.green), 0);
+      const leastSevere = (set: readonly Candidate[]) =>
+        set.reduce((best, row) => Math.min(best, severeFrequency(row)), 1);
+      const closest = (set: readonly Candidate[]) =>
+        set.reduce((best, row) => Math.min(best, row.meanDistanceM), Infinity);
+      expect(adaptive.aims.length).toBeLessThan(110);
+      expect(mostGreen(adaptive.candidates)).toBeGreaterThanOrEqual(
+        mostGreen(grid),
+      );
+      expect(
+        mostGreen(ref) - mostGreen(adaptive.candidates),
+      ).toBeLessThanOrEqual(1 / 96 + 1e-10);
+      expect(
+        leastSevere(adaptive.candidates) - leastSevere(ref),
+      ).toBeLessThanOrEqual(1 / 96 + 1e-10);
+      expect(closest(adaptive.candidates) - closest(ref)).toBeLessThan(0.01);
+      if (setup.distance === 120)
+        expect(mostGreen(adaptive.candidates)).toBeGreaterThan(mostGreen(grid));
+    },
+  );
 });
