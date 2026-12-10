@@ -1,41 +1,63 @@
 # Caddie Lab verification
 
-Run from `app/`. The lab uses the normal Vite development server and is independent of authentication. The browser test suite uses the local Supabase test stack for existing app regression coverage.
+The pilot is a Vite development entry at `/caddie.html`. Main and GitHub Pages builds omit this entry, its loaders and source labels. Production analytics and data access are outside the pilot.
+
+## Reproduce
+
+Run from `app/`. The E2E suite uses the existing local Supabase test stack. Generate the local course bundle using the [course format instructions](caddie-course-format.md).
 
 ```sh
-npm run dev
+npm ci
 npm test
 npm run typecheck
 npm run lint
 npm run build
 npm run build -- --base=/shotwise/
-npm run test:e2e
-npx tsx scripts/benchmark-caddie.ts
+CADDIE_COURSE_PATH=/path/to/furesoe-f4.json \
+  CADDIE_SCREENSHOT_DIR=/path/to/local/screenshots npm run test:e2e
 ```
 
-- **Unit and integration tests.** 516 passed in 39 files. New tests cover visit weights, whole-pair resampling, zero and missing lateral, basis and protocol mismatch, sparse evidence, manual review, equipment replacement, same-day files, outlier influence, rotation, polygon edges, overlap, normalization and objective outcomes.
-- **Browser tests.** 116 passed across desktop Chromium and iPhone 13 WebKit emulation, including the app regression suite. The lab test changes club, aim, distance, green and player position, disables water, applies and repeats a search, checks markers against frequencies, verifies an aim tap keeps scroll position and checks narrow layout. A separate 320 px dark-mode WebKit smoke check exercised water and search controls with no horizontal overflow or page errors. [Desktop screenshot](caddie/shots/caddie-desktop.png), [phone screenshot](caddie/shots/caddie-mobile.png).
-- **Build isolation.** Typecheck, lint, default build and GitHub Pages build passed. The outputs contain no Caddie entry, labels or fixture code. The existing main bundle size warning remains.
-- **Private evidence.** The current parser and resolver read 757 shots across seven exports and generated only aggregate reports. The local proximity diagnostic reproduced the target-row result and withheld projections. No participant records or measured shot values were written to the repo.
-- **Mapping proof.** The pinned audit script reproduced the six facility reports and generated the 331.9 m Furesø F4 proof from the checksum-verified extract. The stand-alone map rendered with scale and attribution and no console errors. [Audit and licensing](caddie-mapping.md).
+With a Vite dev server running, benchmark the same evaluator from Chromium and WebKit.
 
-The engine review follow-up passed 521 unit tests and both focused Caddie browser tests. Typecheck, lint and the GitHub Pages build also passed. The added coverage checks conflicting copies, sparse visits, uncertain contact and strategy search boundaries.
+```sh
+CADDIE_COURSE_PATH=/path/to/furesoe-f4.json \
+  npx tsx scripts/benchmark-caddie.ts http://127.0.0.1:5173/caddie.html
+```
 
-## Browser computation latency
+## Verified behavior
 
-Measured on Apple M5 in Playwright Chromium 159 and WebKit 27.2 with iPhone 13 viewport and touch settings. Each case warmed up for 10 runs, then measured 40 runs per browser. The comparison evaluates every club at one aim and returns classified markers. The search evaluates 49 aims per club using the same fixed pairs. Stress test club IDs repeat distributions at the same sample size to test workload rather than data coverage. Outputs were consumed and checksums agreed across engines.
+- All 561 unit tests passed. Coverage includes finite and degenerate radial inputs, measurement-source compatibility, strict and provisional intent, block removal, equipment series, retained mishits, polygon holes, parts and overlaps, malformed geometry, metric transformation, Pareto selection, risk monotonicity and deterministic search.
+- All 120 browser tests passed in Chromium and phone-sized WebKit, including six Caddie tests. Each opens F4 from the local file, checks rendered polygon fill against every sample marker and verifies displayed frequencies. The tests exercise virtual and real hole selection, mobile touch and scroll stability, aim and position controls, strategy application, local CSV block confirmation/undo and 320 px layouts. Desktop and mobile captures of both scenes are local artifacts.
+- The pinned extract reproduced the F4 bundle byte for byte. It contains a 331.9 m route and 26 rendered surfaces with 1,378 ring vertices. Surface coverage, course associations and rules remain unverified on the ground.
+- The read-only audit found 164 tentative pairs on two dates and zero qualifying clubs under all tested policies. [Admission-policy results](caddie-readiness.md).
+- Typecheck, lint and both builds passed. Output inspection found no Caddie entry, source labels or course loader. Vite reports the existing main bundle size warning.
 
-| Clubs × shots | Chromium comparison median / p95 | WebKit comparison median / p95 | Chromium search median / p95 | WebKit search median / p95 |
+## Search comparison
+
+Each case used the same deterministic synthetic observations, geometry and target plane for the 49 one-metre aims, adaptive aiming and the 961-aim reference at 5 cm spacing. Each maxima or minimum describes a separate objective.
+
+| Setup | Adaptive aims | Best green, 49 aims | Best green, adaptive | Best green, reference |
 | --- | ---: | ---: | ---: | ---: |
-| 3 × 96 | 0.1 / 0.1 ms | &lt;1 / 1 ms | 1.5 / 1.7 ms | 1 / 2 ms |
-| 3 × 300 | 0.1 / 0.2 ms | &lt;1 / 1 ms | 4.7 / 4.8 ms | 4 / 4 ms |
-| 12 × 300 | 0.4 / 0.5 ms | &lt;1 / 1 ms | 17.3 / 17.5 ms | 15 / 15 ms |
+| 145 m default | 71 | 71.9% | 71.9% | 71.9% |
+| 120 m narrow green, ball left | 75 | 43.8% | 44.8% | 44.8% |
+| 152 m narrow green, ball right | 74 | 36.5% | 38.5% | 38.5% |
+| 161 m, ball right | 83 | 32.3% | 32.3% | 32.3% |
 
-These timings are domain computation on the laptop, excluding rendering, input latency, cold startup and device constraints. WebKit's clock rounded to 1 ms in the measurements. The lab stays at the first row's workload. Physical iPhone latency remains to be measured.
+All three searches found an action with zero simulated severe landings in these cases. The adaptive closest mean distance differed from the reference by at most 0.001 m in this set. These are controlled scenarios and a finite reference grid. An independent sweep found setups with larger green gaps, so narrow optimum regions can still be missed. The grid comparisons establish no general error bound.
 
-## Remaining limits in priority order
+## Browser computation
 
-1. **Personal evidence.** Verify compatible endpoint, ground plane, ball mode and aim. Collect confirmed-full equipment-specific evidence across comparable dates. Validate missingness, estimator thresholds and risk stability on held-out visits. Personal predictions and calibration remain withheld.
-2. **Course pilot.** Confirm current course routing, green/hazard polygons, associations and penalty/OB rules before classifying real geometry. The proof is a map and the virtual classifier supports simple rings.
-3. **Transfer and final outcomes.** Add separate validation for on-course carry, trajectory crossings, rollout, final lie and drop rules before claiming course outcome probabilities or expected strokes.
-4. **Review and device performance.** The current experiment is for local evaluation. Owner review, physical phone checks and any production rollout are distinct later steps.
+Apple M5, Chromium 159.0.8154.6 and WebKit 27.2 in iPhone 13 emulation. One run per browser, with 10 warmups and 40 measured iterations per case. The timed search includes evaluation, Pareto filtering and selecting the balanced action. The benchmark consumed the candidate counts and resulting frequencies. Results agreed across engines. A separate CPU profile put the largest share of execution in the ring containment test. Rendering, input-to-paint latency and physical phone performance are outside these numbers.
+
+| Scene | Clubs × pairs | Candidates | Chromium search median / p95 | WebKit search median / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Virtual | 3 × 96 | 213 | 2.8 / 3.1 ms | 2 / 3 ms |
+| Furesø F4 | 3 × 96 | 222 | 10.2 / 11 ms | 9 / 10 ms |
+| Furesø F4 | 3 × 300 | 231 | 34.6 / 37 ms | 30 / 31 ms |
+| Furesø F4 stress | 12 × 300 | 924 | 141.7 / 152.7 ms | 125 / 127 ms |
+
+The Lab uses the 3 × 96 case. One-aim club comparison on F4 had p95 of 0.2 ms in Chromium and 1 ms at WebKit clock resolution. The optional four-date sensitivity disclosure had p95 of 32.3 ms and 29 ms respectively. The 12-club workload repeats existing synthetic distributions with distinct IDs to measure computation. That case would need a separate performance decision before interactive use.
+
+## Remaining evidence
+
+Vendor field confirmation and independent landing measurements, comparable practice dates, field and rules verification of F4, and chronological on-course transfer validation remain open. Outcomes stop at first landing. Venue conditions, bounce, rollout and final lie need separate evidence and modelling.
