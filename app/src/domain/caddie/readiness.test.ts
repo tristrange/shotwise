@@ -182,8 +182,12 @@ describe('evidence readiness tiers (C1.1)', () => {
   });
 
   it('keeps unassigned shots in a distinct series instead of blending them', () => {
-    const { data, equipment, shots } = buildData({ assign: 'none' });
-    const report = reportFor(data, equipment.id, verifiedEndpointsFor(shots));
+    const { data, shots } = buildData({ assign: 'none' });
+    const report = reportFor(
+      { ...data, equipment: [] },
+      null,
+      verifiedEndpointsFor(shots),
+    );
     const tier = report.tiers['confirmed-incl-block-unassigned'];
     // All rows are unassigned: nothing reaches the assigned series; the
     // unassigned series carries the confirmed-full evidence on its own.
@@ -198,6 +202,65 @@ describe('evidence readiness tiers (C1.1)', () => {
     expect(report.tiers['confirmed-physical'].series.unassigned.admitted).toBe(
       0,
     );
+  });
+
+  it('withholds unassigned readiness across replacement equipment while retaining coverage', () => {
+    const { data, equipment, other, shots } = buildData({ assign: 'none' });
+    const endpoints = verifiedEndpointsFor(shots);
+    const input: Dataset = {
+      ...data,
+      equipment: [{ ...equipment, status: 'retired' }, other],
+    };
+    for (const policy of [
+      'confirmed-incl-block-unassigned',
+      'assessed-full',
+    ] as const) {
+      expect(
+        reportFor(input, null, endpoints).tiers[policy].series.unassigned,
+      ).toMatchObject({
+        recordedPairs: 36,
+        paired: 36,
+        qualifyingVisits: 3,
+        ready: false,
+      });
+    }
+  });
+
+  it('counts intent within each physical or unassigned series', () => {
+    const { data, equipment, other, shots } = buildData({ assign: 'all' });
+    const unassigned = shots.at(-1);
+    if (!unassigned) throw new Error('Expected shot evidence');
+    const input: Dataset = {
+      ...data,
+      shots: shots.map((shot, index) =>
+        index < 12
+          ? { ...shot, review: { ...shot.review, intent: 'partial' } }
+          : shot,
+      ),
+      equipmentAssignments: data.equipmentAssignments
+        .filter(({ shotId }) => shotId !== unassigned.id)
+        .map((assignment, index) =>
+          index < 12 ? { ...assignment, equipmentId: other.id } : assignment,
+        ),
+    };
+    const endpoints = verifiedEndpointsFor(shots);
+    const first = reportFor(input, equipment.id, endpoints).tiers[
+      'assessed-full'
+    ].series;
+    const second = reportFor(input, other.id, endpoints).tiers['assessed-full']
+      .series;
+    expect(first.assigned.intent).toMatchObject({
+      confirmedFull: 23,
+      partial: 0,
+    });
+    expect(second.assigned.intent).toMatchObject({
+      confirmedFull: 0,
+      partial: 12,
+    });
+    expect(first.unassigned.intent).toMatchObject({
+      confirmedFull: 1,
+      partial: 0,
+    });
   });
 
   it('admits assessed full (incl. unassigned) only in the widest tier', () => {
@@ -371,11 +434,13 @@ describe('evidence readiness tiers (C1.1)', () => {
     for (const policy of READINESS_POLICIES) {
       expect(report.tiers[policy].series.assigned.admitted).toBe(0);
     }
-    // The 34 unassigned confirmed-full shots form their own series.
     expect(
-      report.tiers['confirmed-incl-block-unassigned'].series.unassigned
-        .admitted,
-    ).toBe(34);
+      report.tiers['confirmed-incl-block-unassigned'].series.unassigned,
+    ).toMatchObject({
+      admitted: 34,
+      paired: 34,
+      ready: false,
+    });
   });
 
   it('applies the same-day rule: same-day sessions count as one visit', () => {

@@ -75,21 +75,21 @@ export const READINESS_POLICY_LABELS: Record<ReadinessPolicy, string> = {
   'assessed-full': 'Assessed full (incl. automatic), incl. unassigned',
 };
 
+type IntentEvidence = {
+  partial: number;
+  unknownIntent: number;
+  assessedFull: number;
+  confirmedFull: number;
+  blockConfirmed: number;
+};
+
 /** Candidate-level counts shared by every tier. */
-export type ReadinessEvidence = {
+export type ReadinessEvidence = IntentEvidence & {
   /** Candidate rows for the club label in the date window. */
   candidates: number;
   /** Rows admitted under the tier policy (sum of both series). */
   admitted: number;
   excluded: number;
-  /** Manual partial intent: excluded from every full-swing policy. */
-  partial: number;
-  /** Explicit unknown intent abstains: counted, never promoted to full. */
-  unknownIntent: number;
-  assessedFull: number;
-  confirmedFull: number;
-  /** Shots whose intent was confirmed by an in-memory block. */
-  blockConfirmed: number;
   unassigned: number;
   needsReview: number;
   /** Assigned to a different physical equipment — never blended in. */
@@ -104,6 +104,7 @@ export type ReadinessEvidence = {
  * series when continuity is unknown. `ready` applies the existing 30/3/5
  * sample/date gates (30 pairs, 3 qualifying visits, 5 pairs per visit). */
 export type ReadinessSeries = {
+  intent: IntentEvidence;
   admitted: number;
   recordedPairs: number;
   datesWithPairs: number;
@@ -132,6 +133,7 @@ export type ReadinessReport = {
   clubLabel: string;
   /** Physical equipment the 'confirmed-physical' tier resolves against, if any. */
   equipmentId: string | null;
+  unassignedContinuityUncertain: boolean;
   basis: Basis;
   protocolId: string;
   from: string | null;
@@ -184,7 +186,8 @@ function scanCandidates({
   from?: string;
   through: string;
   blocks: readonly ReadinessBlock[];
-}): { candidates: Candidate[]; gatedLabel: number; suspectedWrong: number } {
+}) {
+  const assignedEquipmentIds = new Set<string>();
   const active = data.sessions.filter(
     (session) => !session.archived && session.date <= through,
   );
@@ -231,6 +234,7 @@ function scanCandidates({
       continue;
     }
     const assignment = assignments.get(id);
+    if (assignment) assignedEquipmentIds.add(assignment.equipmentId);
     const status = assignmentStatus(shot, assignment);
     let assignmentClass: AssignmentClass;
     if (!assignment) assignmentClass = 'unassigned';
@@ -265,7 +269,7 @@ function scanCandidates({
       endpoint: endpoints.get(id),
     });
   }
-  return { candidates, gatedLabel, suspectedWrong };
+  return { candidates, gatedLabel, suspectedWrong, assignedEquipmentIds };
 }
 
 /** Tier admission. No contact gate (mishits and uncertain contact stay in
@@ -296,6 +300,16 @@ function tierAdmitted(policy: ReadinessPolicy, candidate: Candidate): boolean {
 
 function count<T>(items: readonly T[], predicate: (item: T) => boolean) {
   return items.reduce((sum, item) => sum + (predicate(item) ? 1 : 0), 0);
+}
+
+function summarizeIntent(population: readonly Candidate[]): IntentEvidence {
+  return {
+    partial: count(population, (row) => row.intent === 'partial'),
+    unknownIntent: count(population, (row) => row.intent === 'unknown'),
+    assessedFull: count(population, (row) => row.intent === 'assessed-full'),
+    confirmedFull: count(population, (row) => row.intent === 'confirmed-full'),
+    blockConfirmed: count(population, (row) => row.blockConfirmed),
+  };
 }
 
 function hasPair(
@@ -350,6 +364,7 @@ function seriesFor(
   const used = eligible.reduce((n, { pairs }) => n + pairs, 0);
   return {
     admitted: admitted.length,
+    intent: summarizeIntent(population),
     recordedPairs: measured.length,
     datesWithPairs: new Set(measured.map(({ date }) => date)).size,
     missingMeasurements: population.length - measured.length,
@@ -400,15 +415,16 @@ export function assessReadiness({
   through: string;
   blocks?: readonly ReadinessBlock[];
 }): ReadinessReport {
-  const { candidates, gatedLabel, suspectedWrong } = scanCandidates({
-    data,
-    clubLabel,
-    equipmentId,
-    endpoints,
-    from,
-    through,
-    blocks,
-  });
+  const { candidates, gatedLabel, suspectedWrong, assignedEquipmentIds } =
+    scanCandidates({
+      data,
+      clubLabel,
+      equipmentId,
+      endpoints,
+      from,
+      through,
+      blocks,
+    });
   const assigned = candidates.filter((row) => row.assignmentClass === 'this');
   const currentEquipment = data.equipment.some(
     ({ id, status }) => id === equipmentId && status === 'in-bag',
@@ -419,11 +435,7 @@ export function assessReadiness({
   const baseEvidence = {
     candidates: candidates.length,
     excluded: count(candidates, (row) => row.excluded),
-    partial: count(candidates, (row) => row.intent === 'partial'),
-    unknownIntent: count(candidates, (row) => row.intent === 'unknown'),
-    assessedFull: count(candidates, (row) => row.intent === 'assessed-full'),
-    confirmedFull: count(candidates, (row) => row.intent === 'confirmed-full'),
-    blockConfirmed: count(candidates, (row) => row.blockConfirmed),
+    ...summarizeIntent(candidates),
     unassigned: unassigned.length,
     needsReview: count(
       candidates,
@@ -433,7 +445,13 @@ export function assessReadiness({
     gatedLabel,
     suspectedWrong,
   };
+  const unassignedContinuityUncertain =
+    assignedEquipmentIds.size > 1 ||
+    baseEvidence.needsReview > 0 ||
+    data.equipment.filter(({ inrangeLabel }) => inrangeLabel === clubLabel)
+      .length > 1;
   function evaluate(policy: ReadinessPolicy): ReadinessTier {
+    const unassignedEvidence = seriesFor(unassigned, policy, basis, protocolId);
     const series = {
       assigned: seriesFor(
         assigned,
@@ -442,7 +460,10 @@ export function assessReadiness({
         protocolId,
         currentEquipment,
       ),
-      unassigned: seriesFor(unassigned, policy, basis, protocolId),
+      unassigned: {
+        ...unassignedEvidence,
+        ready: unassignedEvidence.ready && !unassignedContinuityUncertain,
+      },
     };
     return {
       policy,
@@ -464,6 +485,7 @@ export function assessReadiness({
   return {
     clubLabel,
     equipmentId,
+    unassignedContinuityUncertain,
     basis,
     protocolId,
     from: from ?? null,
