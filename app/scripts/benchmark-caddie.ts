@@ -133,16 +133,21 @@ for (const { engine, device, label } of [
         const mapped = pilot.coursePilot(
           course.parseCourseGeometryText(courseFile),
         );
-        const line = route.routeSegments(mapped.route);
+        const view = mapped.holes.find(
+          (hole) => hole.status === 'mapped' && hole.view,
+        )?.view;
+        if (!view?.route || !view.greenAnchor)
+          throw new Error('Expected a mapped course hole');
+        const line = route.routeSegments(view.route);
         scenes.push({
-          name: mapped.label,
+          name: view.label,
           hole: {
             player: route.positionOnRoute(
               line,
               Math.max(0, Math.round(line.total - 150)),
             ),
-            centre: mapped.greenAnchor,
-            surfaces: mapped.surfaces,
+            centre: view.greenAnchor,
+            surfaces: view.surfaces ?? mapped.surfaces,
           },
         });
       }

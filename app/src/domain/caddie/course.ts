@@ -76,6 +76,10 @@ const fileSchema = z.object({
         id: text,
         number: z.int().positive().optional(),
         par: z.int().min(3).max(6).optional(),
+        // 'mapped' holes carry route/tee/green associations. 'unmapped'
+        // holes are declared scorecard metadata (number/par) whose geometry
+        // is unknown in the source extract and must not be fabricated.
+        status: z.enum(['mapped', 'unmapped']).default('mapped'),
       }),
     )
     .min(1)
@@ -295,8 +299,17 @@ export function parseCourseGeometry(input: unknown): CourseGeometry {
       polygon: boundary.polygon && projectPolygon(boundary.polygon, project),
     },
   };
-  for (const { id } of holes) {
+  for (const { id, status } of holes) {
     const route = featuresForHole(result, id, 'route');
+    const targetGreens = featuresForHole(result, id, 'target-green');
+    const tees = featuresForHole(result, id, 'tee');
+    if (status === 'unmapped') {
+      if (route.length || targetGreens.length || tees.length)
+        throw new RangeError(
+          `Unmapped hole "${id}" must not declare route, target-green or tee associations`,
+        );
+      continue;
+    }
     const line = route[0]?.geometry;
     if (
       route.length !== 1 ||
@@ -306,10 +319,7 @@ export function parseCourseGeometry(input: unknown): CourseGeometry {
       )
     )
       throw new RangeError(`Hole "${id}" needs one route with distinct points`);
-    if (
-      featuresForHole(result, id, 'target-green').length !== 1 ||
-      featuresForHole(result, id, 'tee').length === 0
-    )
+    if (targetGreens.length !== 1 || tees.length === 0)
       throw new RangeError(
         `Hole "${id}" needs one target green and at least one tee`,
       );

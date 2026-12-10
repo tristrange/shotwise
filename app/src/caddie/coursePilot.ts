@@ -1,7 +1,27 @@
 import type { MappedSurface, Point } from '../domain/caddie/approach';
-import type { CourseMapContext } from './LandingMap';
 
-export type CoursePilot = CourseMapContext & {
+export type CourseMapContext = {
+  label: string;
+  route?: readonly Point[];
+  tees?: readonly Point[];
+  greenAnchor?: Point;
+  /** Evaluation and render surfaces for this hole: only its target green
+   * counts as a successful green. */
+  surfaces?: readonly MappedSurface[];
+};
+export type HoleStatus = 'mapped' | 'unmapped';
+export type HolePilot = {
+  id: string;
+  number?: number;
+  par?: number;
+  status: HoleStatus;
+  /** Present for mapped holes: the route, tees and target green anchor. */
+  view?: CourseMapContext;
+};
+export type CoursePilot = {
+  id: string;
+  name: string;
+  holes: readonly HolePilot[];
   surfaces: readonly MappedSurface[];
   attribution: string;
   attributionUrl: string;

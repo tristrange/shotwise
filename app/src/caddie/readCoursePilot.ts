@@ -3,8 +3,9 @@ import {
   parseCourseGeometryText,
   type CourseGeometry,
 } from '../domain/caddie/course';
+import type { MappedSurface } from '../domain/caddie/approach';
 import { containsSurface, type Point } from '../domain/caddie/geometry';
-import type { CoursePilot } from './coursePilot';
+import type { CourseMapContext, CoursePilot, HolePilot } from './coursePilot';
 
 const MAX_COURSE_BYTES = 2 * 1024 * 1024;
 
@@ -16,11 +17,35 @@ function ringCentre(ring: readonly Point[]) {
   return { x: centre.x / ring.length, y: centre.y / ring.length };
 }
 
-export function coursePilot(course: CourseGeometry): CoursePilot {
-  const hole = course.holes.find(({ id }) => id === 'F4') ?? course.holes[0];
-  if (!hole) throw new RangeError('Course has no playable hole.');
-  const route = featuresForHole(course, hole.id, 'route')[0]?.geometry;
-  const targetGreen = featuresForHole(course, hole.id, 'target-green')[0];
+/** Surfaces with only `targetGreenId` counted as a successful green. Other
+ * holes' target greens render and classify as other-green, so a neighbouring
+ * hole's green can never inflate the selected hole's Green frequency. */
+function surfacesFor(
+  course: CourseGeometry,
+  targetGreenId: string | undefined,
+): MappedSurface[] {
+  return course.features.flatMap(({ id, role, geometry, verification }) => {
+    if (geometry.kind !== 'polygon' || role === 'route') return [];
+    const kind =
+      role === 'other' ||
+      (role === 'out-of-bounds' && verification !== 'verified')
+        ? 'unknown'
+        : role === 'tee'
+          ? 'fairway'
+          : role === 'green' && id !== targetGreenId
+            ? 'other-green'
+            : role;
+    return [{ id, kind, polygons: geometry.polygon }];
+  });
+}
+
+function holeView(
+  course: CourseGeometry,
+  holeId: string,
+  label: string,
+): CourseMapContext {
+  const route = featuresForHole(course, holeId, 'route')[0]?.geometry;
+  const targetGreen = featuresForHole(course, holeId, 'target-green')[0];
   const green = targetGreen?.geometry;
   if (!targetGreen || route?.kind !== 'line' || green?.kind !== 'polygon')
     throw new RangeError(
@@ -38,7 +63,7 @@ export function coursePilot(course: CourseGeometry): CoursePilot {
   if (!greenAnchor)
     throw new RangeError('No target point found for the selected green.');
 
-  const tees = featuresForHole(course, hole.id, 'tee').flatMap(
+  const tees = featuresForHole(course, holeId, 'tee').flatMap(
     ({ geometry }) => {
       if (geometry.kind === 'point') return [geometry.point];
       if (geometry.kind === 'polygon')
@@ -48,25 +73,39 @@ export function coursePilot(course: CourseGeometry): CoursePilot {
   );
 
   return {
-    label: `${course.name} · ${hole.id}`,
+    label,
     route: route.line,
     tees,
     greenAnchor,
-    surfaces: course.features.flatMap(
-      ({ id, role, geometry, verification }) => {
-        if (geometry.kind !== 'polygon' || role === 'route') return [];
-        const kind =
-          role === 'other' ||
-          (role === 'out-of-bounds' && verification !== 'verified')
-            ? 'unknown'
-            : role === 'tee'
-              ? 'fairway'
-              : role === 'green' && id !== targetGreen.id
-                ? 'other-green'
-                : role;
-        return [{ id, kind, polygons: geometry.polygon }];
-      },
-    ),
+    surfaces: surfacesFor(course, targetGreen.id),
+  };
+}
+
+export function coursePilot(course: CourseGeometry): CoursePilot {
+  const holes: HolePilot[] = course.holes.map((hole) => {
+    const label = `${course.name} · ${hole.id}`;
+    if (hole.status === 'unmapped')
+      return {
+        id: hole.id,
+        number: hole.number,
+        par: hole.par,
+        status: 'unmapped',
+      };
+    return {
+      id: hole.id,
+      number: hole.number,
+      par: hole.par,
+      status: 'mapped',
+      view: holeView(course, hole.id, label),
+    };
+  });
+  return {
+    id: course.id,
+    name: course.name,
+    holes,
+    // Context surfaces for views without a selected mapped hole: no green
+    // counts as successful there.
+    surfaces: surfacesFor(course, undefined),
     attribution: course.source.attribution,
     attributionUrl: course.source.attributionUrl ?? course.source.url,
     license: course.source.license.id,
@@ -74,6 +113,15 @@ export function coursePilot(course: CourseGeometry): CoursePilot {
     extracted: course.source.snapshot.slice(0, 10),
     sourceUrl: course.source.url,
   };
+}
+
+/** View for a mapped hole, or undefined for unmapped/absent holes. */
+export function mappedHoleView(
+  pilot: CoursePilot,
+  holeId: string,
+): CourseMapContext | undefined {
+  const hole = pilot.holes.find((entry) => entry.id === holeId);
+  return hole?.status === 'mapped' ? hole.view : undefined;
 }
 
 export async function readCoursePilot(file: File) {

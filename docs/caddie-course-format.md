@@ -4,7 +4,7 @@ The Lab loads a vector JSON file locally. The format is `shotwise-course-geometr
 
 | Field | Contract |
 | --- | --- |
-| `id`, `name`, `holes` | Course identifier and display name. Each hole has a unique ID and optional number and par. |
+| `id`, `name`, `holes` | Course identifier and display name. Each hole has a unique ID and optional number and par. A hole also has a `status`: `mapped` (default) holes must declare exactly one route, one target green and at least one tee; `unmapped` holes are declared scorecard metadata whose geometry is unknown in the source extract and must not declare route/tee/green associations. |
 | `coordinates` | Projected ETRS89 / UTM 32N (`EPSG:25832`) or WGS84 / UTM 32N (`EPSG:32632`) pairs are easting, northing in metres with a declared origin. WGS84 geographic pairs are longitude, latitude in degrees and use a local east/north tangent plane at the declared origin. All points stay within 10 km of the course origin. The F4 compass uses projected grid north. |
 | `source` | Extract provider, snapshot time, source URL, attribution and licence name/URL, plus optional sequence and checksums. The dated snapshot identifies the extract. V1 declares `localOnly: true`. |
 | `features` | A route line, tee points or areas, green, fairway, bunker, water, other surface or explicitly mapped OB. A polygon surface consists of parts with `outer` and optional `holes`. Outer and inner edges are included. Hole interiors are removed. Disjoint parts are a union. Optional source feature IDs and verification status travel with each feature. |
@@ -20,6 +20,30 @@ uv run --python 3.13 app/scripts/audit-caddie-osm.py /path/to/denmark-261208.osm
   --bundle /path/to/local/furesoe-f4.json \
   --proof /path/to/local/furesoe-f4-proof.html
 ```
+
+## Multi-hole and area bundles
+
+The same script generalizes to multiple holes and to courses without a mapped facility outline:
+
+```sh
+# Any facility outline by OSM id, all routed holes (or a ref subset):
+uv run --python 3.13 app/scripts/audit-caddie-osm.py /path/to/denmark-261208.osm.pbf \
+  --course-out /path/to/local/koebenhavns-18.json --facility 35977420 --holes all
+
+# Furesø Farum loop only:
+uv run --python 3.13 app/scripts/audit-caddie-osm.py /path/to/denmark-261208.osm.pbf \
+  --course-out /path/to/local/furesoe-f9.json --facility 25477785 --holes F1,F2,F3,F4,F5,F6,F7,F8,F9
+
+# City Golf Copenhagen: no mapped outline or routes, so an explicit area plus
+# declared scorecard holes (see the audit report):
+uv run --python 3.13 app/scripts/audit-caddie-osm.py /path/to/denmark-261208.osm.pbf \
+  --course-out /path/to/local/city-golf-copenhagen.json \
+  --area 12.57194,55.64016,250 --course-id city-golf-copenhagen \
+  --course-name "City Golf Copenhagen" --holes none --declared-holes 1-9 \
+  --par 1=4,2=4,3=4,4=3,5=4,6=3,7=3,8=5,9=3
+```
+
+`--course-out` adds `--facility ID` (outline way/relation) or `--area LON,LAT,RADIUS_M`, `--holes REFS|all|none`, `--declared-holes 1-9`, `--par ID=PAR,...` and `--corridor M`. Endpoint association stays spatial (tee/green within 10 m of the route ends); corridor features keep `nearby` status. `--par` values are scorecard metadata recorded in the verification notes, never geometry. Whole-facility dumps can exceed the v1 caps (512 features / 1,536 associations), so package per loop or per hole group; the loader rejects oversized files explicitly. The legacy `--bundle` F4 output is unchanged and still reproduces byte-for-byte from the pinned extract. [City Golf Copenhagen audit](caddie-city-golf.md).
 
 Open `/caddie.html` on Shotwise's Vite dev server. Open **Local course file** under **Shot setup**, then choose the JSON. The Lab defaults to an approach position. **Hole view** shows the route, and **Landing area** zooms to the target. Map taps move the ball, target or aim according to the selected tool. Sliders also adjust the ball along the route, the target and aim.
 

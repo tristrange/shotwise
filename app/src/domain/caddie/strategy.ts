@@ -69,9 +69,45 @@ function exposureLimit(ordered: readonly Candidate[], preference: number) {
   return conservative + (aggressive - conservative) * (1 - preference / 100);
 }
 
+/** Unknown-terrain exposure limit. Unmapped areas are not known-severe, but a
+ * conservative choice must not shift risk into them: the limit interpolates
+ * between the front's least-unknown action and the most-green action's
+ * unknown share, exactly like the severe-exposure limit.
+ */
+export function unknownExposureLimit(
+  ordered: readonly Candidate[],
+  preference: number,
+) {
+  if (!Number.isFinite(preference) || preference < 0 || preference > 100)
+    throw new RangeError('Risk preference must be between 0 and 100');
+  const first = ordered[0];
+  if (!first) return 0;
+  const aggressive = first.frequencies.unknown;
+  const conservative = ordered.reduce(
+    (best, row) => Math.min(best, row.frequencies.unknown),
+    aggressive,
+  );
+  return conservative + (aggressive - conservative) * (1 - preference / 100);
+}
+
 function constrainedChoice(ordered: readonly Candidate[], preference: number) {
-  const limit = exposureLimit(ordered, preference);
-  return ordered.find((row) => severeFrequency(row) <= limit + EPSILON);
+  const severeLimit = exposureLimit(ordered, preference);
+  const unknownLimit = unknownExposureLimit(ordered, preference);
+  const withinSevere = ordered.filter(
+    (row) => severeFrequency(row) <= severeLimit + EPSILON,
+  );
+  const withinBoth = withinSevere.find(
+    (row) => row.frequencies.unknown <= unknownLimit + EPSILON,
+  );
+  if (withinBoth) return withinBoth;
+  // The unknown limit is a hard preference when feasible; when no action
+  // satisfies it, take the least-unknown action that respects the severe
+  // limit so risk is never shifted into unmapped terrain unnecessarily.
+  return withinSevere.reduce<Candidate | undefined>(
+    (best, row) =>
+      !best || row.frequencies.unknown < best.frequencies.unknown ? row : best,
+    undefined,
+  );
 }
 
 function similarAction(a: Candidate, b: Candidate) {
@@ -116,6 +152,7 @@ export function compareStrategies(
     recommended,
     alternatives,
     exposureLimit: exposureLimit(ordered, preference),
+    unknownLimit: unknownExposureLimit(ordered, preference),
   };
 }
 
