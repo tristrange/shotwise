@@ -5,6 +5,7 @@
 """Audit six Copenhagen-area facilities from a local Geofabrik Denmark PBF."""
 
 import argparse
+import hashlib
 import json
 from collections import Counter
 from dataclasses import dataclass
@@ -38,6 +39,7 @@ class Feature:
     geometry: BaseGeometry
     ref: str
     name: str
+    osm_type: str
 
 
 def feature_kind(tags):
@@ -72,12 +74,15 @@ def read_features(pbf):
                 if kind == "out_of_bounds" and obj.from_way():
                     continue  # The tagged way supplies the same boundary.
                 osm_id = obj.orig_id()
+                osm_type = "way" if obj.from_way() else "relation"
                 raw = factory.create_multipolygon(obj)
             elif obj.is_node():
+                osm_type = "node"
                 osm_id, raw = obj.id, factory.create_point(obj)
             elif obj.is_way() and (
                 kind in {"hole", "out_of_bounds"} or not obj.is_closed()
             ):
+                osm_type = "way"
                 osm_id, raw = obj.id, factory.create_linestring(obj)
             else:
                 continue
@@ -95,6 +100,7 @@ def read_features(pbf):
             transform(geometry, project, interleaved=False),
             obj.tags.get("ref", ""),
             obj.tags.get("name", ""),
+            osm_type,
         )
         if kind == "course":
             if obj.is_area() and obj.from_way():
@@ -149,16 +155,21 @@ def report(course, features):
     }
 
 
-def write_proof(output, course, features, timestamp):
-    nearby = [f for f in features if course.geometry.covers(f.geometry.centroid)]
+def furesoe_route(course, features):
     routes = [
         f
-        for f in nearby
+        for f in features
         if f.kind == "hole" and f.ref == "F4" and f.geometry.geom_type == "LineString"
+        and course.geometry.covers(f.geometry.centroid)
     ]
     if len(routes) != 1:
         raise ValueError(f"Expected one Furesø F4 route, found {len(routes)}")
-    route = routes[0]
+    return routes[0]
+
+
+def write_proof(output, course, features, timestamp):
+    nearby = [f for f in features if course.geometry.covers(f.geometry.centroid)]
+    route = furesoe_route(course, nearby)
     corridor = route.geometry.buffer(38)
     left, bottom, right, top = corridor.bounds
     width, height = right - left, top - bottom
@@ -223,12 +234,109 @@ The crop can include neighbouring holes. Confirm current hazards and boundaries 
     }
 
 
+
+def polygon_parts(geometry):
+    if geometry.geom_type == "Polygon":
+        return [{"outer": list(geometry.exterior.coords),
+                 "holes": [list(ring.coords) for ring in geometry.interiors]}]
+    return [part for item in getattr(geometry, "geoms", ())
+            for part in polygon_parts(item)]
+
+
+def osm_ref(feature):
+    return {"type": feature.osm_type, "id": feature.osm_id}
+
+
+def write_bundle(output, course, features, source):
+    route = furesoe_route(course, features)
+    start, end = Point(route.geometry.coords[0]), Point(route.geometry.coords[-1])
+    corridor = route.geometry.buffer(65)
+    bundle_features = []
+    associations = []
+
+    def add(feature, role, geometry, association=None, status="mapped"):
+        feature_id = f"{feature.osm_type}/{feature.osm_id}"
+        bundle_features.append({
+            "id": feature_id, "role": role, "geometry": geometry,
+            "osm": osm_ref(feature),
+            **({"hazard": feature.kind != "natural-water"} if role == "water" else {}),
+        })
+        if association:
+            associations.append({
+                "hole": "F4", "role": association, "feature": feature_id, "status": status,
+            })
+
+    add(route, "route", {"line": list(route.geometry.coords)}, "route")
+    candidates = sorted(
+        (f for f in features if f.kind in SURFACES and corridor.intersects(f.geometry)),
+        key=lambda f: (f.kind, f.osm_type, f.osm_id),
+    )
+    plausible_greens = [
+        f for f in candidates if f.kind == "green"
+        and f.geometry.distance(end) <= 10 and polygon_parts(f.geometry)
+    ]
+    if not plausible_greens:
+        raise ValueError("No polygon green within 10 m of the F4 route end")
+    target = min(plausible_greens, key=lambda f: (f.geometry.distance(end), f.osm_id))
+    for f in candidates:
+        role = "water" if f.kind in WATER else f.kind
+        if f.kind == "tee" and f.geometry.geom_type == "Point":
+            geometry = {"point": (f.geometry.x, f.geometry.y)}
+        elif parts := polygon_parts(f.geometry):
+            geometry = {"polygon": parts}
+        else:
+            continue
+        if f == target:
+            add(f, role, geometry, "target-green")
+        elif f.kind == "tee" and f.geometry.distance(start) <= 10:
+            add(f, role, geometry, "tee")
+        elif role in {"fairway", "bunker", "water"}:
+            add(f, role, geometry, role, "nearby")
+        else:
+            add(f, role, geometry)
+    if not any(a["role"] == "tee" for a in associations):
+        raise ValueError("No mapped tee within 10 m of the F4 route start")
+
+    bundle = {
+        "format": "shotwise-course-geometry", "version": 1,
+        "id": "furesoe-golfklub", "name": "Furesø Golfklub",
+        "coordinates": {
+            "system": "projected", "crs": "EPSG:25832",
+            "axes": "easting-northing", "units": "metre",
+            "origin": {"easting": start.x, "northing": start.y},
+        },
+        "source": source, "holes": [{"id": "F4", "number": 4}],
+        "features": bundle_features, "associations": associations,
+        "boundary": {
+            "status": "unknown", "polygon": polygon_parts(course.geometry),
+            "osm": osm_ref(course), "note": "Mapped facility outline. Playing boundary unknown.",
+        },
+        "verification": {
+            "status": "unverified",
+            "notes": [
+                "Endpoint association is spatial. Fairway, bunker and water features intersect a 65 m routing corridor.",
+                "Nearby features may belong to other holes. Coverage, penalty areas and playing boundaries need field verification.",
+            ],
+        },
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    data = json.dumps(bundle, separators=(",", ":"), ensure_ascii=False) + "\n"
+    output.write_text(data, encoding="utf-8")
+    return {
+        "path": str(output), "way": route.osm_id, "route_metres": round(route.geometry.length, 2),
+        "bytes": len(data.encode("utf-8")), "surfaces": dict(Counter(f["role"] for f in bundle_features)),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pbf", type=Path, help="Local Denmark .osm.pbf file")
     parser.add_argument(
         "--proof", type=Path, help="Optional offline F4 HTML output path"
     )
+    parser.add_argument("--bundle", type=Path, help="Optional local-only F4 course JSON output path")
+    parser.add_argument("--source-url", default="https://download.geofabrik.de/europe/denmark/denmark-261208.osm.pbf",
+                        help="URL of the supplied extract for bundle provenance")
     args = parser.parse_args()
     with osmium.io.Reader(str(args.pbf)) as reader:
         header = reader.header()
@@ -247,6 +355,18 @@ def main():
         result["proof"] = write_proof(
             args.proof, footprints[FURESOE], features, timestamp
         )
+    if args.bundle:
+        with args.pbf.open("rb") as pbf:
+            digest = hashlib.file_digest(pbf, "sha256").hexdigest()
+        source = {
+            "provider": "Geofabrik Denmark OpenStreetMap extract",
+            "snapshot": timestamp, "url": args.source_url, "sequence": int(sequence),
+            "checksums": {"sha256": digest}, "localOnly": True,
+            "attribution": "© OpenStreetMap contributors",
+            "attributionUrl": "https://www.openstreetmap.org/copyright",
+            "license": {"id": "ODbL 1.0", "url": "https://opendatacommons.org/licenses/odbl/1-0/"},
+        }
+        result["bundle"] = write_bundle(args.bundle, footprints[FURESOE], features, source)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

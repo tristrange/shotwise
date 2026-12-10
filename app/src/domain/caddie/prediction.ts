@@ -22,9 +22,11 @@ export type LandingObservation = {
   rightM: number | null;
 };
 
-const MIN_PAIRS = 30;
-const MIN_VISITS = 3;
-const MIN_PAIRS_PER_VISIT = 5;
+export const LANDING_EVIDENCE_MINIMUM = {
+  pairs: 30,
+  visits: 3,
+  pairsPerVisit: 5,
+} as const;
 
 type LandingRequest = { clubId: string } & (
   { basis: 'synthetic' } | { basis: Basis; protocolId: string }
@@ -134,7 +136,7 @@ export function buildLandingModel(
 
   evidence.pairedVisits = visits.size;
   const qualifying = [...visits].filter(
-    ([, visit]) => visit.length >= MIN_PAIRS_PER_VISIT,
+    ([, visit]) => visit.length >= LANDING_EVIDENCE_MINIMUM.pairsPerVisit,
   );
   evidence.qualifyingVisits = qualifying.length;
   const landings = qualifying.flatMap(([visitId, visit]) => {
@@ -149,8 +151,8 @@ export function buildLandingModel(
 
   const [first, ...rest] = landings;
   return first &&
-    landings.length >= MIN_PAIRS &&
-    qualifying.length >= MIN_VISITS
+    landings.length >= LANDING_EVIDENCE_MINIMUM.pairs &&
+    qualifying.length >= LANDING_EVIDENCE_MINIMUM.visits
     ? { ...request, kind: 'available', evidence, landings: [first, ...rest] }
     : { ...request, kind: 'withheld', evidence };
 }

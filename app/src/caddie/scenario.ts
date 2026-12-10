@@ -1,4 +1,4 @@
-import type { Approach, Hazard, Point } from '../domain/caddie/approach';
+import type { Hazard, Point, VirtualApproach } from '../domain/caddie/approach';
 import {
   buildLandingModel,
   type AvailableLandingModel,
@@ -89,7 +89,7 @@ function outline(
   });
 }
 
-export function makeApproach(scenario: Scenario): Approach {
+export function makeApproach(scenario: Scenario): VirtualApproach {
   const centre = {
     x: 0,
     y: Math.sqrt(scenario.distance ** 2 - scenario.playerX ** 2),
@@ -125,8 +125,4 @@ export function makeApproach(scenario: Scenario): Approach {
     green: outline(centre, scenario.width, scenario.depth, 24),
     hazards,
   };
-}
-
-export function aimAt(hole: Approach, offset: number): Point {
-  return { x: hole.centre.x + offset, y: hole.centre.y };
 }
