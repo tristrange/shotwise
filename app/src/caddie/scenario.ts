@@ -1,4 +1,9 @@
-import type { Approach, Hazard, Point } from '../domain/caddie/approach';
+import type {
+  Approach,
+  Hazard,
+  Point,
+  VirtualApproach,
+} from '../domain/caddie/approach';
 import {
   buildLandingModel,
   type AvailableLandingModel,
@@ -89,7 +94,7 @@ function outline(
   });
 }
 
-export function makeApproach(scenario: Scenario): Approach {
+export function makeApproach(scenario: Scenario): VirtualApproach {
   const centre = {
     x: 0,
     y: Math.sqrt(scenario.distance ** 2 - scenario.playerX ** 2),

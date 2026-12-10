@@ -1,70 +1,80 @@
 import type { AvailableLandingModel } from './prediction';
 
-/** Local metres, x right and y up the hole. Rings are simple polygons, with
- * an optional repeated closing vertex. The boundary belongs to its polygon.
- */
-export type Point = { x: number; y: number };
+import {
+  containsPoint,
+  prepareSurface,
+  type MultiPolygon,
+  type Point,
+} from './geometry';
+
+export { containsPoint, type Point } from './geometry';
+
 export type Hazard = { kind: 'water' | 'bunker'; ring: readonly Point[] };
-export type Approach = {
-  player: Point;
-  centre: Point;
+type Position = { player: Point; centre: Point };
+export type VirtualApproach = Position & {
   green: readonly Point[];
   hazards: readonly Hazard[];
 };
-export type Outcome = 'green' | 'bunker' | 'water' | 'other';
+export type MappedSurface = {
+  id: string;
+  kind: 'green' | 'bunker' | 'water' | 'fairway' | 'unknown' | 'out-of-bounds';
+  polygons: MultiPolygon;
+};
+export type MappedApproach = Position & { surfaces: readonly MappedSurface[] };
+export type Approach = VirtualApproach | MappedApproach;
+export type Outcome =
+  'green' | 'bunker' | 'water' | 'other' | 'unknown' | 'out-of-bounds';
 export const LANDING_OUTCOMES: readonly Outcome[] = [
   'green',
   'bunker',
   'water',
+  'out-of-bounds',
   'other',
+  'unknown',
 ];
 export type Frequencies = Record<Outcome, number>;
 type LandingMarker = { point: Point; outcome: Outcome; weight: number };
 type ApproachSummary = { frequencies: Frequencies; meanDistanceM: number };
 
-const EDGE_TOLERANCE_M = 1e-8;
-
-export function containsPoint(ring: readonly Point[], point: Point): boolean {
-  let previous = ring.at(-1);
-  if (!previous || ring.length < 3) return false;
-  let inside = false;
-  for (const current of ring) {
-    const dx = current.x - previous.x;
-    const dy = current.y - previous.y;
-    const px = point.x - previous.x;
-    const py = point.y - previous.y;
-    if (
-      Math.abs(dx * py - dy * px) <=
-        EDGE_TOLERANCE_M * (Math.abs(dx) + Math.abs(dy)) &&
-      point.x >= Math.min(previous.x, current.x) - EDGE_TOLERANCE_M &&
-      point.x <= Math.max(previous.x, current.x) + EDGE_TOLERANCE_M &&
-      point.y >= Math.min(previous.y, current.y) - EDGE_TOLERANCE_M &&
-      point.y <= Math.max(previous.y, current.y) + EDGE_TOLERANCE_M
-    )
-      return true;
-    if (current.y > point.y !== previous.y > point.y && px < (dx * py) / dy) {
-      inside = !inside;
+function prepareClassifier(hole: Approach): (point: Point) => Outcome {
+  if ('surfaces' in hole) {
+    const surfaces = hole.surfaces.map(({ kind, polygons }) => ({
+      kind,
+      contains: prepareSurface(polygons),
+    }));
+    return (point) => {
+      let outcome: Outcome | undefined;
+      let fairway = false;
+      for (const { kind, contains } of surfaces) {
+        if (!contains(point)) continue;
+        if (kind === 'fairway') {
+          fairway = true;
+        } else if (outcome && outcome !== kind) {
+          return 'unknown';
+        } else {
+          outcome = kind;
+        }
+      }
+      return outcome ?? (fairway ? 'other' : 'unknown');
+    };
+  }
+  return (point) => {
+    let bunker = false;
+    for (const hazard of hole.hazards) {
+      if (!containsPoint(hazard.ring, point)) continue;
+      if (hazard.kind === 'water') return 'water';
+      bunker = true;
     }
-    previous = current;
-  }
-  return inside;
-}
-
-function classify(hole: Approach, point: Point): Outcome {
-  let bunker = false;
-  for (const hazard of hole.hazards) {
-    if (!containsPoint(hazard.ring, point)) continue;
-    if (hazard.kind === 'water') return 'water';
-    bunker = true;
-  }
-  if (bunker) return 'bunker';
-  return containsPoint(hole.green, point) ? 'green' : 'other';
+    if (bunker) return 'bunker';
+    return containsPoint(hole.green, point) ? 'green' : 'other';
+  };
 }
 
 function measure(
   hole: Approach,
   aim: Point,
   model: AvailableLandingModel,
+  classify: (point: Point) => Outcome,
   markers?: LandingMarker[],
 ): ApproachSummary {
   const dx = aim.x - hole.player.x;
@@ -74,7 +84,14 @@ function measure(
     throw new RangeError('Aim must be distinct from the player position');
   const x = dx / length;
   const y = dy / length;
-  const frequencies: Frequencies = { green: 0, bunker: 0, water: 0, other: 0 };
+  const frequencies: Frequencies = {
+    green: 0,
+    bunker: 0,
+    water: 0,
+    other: 0,
+    unknown: 0,
+    'out-of-bounds': 0,
+  };
   let mass = 0;
   let distance = 0;
   for (const { forwardM, rightM, weight } of model.landings) {
@@ -82,7 +99,7 @@ function measure(
       x: hole.player.x + forwardM * x + rightM * y,
       y: hole.player.y + forwardM * y - rightM * x,
     };
-    const outcome = classify(hole, point);
+    const outcome = classify(point);
     frequencies[outcome] += weight;
     mass += weight;
     distance +=
@@ -99,15 +116,28 @@ export function evaluateApproach(
   model: AvailableLandingModel,
 ) {
   const markers: LandingMarker[] = [];
-  return { ...measure(hole, aim, model, markers), markers };
+  return {
+    ...measure(hole, aim, model, prepareClassifier(hole), markers),
+    markers,
+  };
 }
 
 export type Objective =
   | { kind: 'green' }
   | { kind: 'water' }
   | { kind: 'distance' }
-  | { kind: 'weighted'; costs: Frequencies };
-type Candidate = ApproachSummary & { clubId: string; aim: Point };
+  | {
+      kind: 'weighted';
+      costs: Record<'green' | 'bunker' | 'water' | 'other', number> &
+        Partial<Record<'unknown' | 'out-of-bounds', number>>;
+    };
+export type Candidate = ApproachSummary & {
+  clubId: string;
+  aim: Point;
+  direction: Point;
+  evidence: AvailableLandingModel['evidence'];
+  basis: AvailableLandingModel['basis'];
+};
 
 function rank(
   candidate: Candidate,
@@ -132,7 +162,9 @@ function rank(
         f.green * c.green +
         f.bunker * c.bunker +
         f.water * c.water +
-        f.other * c.other;
+        f.other * c.other +
+        f.unknown * (c.unknown ?? c.other) +
+        f['out-of-bounds'] * (c['out-of-bounds'] ?? c.water);
       break;
     }
   }
@@ -155,6 +187,45 @@ function precedes(a: number[], b: number[]): boolean {
   return false;
 }
 
+export function prepareCandidateEvaluation(
+  hole: Approach,
+  models: readonly AvailableLandingModel[],
+) {
+  const context = models[0];
+  const orderedModels = [...models].sort((a, b) =>
+    a.clubId < b.clubId ? -1 : a.clubId > b.clubId ? 1 : 0,
+  );
+  for (const model of orderedModels) {
+    if (
+      context &&
+      (model.basis !== context.basis ||
+        (model.basis !== 'synthetic' &&
+          context.basis !== 'synthetic' &&
+          model.protocolId !== context.protocolId))
+    )
+      throw new RangeError(
+        'Club and aim search requires one compatible landing basis and protocol',
+      );
+  }
+  const classify = prepareClassifier(hole);
+  return (aims: readonly Point[]): Candidate[] =>
+    orderedModels.flatMap((model) =>
+      aims.map((aim) => {
+        const dx = aim.x - hole.player.x;
+        const dy = aim.y - hole.player.y;
+        const length = Math.hypot(dx, dy);
+        return {
+          clubId: model.clubId,
+          aim,
+          direction: { x: dx / length, y: dy / length },
+          evidence: model.evidence,
+          basis: model.basis,
+          ...measure(hole, aim, model, classify),
+        };
+      }),
+    );
+}
+
 export function optimizeApproach({
   hole,
   models,
@@ -166,34 +237,10 @@ export function optimizeApproach({
   aims: readonly Point[];
   objective: Objective;
 }): Candidate | null {
-  const context = models[0];
-  if (!context) return null;
-  const protocol =
-    context.basis === 'synthetic' ? undefined : context.protocolId;
   let best: { candidate: Candidate; rank: number[] } | null = null;
-  // Stable ID order is the last tie-break. All actions use the same fixed
-  // empirical support for a given club, including its rare observed misses.
-  for (const model of [...models].sort((a, b) =>
-    a.clubId < b.clubId ? -1 : a.clubId > b.clubId ? 1 : 0,
-  )) {
-    if (
-      model.basis !== context.basis ||
-      (model.basis !== 'synthetic' && model.protocolId !== protocol)
-    ) {
-      throw new RangeError(
-        'Club and aim search requires one compatible landing basis and protocol',
-      );
-    }
-    for (const aim of aims) {
-      const candidate = {
-        clubId: model.clubId,
-        aim,
-        ...measure(hole, aim, model),
-      };
-      const order = rank(candidate, hole.centre, objective);
-      if (!best || precedes(order, best.rank))
-        best = { candidate, rank: order };
-    }
+  for (const candidate of prepareCandidateEvaluation(hole, models)(aims)) {
+    const order = rank(candidate, hole.centre, objective);
+    if (!best || precedes(order, best.rank)) best = { candidate, rank: order };
   }
   return best?.candidate ?? null;
 }

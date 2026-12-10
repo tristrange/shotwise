@@ -111,6 +111,8 @@ describe('virtual approach', () => {
       water: 0.1,
       bunker: 0.2,
       other: 0.3,
+      unknown: 0,
+      'out-of-bounds': 0,
     });
     expect(
       Object.values(result.frequencies).reduce((sum, p) => sum + p),
@@ -218,5 +220,57 @@ describe('virtual approach', () => {
         objective: { kind: 'green' },
       }),
     ).toEqual(green);
+  });
+});
+
+describe('mapped approach', () => {
+  it('counts disjoint water, unresolved overlaps, holes and unmapped landings', () => {
+    const mapped: Approach = {
+      player: origin,
+      centre: { x: 0, y: 100 },
+      surfaces: [
+        {
+          id: 'green',
+          kind: 'green',
+          polygons: [{ outer: box(-10, 10, 95, 110), holes: [] }],
+        },
+        {
+          id: 'water',
+          kind: 'water',
+          polygons: [
+            { outer: box(5, 25, 92, 111), holes: [box(12, 18, 98, 102)] },
+            { outer: box(-20, -10, 90, 110), holes: [] },
+          ],
+        },
+        {
+          id: 'fairway',
+          kind: 'fairway',
+          polygons: [{ outer: box(-40, 40, 40, 85), holes: [] }],
+        },
+      ],
+    };
+    const result = evaluateApproach(
+      mapped,
+      mapped.centre,
+      model('7i', [
+        landing(100, 0),
+        landing(100, 7),
+        landing(100, 15),
+        landing(100, 19),
+        landing(100, -15),
+        landing(70, 0),
+        landing(20, 0),
+      ]),
+    );
+    expect(result.markers.map(({ outcome }) => outcome)).toEqual([
+      'green',
+      'unknown',
+      'unknown',
+      'water',
+      'water',
+      'other',
+      'unknown',
+    ]);
+    expect(result.frequencies.unknown).toBeCloseTo(3 / 7);
   });
 });
