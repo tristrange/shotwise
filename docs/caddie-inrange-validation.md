@@ -1,6 +1,6 @@
 # Inrange CSV validation request
 
-Draft only. Nothing has been sent. This note contains no shot data, private links or hosted artefacts; it asks for the field contract and a lightweight way to check it against independent evidence. It follows the open questions in [measurement readiness](caddie-measurements.md) and the evidence gates in [methodology](caddie-methodology.md).
+Draft for the owner to send. See the [measurement audit](caddie-measurements.md) for the existing proximity comparison.
 
 ## Email (paste-ready)
 
@@ -30,13 +30,13 @@ Thank you,
 
 Purpose: collect comparable full-swing blocks that test the field contract against independent evidence. Keep it close to normal practice — a short, repeatable run sheet, not a laboratory exercise.
 
-- **Setup:** one bay, one marked aim line, constant ball position and tee height. Hold club, ball model and equipment fixed for the whole block; any change starts a new block and date.
-- **Blocks:** hit an ordinary block (no target selected) and a targeted block (one fixed target distance) from the same bay and aim. Include deliberate draws and fades so shots land left and right of the reference line; do not change aim to manufacture them.
+- **Setup:** one bay, one marked aim line, constant ball position and tee height. Hold club, ball model and equipment fixed for the whole block; start a new block if one changes and keep the actual practice date.
+- **Blocks:** hit an ordinary block (no target selected) and a targeted block (one fixed target distance) from the same bay and aim. Keep the intended aim fixed and capture normal left and right finishes. Add a few deliberately shaped full swings only as a separate sign-check block if natural misses are one-sided.
 - **Displays:** record what the screen shows alongside the exported row — Target, Prox to Hole, signed From Centre, Launch Direction, and carry/flat-carry fields. Keep the exported sign; do not normalise or re-derive it.
-- **Precision:** export raw CSV at full precision and note the rounding of each field. Never reconstruct coordinates from already-rounded values.
+- **Precision:** save the original CSV and log the precision of the displayed and exported fields. Compare discrepancies at the accuracy supported by both sources.
 - **Independent evidence:** obtain a second measurement of first landing for a subset (for example a marked landing spot or an independent calibrated reference) giving forward and cross-track coordinates not computed from Carry, From Centre, Target and Prox together. The point is to break the shared-pipeline algebra, not to add more of it.
 - **Poor strikes and unknowns:** keep every full swing, including mishits and uncertain contact. Log missed or invalid readings separately with their counts. Do not filter to good strikes or drop rows with missing fields.
 - **Consistency:** record venue, bay, aim, target, club, ball model, conditions and any equipment note per shot on a simple run sheet. Same-day files count as one date.
-- **Stopping rule:** until the field contract is confirmed and a held-out check against the independent coordinates passes, publish no personal landing frequencies, club comparisons or range-to-course transfer claims. The lab remains fictional evidence only.
+- **Stopping rule:** until the field contract is confirmed and a held-out check against the independent coordinates passes, publish no personal landing frequencies, club comparisons or range-to-course transfer claims. Course simulations use synthetic shots. The local readiness view may count experimental range-ball pairs separately.
 
 Acceptance before any claim: vendor answers mapped to each header, comparable ordinary and targeted blocks on multiple dates, independent first-landing pairs, and a held-out reconciliation that discriminates between range and premium, carry and total, and real and flat carry. Missingness and severe misses stay visible rather than being trimmed.
