@@ -19,8 +19,8 @@ function displayRow(
   reason: string,
 ) {
   function displayTier(policy: (typeof READINESS_POLICIES)[number]) {
-    const { evidence, series } = report.tiers[policy];
-    const sample = series[seriesKey];
+    const sample = report.tiers[policy].series[seriesKey];
+    const { intent } = sample;
     return {
       eligible: sample.ready && !reason,
       paired: sample.paired,
@@ -29,11 +29,11 @@ function displayRow(
       availableDates: sample.datesWithPairs,
       missing: sample.missingMeasurements,
       incompatible: sample.incompatibleBasis,
-      confirmed: evidence.confirmedFull - evidence.blockConfirmed,
-      blockFull: evidence.blockConfirmed,
-      assessed: evidence.assessedFull,
-      partial: evidence.partial,
-      unknown: evidence.unknownIntent,
+      confirmed: intent.confirmedFull - intent.blockConfirmed,
+      blockFull: intent.blockConfirmed,
+      assessed: intent.assessedFull,
+      partial: intent.partial,
+      unknown: intent.unknownIntent,
       mishits: sample.usedMishits,
       uncertainContact: sample.usedUncertainContact,
     };
@@ -78,8 +78,7 @@ export function clubReadinessView(
         : unknownClub
           ? 'Club identity is unresolved.'
           : '';
-      const disputed = all.needsReview > 0;
-      const mixed = bag.length > 1 || disputed;
+      const mixed = report.unassignedContinuityUncertain;
       const labelPopulation = displayRow(
         report,
         'unassigned',
