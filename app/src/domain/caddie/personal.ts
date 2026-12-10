@@ -15,22 +15,17 @@ import {
 
 /** Supplied only by a source that establishes first landing, both Cartesian
  * axes, and a comparable aim protocol. Inrange CSV alone supplies no endpoints
- * that satisfy this contract.
+ * that satisfy this contract. The `verified` discriminant keeps tentative
+ * radial conversions (radial.ts) from being assignable here, and the gate
+ * rejects them at runtime even if force-cast.
  */
 export type VerifiedLanding = LandingPair & {
+  verified: true;
   basis: Basis;
   protocolId: string;
 };
 
-export function personalLandingModel({
-  data,
-  equipmentId,
-  endpoints,
-  basis,
-  protocolId,
-  from,
-  through,
-}: {
+export type PersonalGateInput = {
   data: Dataset;
   equipmentId: string;
   endpoints: ReadonlyMap<string, VerifiedLanding>;
@@ -38,14 +33,34 @@ export function personalLandingModel({
   protocolId: string;
   from?: string;
   through: string;
-}) {
-  const request = { clubId: equipmentId, basis, protocolId };
+};
+
+/** The strict verified personal adapter gate: the observations the personal
+ * landing model may consider. Assigned physical club, current assignment,
+ * confirmed full intent, compatible basis and protocol, active dates and
+ * exclusions are all evaluated before fitting. Exported so the readiness
+ * domain can report the same population without weakening it.
+ */
+export function personalGateObservations({
+  data,
+  equipmentId,
+  endpoints,
+  protocolId,
+  from,
+  through,
+}: PersonalGateInput): LandingObservation[] {
+  for (const endpoint of endpoints.values()) {
+    if (endpoint.verified !== true)
+      throw new RangeError(
+        'Tentative endpoints are not verified landings; the personal adapter rejects them',
+      );
+  }
   const equipment = data.equipment.find((item) => item.id === equipmentId);
   if (
     equipment?.status !== 'in-bag' ||
     isConventionalWedge(equipment.inrangeLabel)
   ) {
-    return buildLandingModel([], request);
+    return [];
   }
 
   const sessions = data.sessions.filter(
@@ -100,5 +115,11 @@ export function personalLandingModel({
       rightM: endpoint?.rightM ?? null,
     });
   }
-  return buildLandingModel(observations, request);
+  return observations;
+}
+
+export function personalLandingModel(input: PersonalGateInput) {
+  const { equipmentId, basis, protocolId } = input;
+  const request = { clubId: equipmentId, basis, protocolId };
+  return buildLandingModel(personalGateObservations(input), request);
 }

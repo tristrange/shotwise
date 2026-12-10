@@ -48,6 +48,7 @@ it('uses current physical equipment and authoritative reviews across comparable 
     [...shots, ...extra].map((s) => [
       s.id,
       {
+        verified: true,
         protocolId: 'aimed-flat-range',
         basis: 'range-flat',
         forwardM: s.review.contact === 'mishit' ? 45 : 150,
@@ -176,4 +177,37 @@ it('uses current physical equipment and authoritative reviews across comparable 
     kind: 'withheld',
     evidence: { paired: 20, qualifyingVisits: 2 },
   });
+});
+
+it('rejects tentative endpoints, even structurally force-cast', () => {
+  const equipment = makeEquipment({ inrangeLabel: '7i' });
+  const session = makeSession({ date: '2026-10-10' });
+  const shot = makeShot({ sessionId: session.id, review: { intent: 'full' } });
+  const tentative = {
+    tentative: true,
+    basis: 'range',
+    protocolId: 'inrange-radial-tentative',
+    forwardM: 100,
+    rightM: 1,
+  } as unknown as VerifiedLanding;
+  const data = {
+    ...emptyDataset,
+    sessions: [session],
+    shots: [shot],
+    equipment: [equipment],
+    equipmentAssignments: [
+      { shotId: shot.id, equipmentId: equipment.id, clubLabel: '7i' },
+    ],
+  };
+  const endpoints = new Map<string, VerifiedLanding>([[shot.id, tentative]]);
+  expect(() =>
+    personalLandingModel({
+      data,
+      equipmentId: equipment.id,
+      endpoints,
+      basis: 'range',
+      protocolId: 'inrange-radial-tentative',
+      through: '2026-10-10',
+    }),
+  ).toThrow(RangeError);
 });

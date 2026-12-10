@@ -1,6 +1,6 @@
 # Caddie measurement readiness
 
-Reviewed 9 December 2026. **Personal first-landing frequencies are withheld.** The current Inrange CSV supplies no verified Cartesian landing pairs. The local lab uses fictional evidence and geometry.
+Reviewed 9 December 2026. **Personal first-landing frequencies are withheld.** The current Inrange CSV supplies no verified Cartesian landing pairs. The local Lab uses synthetic shot distributions on both virtual and local mapped geometry. The [readiness assessment](caddie-readiness.md) counts exploratory measurements separately.
 
 ## Export field contract
 
@@ -18,7 +18,7 @@ Reviewed 9 December 2026. **Personal first-landing frequencies are withheld.** T
 
 The vendor describes the trajectory and aim-line conventions on its [player FAQ](https://www.inrangegolf.com/players/faqs). CSV names, units and null handling come from the [production parser](../app/src/domain/csv.ts) and its [measurement schema](../app/src/domain/model.ts).
 
-A verified radial carry `r` with same-endpoint cross-track displacement `x` would imply forward component `sqrt(r² − x²)` only if the endpoint is known to be downrange, `|x| ≤ r`, and the units, ground plane and aim frame match. Verified *longitudinal* carry would be used directly. The lab derives no coordinates from CSVs. The proximity check below compares the candidate interpretations.
+A verified radial carry `r` with same-endpoint cross-track displacement `x` would imply forward component `sqrt(r² − x²)` only if the endpoint is known to be downrange, `|x| ≤ r`, and the units, ground plane and aim frame match. Verified *longitudinal* carry would be used directly. The local readiness assessment can test the experimental radial range-ball pairing. The verified model still requires a source with an explicit compatibility contract. The proximity check below compares the candidate interpretations.
 
 ## Local export audit
 
@@ -41,7 +41,7 @@ Each cell gives the number within 2 m out of the usable rows for that candidate.
 | Premium total | 13 / 135 | 16 / 135 |
 | Flat premium total | 15 / 135 | 17 / 135 |
 
-This strongly favours radial range-ball carry and a range-ball landing lateral on these target rows. The comparison discriminates against the tested total and premium pairings under the stated assumptions. It has no independent coordinates, and both proximity and From Centre may be derived by the same vendor pipeline. The two visit dates and near agreement of range and flat carry limit what the test establishes about elevation. The diagnostic cannot verify ordinary mode, premium conversion, real selected aim or comparable swings. Keep the compatibility gate and use this candidate in the controlled validation protocol.
+This strongly favours radial range-ball carry and a range-ball landing lateral on these target rows. The comparison discriminates against the tested total and premium pairings under the stated assumptions. It has no independent coordinates, and both proximity and From Centre may be derived by the same vendor pipeline. The two visit dates and near agreement of range and flat carry limit what the test establishes about elevation. The diagnostic cannot verify ordinary mode, premium conversion, real selected aim or comparable swings. Keep the compatibility gate and use this candidate in the [controlled validation protocol](caddie-inrange-validation.md).
 
 Across all clubs, **zero rows supply an independently verified first-landing pair**. The CSV also contains no separate physical equipment assignment or saved manual review. There is no verified on-course evidence. The owner-specific per-club counts stay in the local review report. To reproduce them from these or newer exports, run from `app/`:
 
