@@ -255,15 +255,22 @@ describe('ensureSessionWeather', () => {
       date: '2026-12-01',
       time: '16:00',
     });
-    const { deps, fetchMock } = makeDeps({});
+    const { deps, fetchMock, saves } = makeDeps({});
     const [a, b] = await Promise.all([
       ensureSessionWeather(s1, emptyDataset, deps),
       ensureSessionWeather(s2, emptyDataset, deps),
     ]);
     expect(a.status).toBe('saved');
     expect(b.status).toBe('saved');
-    // Same venue + same local day => same requestKey => one provider call.
+    // Same venue + same local day => same requestKey => one provider call,
+    // but each session saves its OWN snapshot (different sampled instant).
     expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(saves).toHaveLength(2);
+    expect(saves.map((x) => (x as { sessionId: string }).sessionId).sort()).toEqual(
+      [s1.id, s2.id].sort(),
+    );
+    expect(a.snapshot?.sessionId).toBe(s1.id);
+    expect(b.snapshot?.sessionId).toBe(s2.id);
   });
 });
 
