@@ -393,6 +393,7 @@ describe('benchmark-2 reference records and compatibility (B1)', () => {
     statistic: 'mean',
     value: 230,
     unit: 'm',
+    basis: 'premium',
     population: 'male 10-14.9 handicap, amateur',
     venue: 'range',
     ballBasis: 'premium-ball',
@@ -448,6 +449,46 @@ describe('benchmark-2 reference records and compatibility (B1)', () => {
     expect(
       referenceRecordCompatibility({ ...driverMeanCarryCourse, statistic: 'other' }, { ...base, statistic: 'other' }).compatible,
     ).toBe(false);
+  });
+
+  it('preserves the flat/unadjusted basis and enforces it in compatibility', () => {
+    const flatRecord: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, basis: 'premium-flat' };
+    const base = { metric: 'carry' as const, statistic: 'mean' as const, venue: 'range' as const, club: 'driver', loftDeg: 10.5 };
+    // flat reference vs unadjusted measurement: never mixed
+    expect(
+      referenceRecordCompatibility(flatRecord, { ...base, basis: 'premium' }).compatible,
+    ).toBe(false);
+    expect(
+      referenceRecordCompatibility(flatRecord, { ...base, basis: 'premium-flat' }).compatible,
+    ).toBe(true);
+  });
+
+  it('rejects a unit that does not match the metric, in records and in the local file', () => {
+    const wrongUnit: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, unit: 'deg' };
+    const base = { metric: 'carry' as const, statistic: 'mean' as const, basis: 'premium' as const, venue: 'range' as const, club: 'driver', loftDeg: 10.5 };
+    const verdict = referenceRecordCompatibility(wrongUnit, base);
+    expect(verdict.compatible).toBe(false);
+    expect(verdict.reasons.join(' ')).toContain('unit mismatch');
+    const file = {
+      formatVersion: 1,
+      kind: 'shotwise-private-references',
+      records: [
+        {
+          club: '7i',
+          metric: 'carry',
+          statistic: 'mean',
+          value: 142,
+          unit: 'deg',
+          basis: 'premium-flat',
+          venue: 'range',
+          source: 'local-import',
+          recordedAt: '2026-11-20',
+        },
+      ],
+    };
+    const parsed = parseLocalReferenceFile(file);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.problems.join(' ')).toContain('unit must match the metric');
   });
 
   it('ball basis, venue, normalization and loft mismatches are all reported', () => {
@@ -522,7 +563,8 @@ describe('benchmark-2 reference records and compatibility (B1)', () => {
     expect(asRecord.source).toBe('private-user');
     expect(asRecord.ballBasis).toBe('premium-ball');
     expect(asRecord.metric).toBe('carry');
-    // compatibility of a private premium-flat carry mean vs a premium measurement mean
+    // compatibility of a private premium-flat carry mean vs a premium-flat measurement
+    expect(asRecord.basis).toBe('premium-flat');
     expect(
       referenceRecordCompatibility(asRecord, {
         metric: 'carry',
@@ -532,6 +574,16 @@ describe('benchmark-2 reference records and compatibility (B1)', () => {
         club: '7i',
       }).compatible,
     ).toBe(true);
+    // …but never against the unadjusted premium basis
+    expect(
+      referenceRecordCompatibility(asRecord, {
+        metric: 'carry',
+        statistic: 'mean',
+        basis: 'premium',
+        venue: 'range',
+        club: '7i',
+      }).compatible,
+    ).toBe(false);
     expect(parseLocalReferenceFile({ formatVersion: 2 }).ok).toBe(false);
     expect(parseLocalReferenceFile({ ...fixed, records: [{ ...fixed.records[0], value: -3 }] }).ok).toBe(false);
   });

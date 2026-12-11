@@ -421,6 +421,12 @@ export type BenchmarkReferenceRecord = {
   statistic: BenchmarkStatistic;
   value: number;
   unit: 'm' | 'ms' | 'deg' | 'ratio';
+  /**
+   * The exact measurement basis the reference was recorded on (range /
+   * range-flat / premium / premium-flat / unknown). The flat vs unadjusted
+   * distinction is preserved end-to-end and enforced in compatibility checks.
+   */
+  basis: ReferenceBasis;
   /** Handicap/skill population label, e.g. "male 10–14.9 handicap". */
   population: string;
   venue: BenchmarkVenue;
@@ -439,6 +445,26 @@ export type BenchmarkReferenceRecord = {
  * licenseEvidence (embedded-licensed) or as private-user fixtures in tests.
  */
 export const BENCHMARK_REFERENCE_RECORDS: readonly BenchmarkReferenceRecord[] = [];
+
+/** Canonical unit of each metric kind — records in any other unit are rejected. */
+export function canonicalUnitForMetric(
+  metric: BenchmarkMetricKind,
+): BenchmarkReferenceRecord['unit'] {
+  switch (metric) {
+    case 'carry':
+    case 'total':
+    case 'carry-dispersion':
+    case 'lateral-dispersion':
+      return 'm';
+    case 'ball-speed':
+      return 'ms';
+    case 'launch-angle':
+      return 'deg';
+    case 'contact-frequency':
+    case 'expected-strokes':
+      return 'ratio';
+  }
+}
 
 /** What a measured summary looks like, for compatibility checks. */
 export type MeasurementSummary = {
@@ -486,6 +512,17 @@ export function referenceRecordCompatibility(
     );
   if (record.statistic === 'other')
     reasons.push('reference statistic is undefined ("other") — never compared');
+  // The measurement basis must be compatible — flat and unadjusted variants
+  // are never mixed (same contract as personal references, referenceBasisCompatible).
+  if (!referenceBasisCompatible(record.basis, measurement.basis))
+    reasons.push(
+      `measurement-basis mismatch: reference is ${record.basis}, measurement is ${measurement.basis} — flat/unadjusted and ball families are never mixed`,
+    );
+  // The unit must be the canonical unit of the metric.
+  if (record.unit !== canonicalUnitForMetric(record.metric))
+    reasons.push(
+      `unit mismatch: ${record.metric} must be in ${canonicalUnitForMetric(record.metric)}, record says ${record.unit}`,
+    );
   if (record.ballBasis === 'unknown') {
     reasons.push('ball-basis unknown — never silently compared');
   } else if (record.ballBasis === 'range-ball' && !isRangeBallBasis(measurement.basis)) {
@@ -575,18 +612,30 @@ export function benchmarkRecordsForClub(
  * a source they are allowed to use) in one place and load them into the
  * comparison UI on demand.
  */
-export const localReferenceRecordSchema = z.object({
-  club: z.string().min(1).max(30),
-  metric: z.enum(['carry', 'total', 'ball-speed', 'launch-angle']),
-  statistic: benchmarkStatisticSchema,
-  value: z.number().positive().max(500),
-  unit: z.enum(['m', 'ms', 'deg']),
-  basis: referenceBasisSchema,
-  venue: z.enum(['range', 'course', 'mixed']).default('range'),
-  source: z.enum(['user-entered', 'local-import']),
-  sourceNote: z.string().max(300).optional(),
-  recordedAt: dateSchema,
-});
+const LOCAL_METRIC_UNIT: Record<string, 'm' | 'ms' | 'deg'> = {
+  carry: 'm',
+  total: 'm',
+  'ball-speed': 'ms',
+  'launch-angle': 'deg',
+};
+
+export const localReferenceRecordSchema = z
+  .object({
+    club: z.string().min(1).max(30),
+    metric: z.enum(['carry', 'total', 'ball-speed', 'launch-angle']),
+    statistic: benchmarkStatisticSchema,
+    value: z.number().positive().max(500),
+    unit: z.enum(['m', 'ms', 'deg']),
+    basis: referenceBasisSchema,
+    venue: z.enum(['range', 'course', 'mixed']).default('range'),
+    source: z.enum(['user-entered', 'local-import']),
+    sourceNote: z.string().max(300).optional(),
+    recordedAt: dateSchema,
+  })
+  .refine((r) => r.unit === LOCAL_METRIC_UNIT[r.metric], {
+    message: 'unit must match the metric (carry/total → m, ball-speed → ms, launch-angle → deg)',
+    path: ['unit'],
+  });
 export type LocalReferenceRecord = z.infer<typeof localReferenceRecordSchema>;
 
 export const localReferenceFileSchema = z.object({
@@ -640,6 +689,8 @@ export function localRecordAsReference(
     statistic: record.statistic,
     value: record.value,
     unit: unitMap[record.unit] ?? 'm',
+    // The exact basis (incl. flat vs unadjusted) is preserved, not collapsed.
+    basis: record.basis,
     population: 'private user reference',
     venue: record.venue,
     ballBasis:
