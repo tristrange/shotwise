@@ -40,8 +40,18 @@ proprietary or no open download) — reference only, never copied.
    tee→green lines (`golf=hole`), greens/tees/bunkers, water hazards, paths;
    measure hole lengths with the QGIS measure tool; sanity-check against the
    public par-33 (lengths are not open data — DGU/GolfBox only).
-4. Export GeoJSON (EPSG:4326) / GeoPackage → transform into the app's course
-   JSON (`holes: [{n, tee, green, route, length_m}]`).
+4. Export GeoJSON (EPSG:4326) / GeoPackage → transform into the supported
+   `shotwise-course-geometry` **v1** course file (see
+   [docs/caddie-course-format.md](caddie-course-format.md)): `holes[].id`
+   (unique; `status: "mapped"` holes must declare exactly one route, one target
+   green and at least one tee via `associations`), geometry in top-level
+   `features` (route lines, tee/green polygons, hazards), `coordinates` as
+   EPSG:25832/32632 metres or WGS84 lon/lat with a declared origin, and a
+   `source` block carrying provider, snapshot time, attribution and licence
+   (CC BY 4.0 for the ortho, ODbL if any OSM-derived geometry is kept,
+   `localOnly: true`). Do NOT emit ad-hoc `holes: [{n, tee, green, route,
+   length_m}]` shapes — the Lab loader (`app/src/domain/caddie/course.ts`)
+   rejects them.
 5. Keep attribution: "Indeholder data fra Klimadatastyrelsen og GeoDanmark,
    Skærmkort/Ortofoto, CC BY 4.0 — dataforsyningen.dk" + "© OpenStreetMap
    contributors, ODbL". Optionally contribute digitized holes back to OSM via JOSM
