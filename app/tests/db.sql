@@ -54,23 +54,28 @@ do $$ declare sess jsonb; begin
  begin perform public.update_session(jsonb_set(sess,'{venueId}','"Bad ID"')); raise exception 'invalid venueId accepted'; exception when raise_exception then if sqlerrm='invalid venueId accepted' then raise; end if; end;
  perform public.update_session(jsonb_set(public.dataset_page('sessions',0,100)->0,'{venueId}','"cph-driving-range"'));
 end $$;
+-- W0 venueId import validation. Runs as postgres so private.canonical_hash is
+-- callable; auth.uid() still comes from the jwt claim, and the positive import
+-- uses a dedicated owner so owner 1111 keeps exactly one session (shot_at
+-- resolves shots by row index over the caller's sessions, so a second session
+-- under owner 1111 would make the later equipment probes flaky).
 set local role postgres;
-do $$ declare i jsonb; p jsonb; begin
+do $$ declare i jsonb; begin
  i:=jsonb_set(pg_temp.input(),'{venueId}','"Bad ID"');
- begin perform public.commit_import(i); raise exception 'import with invalid venueId accepted'; exception when raise_exception then if sqlerrm='import with invalid venueId accepted' then raise; end if;
- -- a distinct export on another date with a valid venueId
- p:=pg_temp.input()->'preview';
- p:=jsonb_set(p,'{originalBase64}',to_jsonb(encode(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'base64')));
- p:=jsonb_set(p,'{fileHash}',to_jsonb(encode(extensions.digest(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'sha256'),'hex')));
- p:=jsonb_set(p,'{shots,0,raw,Carry Dist. Range (m)}','"5"');
- p:=jsonb_set(p,'{shots,0,measurements,carryRange}','5');
- i:=jsonb_set(pg_temp.input(),'{preview}',p);
- i:=jsonb_set(i,'{date}','"2026-11-17"');
- i:=jsonb_set(i,'{venueId}','"cph-driving-range"');
- i:=jsonb_set(i,'{preview,contentHash}',to_jsonb(private.canonical_hash(p)));
- if (public.commit_import(i)->>'duplicate')::boolean then raise exception 'distinct export flagged duplicate'; end if;
- if (select count(*) from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-17')<>1 then raise exception 'import venueId missing'; end if;
-end; end $$;
+ begin perform public.commit_import(i); raise exception 'import with invalid venueId accepted'; exception when raise_exception then if sqlerrm='import with invalid venueId accepted' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub','99999999-9999-4999-8999-999999999999',true);
+create temp table venue_import as
+with p as (
+  select jsonb_set(jsonb_set(jsonb_set(jsonb_set(pg_temp.input()->'preview',
+    '{originalBase64}',to_jsonb(encode(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'base64'))),
+    '{fileHash}',to_jsonb(encode(extensions.digest(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'sha256'),'hex'))),
+    '{shots,0,raw,Carry Dist. Range (m)}','"5"'),
+    '{shots,0,measurements,carryRange}','5') as p
+)
+select jsonb_set(jsonb_set(jsonb_set(jsonb_set(pg_temp.input(),'{preview}',p),'{date}','"2026-11-17"'),'{venueId}','"cph-driving-range"'),'{preview,contentHash}',to_jsonb(private.canonical_hash(p))) as input from p;
+select pg_temp.assert_true((public.commit_import(input)->>'duplicate')='false','distinct export flagged duplicate') from venue_import;
+select pg_temp.assert_true((select count(*)=1 from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-17'),'import venueId missing');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
 update saved set dataset=jsonb_build_object('version',public.dataset_version(),'sessions',public.dataset_page('sessions',0,100),'shots',public.dataset_page('shots',0,100),'imports',public.dataset_page('imports',0,100),'events',public.dataset_page('events',0,100));
