@@ -56,7 +56,9 @@ do $$ declare sess jsonb; begin
 end $$;
 -- W0 venueId import validation. Runs as postgres so private.canonical_hash is
 -- callable; auth.uid() still comes from the jwt claim, and the positive import
--- uses a dedicated owner so owner 1111 keeps exactly one session.
+-- uses a dedicated owner so owner 1111 keeps exactly one session (shot_at
+-- resolves shots by row index over the caller's sessions, so a second session
+-- under owner 1111 would make the later equipment probes flaky).
 set local role postgres;
 do $$ declare i jsonb; begin
  i:=jsonb_set(pg_temp.input(),'{venueId}','"Bad ID"');
