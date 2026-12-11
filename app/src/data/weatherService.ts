@@ -196,7 +196,6 @@ export async function ensureSessionWeather(
   const venue = findVenue(session.venueId);
   if (!venue) return { status: 'skipped-no-venue', snapshot: null };
   const existing = existingSnapshot(dataset, session.id);
-  if (existing) return { status: 'exists', snapshot: existing };
   const nowMs = deps.now?.() ?? Date.now();
   const plan = planWeatherRequest({
     date: session.date,
@@ -206,6 +205,15 @@ export async function ensureSessionWeather(
     lon: venue.coordinates.lon,
     nowMs,
   });
+  // A snapshot whose recorded session local time or request window no longer
+  // matches the session (date/time/venue edited after import) is stale and is
+  // re-enriched in place via its revision — never silently kept.
+  const stale =
+    existing !== null &&
+    (existing.sessionLocal.date !== session.date ||
+      existing.sessionLocal.time !== session.time ||
+      existing.requestKey !== plan.requestKey);
+  if (existing && !stale) return { status: 'exists', snapshot: existing };
   const storage = deps.storage === undefined ? safeStorage() : deps.storage;
   const failures = readFailures(storage);
   const failedAt = failures.get(plan.requestKey);
@@ -241,7 +249,7 @@ export async function ensureSessionWeather(
     });
     const saved = await deps.repository.saveSessionWeather({
       ...snapshot,
-      revision: null,
+      revision: stale ? (existing?.revision ?? null) : null,
     });
     return { status: 'saved', snapshot: saved };
   } catch {

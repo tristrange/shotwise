@@ -8,7 +8,12 @@ import {
 } from './weatherService';
 import type { Repository } from './contracts';
 import { emptyDataset, type Dataset, type Session } from '../domain/model';
-import { WeatherProviderError, type WeatherSnapshot } from '../domain/weather';
+import {
+  planWeatherRequest,
+  WeatherProviderError,
+  type WeatherSnapshot,
+} from '../domain/weather';
+import { findVenue } from '../domain/venues';
 
 function session(partial: Partial<Session>): Session {
   return {
@@ -208,7 +213,22 @@ describe('ensureSessionWeather', () => {
 
   it('skips when a snapshot already exists (no provider request)', async () => {
     const s = session({});
-    const existing = { sessionId: s.id } as WeatherSnapshot;
+    const venue = findVenue(s.venueId);
+    const nowMs = Date.parse('2026-12-11T12:00:00Z');
+    const plan = planWeatherRequest({
+      date: s.date,
+      time: s.time,
+      timeZone: venue!.ianaTimeZone,
+      lat: venue!.coordinates.lat,
+      lon: venue!.coordinates.lon,
+      nowMs,
+    });
+    const existing = {
+      sessionId: s.id,
+      revision: 0,
+      sessionLocal: { date: s.date, time: s.time, timeZone: venue!.ianaTimeZone },
+      requestKey: plan.requestKey,
+    } as unknown as WeatherSnapshot;
     const { deps, fetchMock } = makeDeps({ saved: [existing] });
     const outcome = await ensureSessionWeather(
       s,
@@ -217,6 +237,23 @@ describe('ensureSessionWeather', () => {
     );
     expect(outcome.status).toBe('exists');
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('re-enriches in place when the session date/time changed after the snapshot', async () => {
+    const s = session({});
+    const staleSnapshot = {
+      sessionId: s.id,
+      revision: 2,
+      sessionLocal: { date: '2026-11-30', time: '15:00', timeZone: 'Europe/Copenhagen' },
+      requestKey: 'open-meteo|archive-reanalysis|old',
+    } as unknown as WeatherSnapshot;
+    const dataset: Dataset = { ...emptyDataset, sessionWeather: [staleSnapshot] };
+    const { deps, saves, fetchMock } = makeDeps({ saved: [staleSnapshot] });
+    const outcome = await ensureSessionWeather(s, dataset, deps);
+    expect(outcome.status).toBe('saved');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Updated with the previously read revision, not created fresh.
+    expect((saves[0] as { revision: number | null }).revision).toBe(2);
   });
 
   it('skips sessions without a recognized venue', async () => {
