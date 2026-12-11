@@ -172,8 +172,10 @@ export type WeatherServiceDeps = {
   now?: () => number;
 };
 
-// In-flight dedup shared by all callers in this tab.
-const pending = new Map<string, Promise<WeatherSnapshot | null>>();
+// In-flight dedup shared by all callers in this tab. Only the provider fetch is
+// shared (keyed by requestKey); each session still builds and saves its own
+// snapshot, because the sampled instant differs per session.
+const pending = new Map<string, Promise<HourlySeries | null>>();
 
 export function existingSnapshot(
   dataset: Dataset,
@@ -210,27 +212,13 @@ export async function ensureSessionWeather(
   if (failedAt !== undefined && nowMs - failedAt < FAILURE_TTL_MS)
     return { status: 'skipped-failed-recently', snapshot: null };
 
+  const client = deps.client ?? new OpenMeteoClient();
   const inFlight = pending.get(plan.requestKey);
-  const snapshotPromise =
+  const seriesPromise =
     inFlight ??
-    (async (): Promise<WeatherSnapshot | null> => {
+    (async (): Promise<HourlySeries | null> => {
       try {
-        const client = deps.client ?? new OpenMeteoClient();
-        const series = await client.fetchSeries(plan.url);
-        const snapshot = buildSnapshot({
-          sessionId: session.id,
-          date: session.date,
-          time: session.time,
-          timeZone: venue.ianaTimeZone,
-          plan,
-          series,
-          retrievedAtMs: deps.now?.() ?? Date.now(),
-        });
-        const saved = await deps.repository.saveSessionWeather({
-          ...snapshot,
-          revision: null,
-        });
-        return saved;
+        return await client.fetchSeries(plan.url);
       } catch {
         writeFailure(storage, plan.requestKey, nowMs);
         return null;
@@ -238,11 +226,28 @@ export async function ensureSessionWeather(
         pending.delete(plan.requestKey);
       }
     })();
-  pending.set(plan.requestKey, snapshotPromise);
-  const saved = await snapshotPromise;
-  return saved
-    ? { status: 'saved', snapshot: saved }
-    : { status: 'failed', snapshot: null };
+  pending.set(plan.requestKey, seriesPromise);
+  const series = await seriesPromise;
+  if (!series) return { status: 'failed', snapshot: null };
+  try {
+    const snapshot = buildSnapshot({
+      sessionId: session.id,
+      date: session.date,
+      time: session.time,
+      timeZone: venue.ianaTimeZone,
+      plan,
+      series,
+      retrievedAtMs: deps.now?.() ?? Date.now(),
+    });
+    const saved = await deps.repository.saveSessionWeather({
+      ...snapshot,
+      revision: null,
+    });
+    return { status: 'saved', snapshot: saved };
+  } catch {
+    writeFailure(storage, plan.requestKey, nowMs);
+    return { status: 'failed', snapshot: null };
+  }
 }
 
 /**
