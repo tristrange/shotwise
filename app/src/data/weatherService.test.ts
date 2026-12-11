@@ -327,6 +327,34 @@ describe('refreshSessionWeather', () => {
     expect((saves[0] as { revision: number | null }).revision).toBe(3); // update with read revision
   });
 
+  it('reuses the snapshot when the series and sampling inputs are unchanged', async () => {
+    const s = session({});
+    const { deps, saves, fetchMock } = makeDeps({});
+    const first = await refreshSessionWeather(s, emptyDataset, deps);
+    expect(first.status).toBe('saved');
+    const dataset: Dataset = { ...emptyDataset, sessionWeather: [first.snapshot!] };
+    const second = await refreshSessionWeather(s, dataset, deps);
+    expect(second.status).toBe('exists');
+    expect(second.snapshot).toBe(first.snapshot);
+    expect(saves).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // refresh always re-fetches
+  });
+
+  it('re-samples on refresh when the session time changed but the series did not', async () => {
+    const s = session({ time: '16:00' });
+    const { deps, saves } = makeDeps({});
+    const first = await refreshSessionWeather(session({}), emptyDataset, deps);
+    expect(first.status).toBe('saved');
+    expect(first.snapshot?.sessionLocal.time).toBe('15:00');
+    const dataset: Dataset = { ...emptyDataset, sessionWeather: [first.snapshot!] };
+    const second = await refreshSessionWeather(s, dataset, deps);
+    expect(second.status).toBe('saved');
+    expect(second.snapshot?.sessionLocal.time).toBe('16:00');
+    expect(saves).toHaveLength(2);
+    // Updated with the previously read revision, not created fresh.
+    expect((saves[1] as { revision: number | null }).revision).toBe(0);
+  });
+
   it('keeps the existing snapshot when refresh fails', async () => {
     const s = session({});
     const existing = {
