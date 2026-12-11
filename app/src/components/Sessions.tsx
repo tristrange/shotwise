@@ -525,9 +525,10 @@ function SessionDetail({
   const [baseline, setBaseline] = useState(session);
   const [conflict, setConflict] = useState<Session | null>(null);
   const [busy, setBusy] = useState(false);
-  // A legacy free-text venue that matches the registry is offered as a
-  // preselected suggestion in the picker, but only an explicit picker change
-  // persists a venueId — historical sessions are never auto-assigned.
+  // A legacy free-text venue that matches the registry is offered as an
+  // explicit opt-in hint next to the picker; it never becomes the selected
+  // venueId by itself, so historical sessions are never auto-assigned and an
+  // explicit "Not a recognized venue" clear stays cleared.
   const venueSuggestion = suggestVenueForText(session.venue);
   const recap = useMemo(
     () => sessionRecap(data, session.id, basis),
@@ -631,13 +632,33 @@ function SessionDetail({
           />
         </label>
         <VenuePicker
-          venueId={draft.venueId ?? venueSuggestion?.id ?? null}
+          venueId={draft.venueId ?? null}
           venue={draft.venue}
           disabled={busy}
           onChange={(next) =>
             setDraft({ ...draft, venueId: next.venueId, venue: next.venue })
           }
         />
+        {venueSuggestion && draft.venueId == null && (
+          <p className="notice">
+            The venue text matches the recognized venue{' '}
+            {venueSuggestion.displayName}.{' '}
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() =>
+                setDraft({
+                  ...draft,
+                  venueId: venueSuggestion.id,
+                  venue: venueSuggestion.displayName,
+                })
+              }
+            >
+              Use {venueSuggestion.displayName}
+            </button>
+          </p>
+        )}
         <label>
           Notes
           <input

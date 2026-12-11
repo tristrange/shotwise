@@ -1,9 +1,10 @@
 -- W0 venue registry (roadmap weather W0, ADR-0010): sessions gain an optional
+-- (possibly absent) venueId referencing the client-side static venue registry
 -- venueId referencing the client-side static venue registry
 -- (app/src/domain/venues.ts). The legacy free-text venue string is unchanged,
 -- and no historical session is auto-assigned a venueId. Existing public RPC
 -- signatures are unchanged.
-create or replace function private.valid_session(s jsonb) returns boolean language plpgsql stable set search_path='' as $$ declare d date; begin if jsonb_typeof(s)<>'object' or (s->>'date') !~ '^\d{4}-\d{2}-\d{2}$' then return false; end if; d := (s->>'date')::date; return coalesce(to_char(d,'YYYY-MM-DD')=s->>'date' and (s->'time'='null'::jsonb or (s->>'time' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')) and jsonb_typeof(s->'venue')='string' and length(s->>'venue')<=200 and (s->'venueId'='null'::jsonb or (jsonb_typeof(s->'venueId')='string' and s->>'venueId' ~ '^[a-z0-9][a-z0-9-]{0,59}$')) and jsonb_typeof(s->'notes')='string' and length(s->>'notes')<=2000 and jsonb_typeof(s->'archived')='boolean' and jsonb_typeof(s->'filename')='string' and (s->>'revision') ~ '^[0-9]+$',false); exception when others then return false; end $$;
+create or replace function private.valid_session(s jsonb) returns boolean language plpgsql stable set search_path='' as $$ declare d date; begin if jsonb_typeof(s)<>'object' or (s->>'date') !~ '^\d{4}-\d{2}-\d{2}$' then return false; end if; d := (s->>'date')::date; return coalesce(to_char(d,'YYYY-MM-DD')=s->>'date' and (s->'time'='null'::jsonb or (s->>'time' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')) and jsonb_typeof(s->'venue')='string' and length(s->>'venue')<=200 and ((not (s ? 'venueId')) or s->'venueId'='null'::jsonb or (jsonb_typeof(s->'venueId')='string' and s->>'venueId' ~ '^[a-z0-9][a-z0-9-]{0,59}$')) and jsonb_typeof(s->'notes')='string' and length(s->>'notes')<=2000 and jsonb_typeof(s->'archived')='boolean' and jsonb_typeof(s->'filename')='string' and (s->>'revision') ~ '^[0-9]+$',false); exception when others then return false; end $$;
 -- commit_import additionally accepts an optional venueId (null or a registry
 -- slug) and stores it on the new session. Unknown slugs are accepted at the
 -- database layer: the registry itself is versioned client-side, and the
