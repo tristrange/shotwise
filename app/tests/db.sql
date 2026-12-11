@@ -44,6 +44,16 @@ do $$ declare sess jsonb; begin
  sess:=public.dataset_page('sessions',0,100)->0;
  perform public.update_session(jsonb_set(sess,'{venueId}','"cph-driving-range"'));
 end; end $$;
+-- W0: legacy sessions whose JSON has no venueId key at all (pre-migration
+-- backups) stay valid for update_session; the key must not be required.
+do $$ declare sess jsonb; begin
+ sess:=(public.dataset_page('sessions',0,100)->0) - 'venueId';
+ if sess ? 'venueId' then raise exception 'venueId key present unexpectedly'; end if;
+ perform public.update_session(sess);
+ if (public.dataset_page('sessions',0,100)->0) ? 'venueId' then raise exception 'venueId key reintroduced'; end if;
+ begin perform public.update_session(jsonb_set(sess,'{venueId}','"Bad ID"')); raise exception 'invalid venueId accepted'; exception when raise_exception then if sqlerrm='invalid venueId accepted' then raise; end if; end;
+ perform public.update_session(jsonb_set(public.dataset_page('sessions',0,100)->0,'{venueId}','"cph-driving-range"'));
+end $$;
 -- W0 venueId import validation. Runs as postgres so private.canonical_hash is
 -- callable; auth.uid() still comes from the jwt claim, and the positive import
 -- uses a dedicated owner so owner 1111 keeps exactly one session.
@@ -528,4 +538,10 @@ do $$ begin
  begin perform public.save_reference_value('{}'::jsonb); raise exception 'anon reference write allowed'; exception when insufficient_privilege then null; end;
  begin perform public.delete_reference_value(gen_random_uuid(),0); raise exception 'anon reference delete allowed'; exception when insufficient_privilege then null; end;
 end $$;
+-- W0: restore also accepts legacy backups whose sessions have no venueId key
+-- at all. Runs last, under a dedicated owner, so earlier probes stay isolated.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',true);
+select public.restore_backup(jsonb_set((select dataset from saved),'{sessions}',(select jsonb_agg(x - 'venueId') from jsonb_array_elements((select dataset from saved)->'sessions') x)));
+select pg_temp.assert_true((select count(*) from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where not (s ? 'venueId'))=(select jsonb_array_length(dataset->'sessions') from saved),'restore accepts sessions without venueId key');
 rollback;
