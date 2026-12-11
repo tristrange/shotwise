@@ -1641,3 +1641,35 @@ Goal: make weather collection a reliable, largely invisible part of the existing
 | W4–W6 (proposed) | Normalized measurement dimension (independent of the distance-basis enum), Caddie condition-aware predictions, validated normalization — each gated on its own ADR, held-out validation and owner approval. No weather-corrected ratings/goals/production carry estimates yet. | Proposed — see docs/weather-normalization.md §8 |
 
 Provider: Open-Meteo (free, no key, CC BY 4.0 attribution, CORS-enabled, limits 600/min · 5,000/h · 10,000/day non-commercial). DMI Open Data is the documented validation source. Bounded live smoke test for Copenhagen Driving Range: 4 requests, 0 cost (docs/weather.md). Privacy: requests carry only coordinates + UTC window.
+
+# 16. Stabilization, inverse modelling and Benchmark Intelligence (2026-12-11 cycle)
+
+Tracks A1/A2, B0–B3, C and D from the owner's 2026-12-11 brief. Separate branches
+and focused PRs; no concurrent edits to shared domain models. Vendor contact
+(Inrange) remains deferred indefinitely. No paid services, no unauthorized data
+redistribution, no hosted database changes without approval, no unvalidated
+production predictions. Evidence gates are preserved: weather stays supplemental,
+no normalized value enters ratings/goals/classifiers/analytics, external
+benchmarks stay link-only/private, imported strokes gained stays descriptive.
+
+| Track | Scope | Status / PR |
+| --- | --- | --- |
+| A1 · Weather stabilization | Snapshot lifecycle: invalidation on date/time/venue change (`snapshotInputsMatchSession`), stale snapshots hidden from lists/details/comparisons, venue-clear removes chips, notes-only edits preserve snapshots, preliminary vs stale distinguished; RPC write binding to session metadata (migration `20261212090000_session_weather_input_binding.sql`, local-only application + owner deployment instructions); bounded success cache (30 min TTL, 32-entry LRU) with in-flight dedup, failure cache, capped Retry-After, archived sessions skipped by the auto hook. | PR #132 (`feat/a1-weather-stabilization`) |
+| A2 · Constrained inverse ball-flight modelling | Hardened `ballFlight.ts` (input validation, bounded iterations, ground-contact interpolation incl. zero/negative angles and landing elevation, radial vs longitudinal carry, convergence tests); `inverseModel.ts` + `scripts/identifiability-study.ts`: conditioning on observed carry+apex narrows the correction range ~88–100 % while parameters stay non-identifiable; misspecified model classes empty the retained set (withheld, never force-fitted); wind height/gusts dominate residual uncertainty. Dev-only normalization lab at `#normalization-lab` (dropped from production builds). A2.5 real-data readiness audit is owner-side (private exports). | PR #133 (`feat/a2-inverse-ball-flight`); results in docs/inverse-identifiability.md, docs/weather-normalization.md §5 |
+| B0 · Benchmark data research | 2026-12-11 primary-source evidence matrix (WhyGolf PRO handicap SG, Shot Scope LM1 + in-app benchmarks + 2026 report, TrackMan Combine amateur averages, USGA/R&A, Inrange docs, handicap SG research, Arccos 2026): **no source publishes an open license over performance numbers — all link-only**. | PR #137 (`docs/b0-benchmark-evidence-2026-12`) |
+| B1 · Benchmark architecture | `benchmark-2`: versioned numerical reference records with exact statistic definitions; three source paths (link-only / embedded-licensed with evidence / private-user); explicit compatibility checks (metric, statistic, ball basis, venue, normalization, club/loft); coverage reporting with missing categories unavailable; private local reference-file format kept out of production persistence; external references never goal denominators. B2 comparison UI deferred until lawful numerical data or synthetic dev fixtures are agreed. | PR #134 (`feat/b1-benchmark-architecture`) |
+| B3.0 · Imported strokes gained | Audit: field parsed/stored but unused; public Inrange docs: scored modes only (Tee & Target, Longest Drive, Nearest the Pin), personal Inrange Handicap reference (best-10-of-20), cross-session comparability not established. Recommendation: session-scoped descriptive view labelled "imported Inrange strokes gained" only; owner-side read-only aggregate audit specified. | PR #136 (`docs/b3-strokes-gained-audit`) |
+| C · Practice Intelligence planning | Proposal updated for Weather/Benchmark Intelligence: personal deficit vs external reference vs environmental context vs evidence strength vs strategic relevance; no causal weather claims; lateral-error focus preserved; first-slice plan. Not implemented this cycle. | PR #135 (`docs/practice-intelligence-weather-benchmarks`) |
+| D · Caddie follow-up | Risk-optimizer fallback now disclosed (`constraints.violated`, `role="alert"` in StrategyPanel) when severe and unknown-terrain limits conflict; Danish open-geodata research + QGIS desktop workflow for City Golf Copenhagen's missing 9-hole routing (CC BY 4.0 ortofoto/DHM, ODbL OSM; proprietary maps reference-only). Multi-shot optimization, expected-strokes strategy and weather-adjusted Caddie predictions deferred. | PR #138 (`fix/caddie-risk-disclosure`) |
+
+## Owner-side verification still open
+
+- Hosted migration check (`supabase migration list --remote`) for `20261211093000`,
+  `20261211120000`, `20261205162126` and (after approval) `20261212090000`; hosted
+  auth was unavailable from the authoring environment — exact commands in
+  docs/weather.md §A1.3. Database-first release order applies.
+- Full Chromium/WebKit Playwright suite on the merged result (see §11); backup v4
+  export/restore of `sessionWeather` incl. older v1–v3 backups (db tests cover the
+  contract; the large `verify:import-restore` run needs a disposable local stack).
+- A2.5 real-data readiness audit and B3.0 aggregate audit against private exports
+  (read-only).
