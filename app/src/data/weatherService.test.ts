@@ -9,7 +9,8 @@ import {
   sessionsNeedingEnrichment,
   type WeatherServiceDeps,
 } from './weatherService';
-import type { Repository } from './contracts';
+import { WeatherConflict, type Repository } from './contracts';
+import { translateRpcError } from './repository';
 import { emptyDataset, type Dataset, type Session } from '../domain/model';
 import {
   planWeatherRequest,
@@ -506,10 +507,17 @@ describe('A1.1 snapshot invalidation and write binding', () => {
     const s = session({});
     const { deps, fetchMock } = makeDeps({});
     deps.storage = storage;
+    // Use the REAL repository adapter translation: a raw SQL 'Weather conflict'
+    // must surface as a typed WeatherConflict, not the generic device message.
+    const rawSqlError = {
+      message: 'Weather conflict: session metadata changed since the request',
+      code: 'P0001',
+    };
+    const translated = translateRpcError('save_session_weather', rawSqlError);
+    expect(translated).toBeInstanceOf(WeatherConflict);
+    expect(translated.message).not.toContain('another device');
     const saveMock = vi.fn(async () => {
-      throw new Error(
-        'Weather conflict: session metadata changed since the request',
-      );
+      throw translateRpcError('save_session_weather', rawSqlError);
     });
     (deps.repository as { saveSessionWeather: unknown }).saveSessionWeather =
       saveMock;

@@ -34,6 +34,19 @@ export type ReviewChange = {
 export type RevisionInput = { shotId: string; expectedRevision: number };
 export class AutomaticGoalConflict extends Error {}
 
+/**
+ * The server rejected a weather write because the session metadata (or snapshot
+ * revision) changed since the request — a stale in-flight result, not a generic
+ * conflict. Preserved as a typed error through the repository adapter so callers
+ * can distinguish it from the generic "changed on another device" message.
+ */
+export class WeatherConflict extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WeatherConflict';
+  }
+}
+
 export interface Repository {
   load(): Promise<Dataset>;
   importCsv(

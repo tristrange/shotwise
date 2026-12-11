@@ -14,10 +14,58 @@ import { weatherSnapshotSchema } from '../domain/weather';
 import { loadConsistent } from './snapshot';
 import {
   AutomaticGoalConflict,
+  WeatherConflict,
   type Backend,
   type Repository,
 } from './contracts';
 import type { Database } from './database.types';
+
+/** Map a raw Supabase RPC error to the user-facing (or typed) error.
+ *  Exported so tests can exercise the real translation path. */
+export function translateRpcError(
+  name: string,
+  error: { message: string; code?: string },
+): Error {
+  if (error.message.includes('Automatic goal conflict'))
+    return new AutomaticGoalConflict(
+      'Automatic goal changed on another device.',
+    );
+  // Weather conflicts keep their identity: the weather service must be able to
+  // tell a stale in-flight weather write apart from a generic revision conflict.
+  if (error.message.includes('Weather conflict'))
+    return new WeatherConflict(error.message);
+  if (
+    error.message.includes('revision') ||
+    error.message.includes('conflict')
+  )
+    return new Error(
+      'This record changed on another device. Refresh before saving again. Your input has been kept.',
+    );
+  if (error.message.includes('JWT') || error.code === 'PGRST301')
+    return new Error('Your sign-in has expired. Sign in again and retry.');
+  if (
+    error.code === '57014' ||
+    error.message.includes('statement timeout')
+  ) {
+    if (name === 'commit_import')
+      return new Error(
+        'Import timed out before saving. Retry or choose a smaller export.',
+      );
+    if (name === 'restore_backup')
+      return new Error(
+        'Restore timed out before saving. Keep your backup file and retry.',
+      );
+    return new Error('Shotwise timed out waiting for the server. Try again.');
+  }
+  if (
+    error.message.includes('Failed to fetch') ||
+    error.message.includes('fetch failed')
+  )
+    return new Error(
+      'Unable to reach Shotwise. Check your connection and retry; your input has been kept.',
+    );
+  return new Error(error.message);
+}
 
 export function createRepository(client: SupabaseClient<Database>): Repository {
   async function rpc<N extends keyof Database['public']['Functions']>(
@@ -25,45 +73,7 @@ export function createRepository(client: SupabaseClient<Database>): Repository {
     parameters: Database['public']['Functions'][N]['Args'],
   ): Promise<unknown> {
     const { data, error } = await client.rpc(name, parameters);
-    if (error) {
-      if (error.message.includes('Automatic goal conflict'))
-        throw new AutomaticGoalConflict(
-          'Automatic goal changed on another device.',
-        );
-      if (
-        error.message.includes('revision') ||
-        error.message.includes('conflict')
-      )
-        throw new Error(
-          'This record changed on another device. Refresh before saving again. Your input has been kept.',
-        );
-      if (error.message.includes('JWT') || error.code === 'PGRST301')
-        throw new Error('Your sign-in has expired. Sign in again and retry.');
-      if (
-        error.code === '57014' ||
-        error.message.includes('statement timeout')
-      ) {
-        if (name === 'commit_import')
-          throw new Error(
-            'Import timed out before saving. Retry or choose a smaller export.',
-          );
-        if (name === 'restore_backup')
-          throw new Error(
-            'Restore timed out before saving. Keep your backup file and retry.',
-          );
-        throw new Error(
-          'Shotwise timed out waiting for the server. Try again.',
-        );
-      }
-      if (
-        error.message.includes('Failed to fetch') ||
-        error.message.includes('fetch failed')
-      )
-        throw new Error(
-          'Unable to reach Shotwise. Check your connection and retry; your input has been kept.',
-        );
-      throw new Error(error.message);
-    }
+    if (error) throw translateRpcError(name, error);
     return data;
   }
   return {

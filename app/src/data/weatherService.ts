@@ -1,4 +1,4 @@
-import type { Repository } from './contracts';
+import { WeatherConflict, type Repository } from './contracts';
 import type { Dataset, Session } from '../domain/model';
 import { findVenue, type Venue } from '../domain/venues';
 import {
@@ -381,9 +381,14 @@ export async function ensureSessionWeather(
     });
     return { status: 'saved', snapshot: saved };
   } catch (error) {
-    if (error instanceof Error && /conflict/i.test(error.message)) {
-      // Stale in-flight result (session metadata or revision moved). Not a
-      // provider failure: never write the failure cache for this.
+    // Stale in-flight result (session metadata or revision moved). The adapter
+    // preserves this as a typed WeatherConflict; the message fallback covers
+    // callers that see the raw RPC error. Not a provider failure: never write
+    // the failure cache for this.
+    if (
+      error instanceof WeatherConflict ||
+      (error instanceof Error && /weather conflict/i.test(error.message))
+    ) {
       return { status: 'conflict', snapshot: existing };
     }
     writeFailure(storage, plan.requestKey, nowMs);
@@ -445,9 +450,17 @@ export async function refreshSessionWeather(
       revision: existing?.revision ?? null,
     });
     return { status: 'saved', snapshot: saved };
-  } catch {
+  } catch (error) {
     const storage = deps.storage === undefined ? safeStorage() : deps.storage;
-    writeFailure(storage, plan.requestKey, nowMs);
+    // A metadata/revision conflict is not a provider failure — don't cache it.
+    if (
+      !(
+        error instanceof WeatherConflict ||
+        (error instanceof Error && /weather conflict/i.test(error.message))
+      )
+    ) {
+      writeFailure(storage, plan.requestKey, nowMs);
+    }
     return { status: 'failed', snapshot: existing };
   }
 }
