@@ -13,20 +13,7 @@ import type { Dataset, Session, Shot } from '../src/domain/model';
  * Usage: npm run verify:performance
  */
 
-const CLUBS = [
-  'D',
-  '3w',
-  '5w',
-  '4i',
-  '5i',
-  '6i',
-  '7i',
-  '8i',
-  '9i',
-  'PW',
-  'GW',
-  'SW',
-];
+const CLUBS = ['D', '3w', '5w', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'GW', 'SW'];
 
 function dataset(totalShots: number): { sessions: Session[]; shots: Shot[] } {
   const sessionCount = Math.max(1, Math.round(totalShots / 30));
@@ -77,8 +64,8 @@ for (const size of [500, 3000, 6000, 12000]) {
     equipment: [],
     equipmentAssignments: [],
     userReferenceValues: [],
-    automaticGoalHistory: [],
-    sessionWeather: [],
+      automaticGoalHistory: [],
+      sessionWeather: [],
   };
   const ratingStart = performance.now();
   const ratings = clubRatings(data, {

@@ -46,32 +46,15 @@ function fixtureId(): string {
 }
 
 const ALL_METRIC_KEYS = [
-  'carryRange',
-  'flatCarryRange',
-  'carryPremium',
-  'flatCarryPremium',
-  'totalRange',
-  'flatTotalRange',
-  'totalPremium',
-  'flatTotalPremium',
-  'apexRange',
-  'apexPremium',
-  'speedRange',
-  'speedPremium',
-  'launchRange',
-  'launchPremium',
-  'launchDirection',
-  'fromCentre',
-  'curve',
-  'proximity',
-  'target',
-  'strokesGained',
+  'carryRange', 'flatCarryRange', 'carryPremium', 'flatCarryPremium',
+  'totalRange', 'flatTotalRange', 'totalPremium', 'flatTotalPremium',
+  'apexRange', 'apexPremium', 'speedRange', 'speedPremium',
+  'launchRange', 'launchPremium', 'launchDirection', 'fromCentre',
+  'curve', 'proximity', 'target', 'strokesGained',
 ] as const;
 
 function measurements(overrides: Partial<Measurements>): Measurements {
-  const base = Object.fromEntries(
-    ALL_METRIC_KEYS.map((k) => [k, null]),
-  ) as Measurements;
+  const base = Object.fromEntries(ALL_METRIC_KEYS.map((k) => [k, null])) as Measurements;
   return { ...base, ...overrides };
 }
 
@@ -90,44 +73,13 @@ type ClubSpec = {
 };
 
 const CLUB_SPECS: ClubSpec[] = [
-  {
-    club: 'D',
-    carryMean: 208,
-    carrySd: 7,
-    sessions: 8,
-    perSession: 12,
-    mishitsPerSession: 1,
-    reference: 232,
-  },
-  {
-    club: '7i',
-    carryMean: 149,
-    carrySd: 4.5,
-    sessions: 8,
-    perSession: 12,
-    mishitsPerSession: 2,
-    reference: 160,
-  },
+  { club: 'D', carryMean: 208, carrySd: 7, sessions: 8, perSession: 12, mishitsPerSession: 1, reference: 232 },
+  { club: '7i', carryMean: 149, carrySd: 4.5, sessions: 8, perSession: 12, mishitsPerSession: 2, reference: 160 },
   // 20 shots over 2 visits: every category rates (the first 10 shots per
   // club are unassessed while the classifier baseline builds, so reliability
   // rests on 10) and the weakest evidence level is 'early'.
-  {
-    club: '5i',
-    carryMean: 161,
-    carrySd: 5,
-    sessions: 2,
-    perSession: 10,
-    reference: 172,
-  },
-  {
-    club: 'PW',
-    carryMean: 106,
-    carrySd: 4,
-    sessions: 8,
-    perSession: 10,
-    noLateral: true,
-    reference: 120,
-  },
+  { club: '5i', carryMean: 161, carrySd: 5, sessions: 2, perSession: 10, reference: 172 },
+  { club: 'PW', carryMean: 106, carrySd: 4, sessions: 8, perSession: 10, noLateral: true, reference: 120 },
   { club: '9i', carryMean: 133, carrySd: 4, sessions: 1, perSession: 6 },
 ];
 
@@ -138,9 +90,7 @@ export function syntheticDataset(): Dataset {
   const sessions: Session[] = [];
   const shots: Shot[] = [];
   // 8 weekly-ish visits inside the last 50 days so the Recent window sees them.
-  const sessionDates = Array.from({ length: 8 }, (_, i) =>
-    shiftDate(today, -(49 - i * 7)),
-  );
+  const sessionDates = Array.from({ length: 8 }, (_, i) => shiftDate(today, -(49 - i * 7)));
   sessionDates.forEach((date, sIndex) => {
     sessions.push({
       id: fixtureId(),
@@ -216,9 +166,7 @@ export function syntheticDataset(): Dataset {
     equipmentAssignments: [],
     automaticGoalHistory: [],
     sessionWeather: [],
-    userReferenceValues: CLUB_SPECS.filter(
-      (c) => c.reference !== undefined,
-    ).map((c) => ({
+    userReferenceValues: CLUB_SPECS.filter((c) => c.reference !== undefined).map((c) => ({
       id: fixtureId(),
       club: c.club,
       metric: 'carry' as const,
