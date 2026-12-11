@@ -102,6 +102,11 @@ do $$ declare sid uuid; saved jsonb; begin
  begin perform public.save_session_weather(pg_temp.weather_snapshot(sid,'5'::jsonb)); raise exception 'unknown revision accepted'; exception when raise_exception then if sqlerrm='unknown revision accepted' then raise; end if; end;
  begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{provider}','"other"')); raise exception 'invalid snapshot accepted'; exception when raise_exception then if sqlerrm='invalid snapshot accepted' then raise; end if; end;
  begin perform public.save_session_weather(pg_temp.weather_snapshot(gen_random_uuid(),null)); raise exception 'unknown session accepted'; exception when raise_exception then if sqlerrm='unknown session accepted' then raise; end if; end;
+ -- omitted condition fields must be rejected, not skipped (jsonb_typeof of a
+ -- missing key is SQL NULL, which previously slipped through the check)
+ begin perform public.save_session_weather((pg_temp.weather_snapshot(sid,null)) - 'temperatureC'); raise exception 'omitted scalar accepted'; exception when raise_exception then if sqlerrm='omitted scalar accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{wind100m}','{}'::jsonb)); raise exception 'omitted wind100m field accepted'; exception when raise_exception then if sqlerrm='omitted wind100m field accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{daily}','{"minTempC":1}'::jsonb)); raise exception 'omitted daily field accepted'; exception when raise_exception then if sqlerrm='omitted daily field accepted' then raise; end if; end;
 end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
 select pg_temp.assert_true(public.dataset_page('sessionWeather',0,100)='[]'::jsonb,'weather owner isolation');
@@ -538,6 +543,10 @@ do $$ begin
  begin perform public.save_reference_value('{}'::jsonb); raise exception 'anon reference write allowed'; exception when insufficient_privilege then null; end;
  begin perform public.delete_reference_value(gen_random_uuid(),0); raise exception 'anon reference delete allowed'; exception when insufficient_privilege then null; end;
 end $$;
+-- W1: restore rejects weather snapshots with omitted condition fields.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','abababab-abab-4bab-8bab-abababababab',true);
+do $$ begin perform public.restore_backup(jsonb_set((select dataset from saved),'{sessionWeather}',(select jsonb_agg(x - 'windSpeedMs') from jsonb_array_elements((select dataset from saved)->'sessionWeather') x))); raise exception 'omitted weather field accepted on restore'; exception when raise_exception then if sqlerrm='omitted weather field accepted on restore' then raise; end if; end; $$;
 -- W0: restore also accepts legacy backups whose sessions have no venueId key
 -- at all. Runs last, under a dedicated owner, so earlier probes stay isolated.
 set local role authenticated;

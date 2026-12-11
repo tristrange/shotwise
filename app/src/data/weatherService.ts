@@ -260,8 +260,9 @@ export async function ensureSessionWeather(
 
 /**
  * Explicit refresh: re-fetches and replaces the snapshot only when the
- * provider's series changed (sourceHash) or none exists. A failed refresh
- * never removes the existing snapshot.
+ * provider's series changed (sourceHash), the session sampling inputs changed
+ * (local date/time, request window, method), or none exists yet. A failed
+ * refresh never removes the existing snapshot.
  */
 export async function refreshSessionWeather(
   session: Session,
@@ -292,8 +293,17 @@ export async function refreshSessionWeather(
       series,
       retrievedAtMs: nowMs,
     });
-    if (existing && existing.sourceHash === snapshot.sourceHash)
-      return { status: 'exists', snapshot: existing };
+    // The source hash covers the provider series only; the sampling inputs
+    // (session local date/time, request window, method) must match too,
+    // otherwise a corrected practice time would keep the old sampled hour.
+    const unchanged =
+      existing !== null &&
+      existing.sourceHash === snapshot.sourceHash &&
+      existing.requestKey === snapshot.requestKey &&
+      existing.sessionLocal.date === snapshot.sessionLocal.date &&
+      existing.sessionLocal.time === snapshot.sessionLocal.time &&
+      existing.method === snapshot.method;
+    if (unchanged) return { status: 'exists', snapshot: existing };
     const saved = await deps.repository.saveSessionWeather({
       ...snapshot,
       revision: existing?.revision ?? null,

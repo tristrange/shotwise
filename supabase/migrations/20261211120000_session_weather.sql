@@ -53,14 +53,22 @@ begin
    and jsonb_typeof(w->'sourceHash')='string' and length(w->>'sourceHash')<=100
    and (w->>'revision') ~ '^[0-9]+$', false)
  then return false; end if;
- -- scalar condition fields must be jsonb numbers or null
+ -- scalar condition fields must exist and be jsonb numbers or null (an
+ -- omitted key has jsonb_typeof NULL, which must be rejected, not skipped)
  for k in select unnest(array['temperatureC','relativeHumidityPct','surfacePressureHpa','mslPressureHpa','windSpeedMs','windFromDeg','windGustMs','precipitationMm']) loop
-   if jsonb_typeof(w->k) not in ('number','null') then return false; end if;
+   if not (w ? k) or jsonb_typeof(w->k) not in ('number','null') then return false; end if;
  end loop;
  -- quality flags must be short strings
  if exists(select 1 from jsonb_array_elements(w->'qualityFlags') f where jsonb_typeof(f)<>'string' or length(f#>>'{}')>120) then return false; end if;
  if w->'wind100m'<>'null'::jsonb then
-   if jsonb_typeof(w->'wind100m'->'speedMs') not in ('number','null') or jsonb_typeof(w->'wind100m'->'fromDeg') not in ('number','null') then return false; end if;
+   if not ((w->'wind100m') ? 'speedMs') or jsonb_typeof(w->'wind100m'->'speedMs') not in ('number','null')
+     or not ((w->'wind100m') ? 'fromDeg') or jsonb_typeof(w->'wind100m'->'fromDeg') not in ('number','null') then return false; end if;
+ end if;
+ -- same key-existence contract for the optional daily aggregates
+ if w->'daily'<>'null'::jsonb then
+   for k in select unnest(array['minTempC','maxTempC','meanTempC','totalPrecipitationMm','meanWindSpeedMs','dominantWindFromDeg','meanSurfacePressureHpa']) loop
+     if not ((w->'daily') ? k) or jsonb_typeof(w->'daily'->k) not in ('number','null') then return false; end if;
+   end loop;
  end if;
  return true;
 exception when others then return false;
