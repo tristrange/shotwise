@@ -102,7 +102,8 @@ export const copenhagenDrivingRange: Venue = {
   hittingAreas: [
     {
       id: 'main-bays',
-      label: '72 bays (36 covered with heat lamps) along the Center Boulevard edge',
+      label:
+        '72 bays (36 covered with heat lamps) along the Center Boulevard edge',
       bearingDeg: null,
     },
   ],
@@ -157,7 +158,9 @@ const VENUE_ALIASES: ReadonlyMap<string, readonly string[]> = new Map([
  * UI preselection aid — it never assigns `venueId` to a stored session by
  * itself; the owner confirms the selection at import or when editing.
  */
-export function suggestVenueForText(text: string | null | undefined): Venue | null {
+export function suggestVenueForText(
+  text: string | null | undefined,
+): Venue | null {
   if (!text) return null;
   const normalized = normalizeVenueText(text);
   if (!normalized) return null;

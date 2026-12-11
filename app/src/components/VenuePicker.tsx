@@ -50,7 +50,9 @@ export function VenuePicker({
             </option>
           ))}
           {venueId && !selected && <option value={venueId}>{venueId}</option>}
-          {mode === 'custom' && <option value="custom">Custom (text below)</option>}
+          {mode === 'custom' && (
+            <option value="custom">Custom (text below)</option>
+          )}
         </select>
       </label>
       <label>
@@ -59,7 +61,9 @@ export function VenuePicker({
           value={venue}
           disabled={disabled}
           placeholder="e.g. Copenhagen Driving Range"
-          onChange={(e) => onChange({ venueId: venueId ?? null, venue: e.target.value })}
+          onChange={(e) =>
+            onChange({ venueId: venueId ?? null, venue: e.target.value })
+          }
         />
       </label>
     </>

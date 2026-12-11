@@ -5,13 +5,14 @@ import {
   parsedShotSchema,
   type Dataset,
 } from './model';
+import { weatherSnapshotSchema } from './weather';
 import { fromBase64, PARSER_VERSION, parseCsv } from './csv';
 
 export function serializeBackup(dataset: Dataset): string {
   return JSON.stringify(
     {
       format: 'shotwise',
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
       dataset,
     },
@@ -28,13 +29,14 @@ export async function parseBackup(text: string): Promise<Dataset> {
   } catch {
     throw new Error('This file is not valid JSON. Choose a Shotwise backup.');
   }
-  // V3 requires the ledger. Legacy v1 and v2 backups receive an empty ledger.
+  // V4 requires the weather snapshot collection. Legacy v1–v3 backups
+  // receive an empty collection.
   const current = z
     .object({
       format: z.literal('shotwise'),
-      version: z.literal(3),
+      version: z.literal(4),
       dataset: datasetSchema.extend({
-        automaticGoalHistory: z.array(automaticGoalEventSchema),
+        sessionWeather: z.array(weatherSnapshotSchema),
       }),
     })
     .safeParse(value);
@@ -42,32 +44,59 @@ export async function parseBackup(text: string): Promise<Dataset> {
   if (current.success) {
     data = current.data.dataset;
   } else {
-    const v2 = z
+    const v3 = z
       .object({
         format: z.literal('shotwise'),
-        version: z.literal(2),
-        dataset: datasetSchema.omit({ automaticGoalHistory: true }),
+        version: z.literal(3),
+        dataset: datasetSchema.omit({ sessionWeather: true }).extend({
+          automaticGoalHistory: z.array(automaticGoalEventSchema),
+        }),
       })
       .safeParse(value);
-    if (v2.success) {
-      data = { ...v2.data.dataset, automaticGoalHistory: [] };
+    if (v3.success) {
+      data = { ...v3.data.dataset, sessionWeather: [] };
     } else {
-      const legacy = z
+      const v2 = z
         .object({
           format: z.literal('shotwise'),
-          version: z.literal(1),
-          dataset: datasetSchema
-            .omit({ equipment: true, equipmentAssignments: true })
-            .strict(),
+          version: z.literal(2),
+          dataset: datasetSchema.omit({
+            automaticGoalHistory: true,
+            sessionWeather: true,
+          }),
         })
         .safeParse(value);
-      if (!legacy.success)
-        throw new Error('Unsupported backup version or invalid Shotwise data.');
-      data = {
-        ...legacy.data.dataset,
-        equipment: [],
-        equipmentAssignments: [],
-      };
+      if (v2.success) {
+        data = {
+          ...v2.data.dataset,
+          automaticGoalHistory: [],
+          sessionWeather: [],
+        };
+      } else {
+        const legacy = z
+          .object({
+            format: z.literal('shotwise'),
+            version: z.literal(1),
+            dataset: datasetSchema
+              .omit({
+                equipment: true,
+                equipmentAssignments: true,
+                sessionWeather: true,
+              })
+              .strict(),
+          })
+          .safeParse(value);
+        if (!legacy.success)
+          throw new Error(
+            'Unsupported backup version or invalid Shotwise data.',
+          );
+        data = {
+          ...legacy.data.dataset,
+          equipment: [],
+          equipmentAssignments: [],
+          sessionWeather: [],
+        };
+      }
     }
   }
   for (const rows of [
@@ -102,6 +131,12 @@ export async function parseBackup(text: string): Promise<Dataset> {
     goalKeys.add(key);
   }
   const sessions = new Set(data.sessions.map((s) => s.id));
+  if (
+    new Set(data.sessionWeather.map((w) => w.sessionId)).size !==
+      data.sessionWeather.length ||
+    data.sessionWeather.some((w) => !sessions.has(w.sessionId))
+  )
+    throw new Error('Backup has duplicate or dangling weather snapshots.');
   const shots = new Map(data.shots.map((s) => [s.id, s]));
   const equipment = new Set(data.equipment.map((e) => e.id));
   const goalSeries = new Map<string, typeof data.automaticGoalHistory>();
@@ -204,7 +239,8 @@ export async function parseBackup(text: string): Promise<Dataset> {
         )
           throw new Error('Backup has an invalid automatic goal transition.');
       }
-      for (const visit of event.evidence) usedVisits.add(visit.sessionId.toLowerCase());
+      for (const visit of event.evidence)
+        usedVisits.add(visit.sessionId.toLowerCase());
     }
   }
   if (

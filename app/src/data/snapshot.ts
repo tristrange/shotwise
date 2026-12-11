@@ -8,7 +8,8 @@ type Table =
   | 'equipment'
   | 'equipmentAssignments'
   | 'userReferenceValues'
-  | 'automaticGoalHistory';
+  | 'automaticGoalHistory'
+  | 'sessionWeather';
 /**
  * Collections added after the client's minimum supported RPC schema. A newer
  * client loading against an older deployed database must still read history:
@@ -19,6 +20,7 @@ type Table =
 const OPTIONAL_TABLES: ReadonlySet<Table> = new Set([
   'userReferenceValues',
   'automaticGoalHistory',
+  'sessionWeather',
 ]);
 export async function loadConsistent(source: {
   version(): Promise<number>;
@@ -56,6 +58,7 @@ export async function loadConsistent(source: {
       equipmentAssignments,
       userReferenceValues,
       automaticGoalHistory,
+      sessionWeather,
     ] = await Promise.all([
       read('sessions'),
       read('shots'),
@@ -65,6 +68,7 @@ export async function loadConsistent(source: {
       read('equipmentAssignments'),
       read('userReferenceValues'),
       read('automaticGoalHistory'),
+      read('sessionWeather'),
     ]);
     const after = await source.version();
     if (version === after)
@@ -78,6 +82,7 @@ export async function loadConsistent(source: {
         equipmentAssignments,
         userReferenceValues,
         automaticGoalHistory,
+        sessionWeather,
       });
   }
   throw new Error(
