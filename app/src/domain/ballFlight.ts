@@ -1,21 +1,38 @@
 /**
- * Experimental ball-flight model (roadmap §15 W3, ADR-0010) — development-only
- * proof of concept. NOT wired into any production view; no corrected carry is
+ * Experimental ball-flight model (roadmap §15 W3/A2, ADR-0010) —
+ * development-only. NOT wired into any production view; no corrected carry is
  * exposed in the app. Pure point-mass integration used by
- * app/scripts/weather-poc.ts and unit tests.
+ * app/scripts/weather-poc.ts, app/scripts/identifiability-study.ts and unit
+ * tests.
  *
  * Model: gravity + quadratic aerodynamic drag + spin-dependent Magnus lift.
  *   F_drag = ½ ρ C_D A |v_air| v_air        (opposes motion relative to air)
- *   F_lift = ½ ρ C_L A |v_air|²  n_lift      (Magnus, n_lift ⟂ v_air in the
- *                                            plane of the spin axis)
- * with C_L = clSlope · s, s = r·ω / |v_air| the spin factor, and exponential
- * spin decay ω(t) = ω0 · exp(−t/τ). C_D is treated as constant (Reynolds
- * effects folded into the sensitivity range). Coefficients are the published
- * ranges for a golf ball (Bearman & Harvey 1976; Davies et al. 2010,
- * Proc. IMechE Part C — formulas/facts, no code reused): C_D ≈ 0.2–0.35,
- * C_L ≈ (1–2)·s for s ≲ 0.3, spin decay τ ≈ 1.5–4 s. Wind enters through the
- * air-relative velocity; a 10 m measurement is NOT assumed to describe the
- * whole flight (see docs/weather-normalization.md §5).
+ *   F_lift = ½ ρ C_L A |v_air|²  n_lift      (Magnus, n_lift = ω × v_air / |…|)
+ * with C_L = clSlope · s, s = r·ω / |v_air| the spin factor, capped at clMax,
+ * and exponential spin decay ω(t) = ω0 · exp(−t/τ).
+ *
+ * Explicit approximations (this is a point-mass PoC, NOT a validated
+ * golf-flight model — no precise spin recovery is claimed):
+ *   - C_D is constant; the Reynolds drag crisis is folded into the cd
+ *     sensitivity range, not modelled.
+ *   - The spin axis is fixed horizontal, perpendicular to the launch
+ *     direction (pure backspin). Spin-axis tilt and side spin are ignored —
+ *     real shots have both, which is a first-order identifiability limit.
+ *   - Wind is uniform through the whole flight. A 10 m measurement is NOT
+ *     assumed to describe the whole flight profile (100 m values exist in
+ *     snapshots for sensitivity analysis only).
+ *   - Landing is on a single plane at `landingElevationM` relative to the
+ *     launch point (flat-carry semantics); actual terrain is not modelled.
+ *   - No ball-temperature/compression effects, no golfer effects.
+ *
+ * Coefficients are the published ranges for a golf ball (Bearman & Harvey
+ * 1976; Davies et al. 2010, Proc. IMechE Part C — formulas/facts, no code
+ * reused): C_D ≈ 0.2–0.35, C_L ≈ (1–3)·s with saturation ≈ 0.3–0.4 at high
+ * spin, spin decay τ ≈ 1.5–4 s.
+ *
+ * Coordinate conventions: x = downrange (along the aim line), y = cross-range
+ * (positive = right of the aim line), z = up. Launch origin is (0,0,0).
+ * Wind `downrangeMs` positive = tailwind; `crossMs` positive pushes right.
  */
 
 export type BallModel = {
@@ -42,7 +59,7 @@ export const GOLF_BALL: BallModel = {
 export type LaunchConditions = {
   /** Ball speed at launch, m/s. */
   speedMs: number;
-  /** Launch angle above horizontal, degrees. */
+  /** Launch angle above horizontal, degrees. Negative = downward (allowed). */
   launchAngleDeg: number;
   /** Launch direction relative to the aim line, degrees (right positive). */
   launchDirectionDeg: number;
@@ -65,13 +82,102 @@ export const CALM_WIND: WindVector = {
   upMs: 0,
 };
 
+export type FlightEnvironment = {
+  /** Air density, kg/m³. Must be finite and in (0, 2.5] (plausible atmosphere ≈ 0.9–1.6). */
+  densityKgM3: number;
+  wind?: WindVector;
+  model?: BallModel;
+  /** Integration timestep in seconds, must be within [MIN_DT_S, MAX_DT_S]. */
+  dtS?: number;
+  /** Landing-plane elevation relative to the launch point, m (0 = flat). */
+  landingElevationM?: number;
+};
+
 export type FlightResult = {
+  /** Longitudinal (downrange) displacement at first ground contact, m. */
   carryM: number;
+  /** Lateral displacement (right positive), m. */
   lateralM: number;
+  /** Radial distance from the launch point: hypot(carry, lateral) — always ≥ carryM. */
+  radialCarryM: number;
   apexM: number;
   flightTimeS: number;
   landingSpeedMs: number;
+  /** Integration steps taken (bounded by MAX_FLIGHT_TIME_S / dtS). */
+  steps: number;
 };
+
+export type TrajectoryPoint = {
+  t: number;
+  x: number;
+  y: number;
+  z: number;
+  speedMs: number;
+};
+
+/** Hard bounds: flight longer than this is treated as non-convergent. */
+export const MAX_FLIGHT_TIME_S = 30;
+export const MAX_DT_S = 0.05;
+export const MIN_DT_S = 1e-4;
+
+// Documented plausibility bounds for validation (generous; not physics proofs).
+const MAX_BALL_SPEED_MS = 120;
+const MAX_SPIN_RPM = 20000;
+const MAX_WIND_MS = 60;
+const MAX_DENSITY_KG_M3 = 2.5;
+
+function assertFinite(name: string, value: number): void {
+  if (!Number.isFinite(value)) throw new RangeError(`${name} must be finite, got ${value}`);
+}
+
+/** Validate launch parameters. Throws RangeError on non-physical input. */
+export function validateLaunch(launch: LaunchConditions): void {
+  assertFinite('speedMs', launch.speedMs);
+  assertFinite('launchAngleDeg', launch.launchAngleDeg);
+  assertFinite('launchDirectionDeg', launch.launchDirectionDeg);
+  assertFinite('spinRpm', launch.spinRpm);
+  if (launch.speedMs <= 0 || launch.speedMs > MAX_BALL_SPEED_MS)
+    throw new RangeError(`speedMs must be in (0, ${MAX_BALL_SPEED_MS}], got ${launch.speedMs}`);
+  if (Math.abs(launch.launchAngleDeg) >= 90)
+    throw new RangeError(`launchAngleDeg must be in (-90, 90), got ${launch.launchAngleDeg}`);
+  if (launch.spinRpm < 0 || launch.spinRpm > MAX_SPIN_RPM)
+    throw new RangeError(`spinRpm must be in [0, ${MAX_SPIN_RPM}], got ${launch.spinRpm}`);
+}
+
+/** Validate ball/aerodynamic model parameters. Throws RangeError. */
+export function validateModel(model: BallModel): void {
+  for (const [name, value] of Object.entries(model)) assertFinite(name, value);
+  if (model.massKg <= 0) throw new RangeError('massKg must be positive');
+  if (model.radiusM <= 0 || model.radiusM > 0.05)
+    throw new RangeError(`radiusM must be in (0, 0.05], got ${model.radiusM}`);
+  if (model.cd < 0 || model.cd > 2) throw new RangeError(`cd must be in [0, 2], got ${model.cd}`);
+  if (model.clSlope < 0 || model.clSlope > 10)
+    throw new RangeError(`clSlope must be in [0, 10], got ${model.clSlope}`);
+  if (model.clMax < 0 || model.clMax > 2)
+    throw new RangeError(`clMax must be in [0, 2], got ${model.clMax}`);
+  if (model.spinDecayTauS <= 0)
+    throw new RangeError(`spinDecayTauS must be positive, got ${model.spinDecayTauS}`);
+}
+
+/** Validate the atmosphere/wind/integrator inputs. Throws RangeError. */
+export function validateEnvironment(env: FlightEnvironment): void {
+  assertFinite('densityKgM3', env.densityKgM3);
+  if (env.densityKgM3 <= 0 || env.densityKgM3 > MAX_DENSITY_KG_M3)
+    throw new RangeError(
+      `densityKgM3 must be in (0, ${MAX_DENSITY_KG_M3}], got ${env.densityKgM3}`,
+    );
+  const wind = env.wind ?? CALM_WIND;
+  for (const [name, value] of Object.entries(wind)) {
+    assertFinite(`wind.${name}`, value);
+    if (Math.abs(value) > MAX_WIND_MS)
+      throw new RangeError(`wind.${name} exceeds ±${MAX_WIND_MS} m/s, got ${value}`);
+  }
+  if (env.model) validateModel(env.model);
+  const dt = env.dtS ?? 0.002;
+  if (!(dt >= MIN_DT_S && dt <= MAX_DT_S))
+    throw new RangeError(`dtS must be in [${MIN_DT_S}, ${MAX_DT_S}], got ${dt}`);
+  assertFinite('landingElevationM', env.landingElevationM ?? 0);
+}
 
 const G = 9.80665;
 
@@ -101,15 +207,11 @@ function derivatives(
   const spinFactor = (model.radiusM * s.omega) / Math.max(vAir, 1e-6);
   const cd = model.cd;
   const cl = Math.min(model.clSlope * spinFactor, model.clMax);
-  // Drag: −q·cd·v_air. Lift: magnitude q·cl·|v_air|, direction ⟂ v_air in the
-  // plane containing the spin axis. For pure backspin with the axis along −y
-  // (cross-range), lift is perpendicular to v_air in the x-z plane:
-  //   n_lift ∝ (−vaz, 0, vax) normalized-ish (for horizontal-ish flight the
-  //   vertical component dominates). General form: n = (ω × v_air)/|ω × v_air|.
+  // Drag: −q·cd·v_air. Lift direction n = (ω × v_air)/|ω × v_air|; for pure
+  // backspin the axis points to the left of the shot (−y).
   const wx = 0;
-  const wy = -s.omega; // backspin axis points to the left of the shot (−y)
+  const wy = -s.omega;
   const wz = 0;
-  // ω × v_air
   const cx = wy * vaz - wz * vay;
   const cy = wz * vax - wx * vaz;
   const cz = wx * vay - wy * vax;
@@ -139,18 +241,26 @@ function addState(a: State, b: Omit<State, 't' | 'omega'> & { omegaDot: number }
   };
 }
 
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
 /**
- * Integrate the trajectory with RK4 until first ground contact (z ≤ 0).
- * Returns carry (downrange distance), lateral offset, apex, flight time and
- * landing speed. Launch at origin, z = 0.
+ * Integrate the trajectory with RK4 until first contact with the landing
+ * plane z = landingElevationM. All inputs are validated first; the iteration
+ * count is bounded by MAX_FLIGHT_TIME_S / dtS and a non-landing flight throws.
  */
-export function simulateFlight(
+function integrate(
   launch: LaunchConditions,
-  densityKgM3: number,
-  wind: WindVector = CALM_WIND,
-  model: BallModel = GOLF_BALL,
-  dtS = 0.002,
+  env: FlightEnvironment,
+  collect?: (point: TrajectoryPoint) => void,
 ): FlightResult {
+  validateLaunch(launch);
+  validateEnvironment(env);
+  const model = env.model ?? GOLF_BALL;
+  validateModel(model);
+  const wind = env.wind ?? CALM_WIND;
+  const densityKgM3 = env.densityKgM3;
+  const dtS = env.dtS ?? 0.002;
+  const elevation = env.landingElevationM ?? 0;
   const rad = (deg: number) => (deg * Math.PI) / 180;
   const angle = rad(launch.launchAngleDeg);
   const dir = rad(launch.launchDirectionDeg);
@@ -166,7 +276,11 @@ export function simulateFlight(
     omega: (launch.spinRpm * 2 * Math.PI) / 60,
   };
   let apex = 0;
+  const maxSteps = Math.ceil(MAX_FLIGHT_TIME_S / dtS) + 1;
+  let steps = 0;
   for (;;) {
+    if (++steps > maxSteps || s.t > MAX_FLIGHT_TIME_S)
+      throw new Error(`Flight did not land within ${MAX_FLIGHT_TIME_S} s (dt=${dtS})`);
     const k1 = derivatives(s, densityKgM3, wind, model);
     const k2 = derivatives(addState(s, k1, dtS / 2), densityKgM3, wind, model);
     const k3 = derivatives(addState(s, k2, dtS / 2), densityKgM3, wind, model);
@@ -179,23 +293,60 @@ export function simulateFlight(
     next.t = s.t + dtS;
     next.omega = s.omega + ((k1.omegaDot + 2 * k2.omegaDot + 2 * k3.omegaDot + k4.omegaDot) / 6) * dtS;
     if (next.z > apex) apex = next.z;
-    if (next.z <= 0 && next.t > 0.05) {
-      // Linear interpolation of the landing point between s and next.
-      const f = s.z / (s.z - next.z);
+    collect?.({
+      t: next.t,
+      x: next.x,
+      y: next.y,
+      z: next.z,
+      speedMs: Math.hypot(next.vx, next.vy, next.vz),
+    });
+    // Ground contact on the landing plane. The `s.z > elevation || s.vz <= 0`
+    // guard handles zero/negative launch angles (the ball starts at the plane
+    // and immediately goes below it) without relying on a minimum flight time.
+    if (next.z <= elevation && (s.z > elevation || s.vz <= 0)) {
+      // Linear interpolation of the contact point between s and next,
+      // clamped to the segment (degenerate steps have denom ≈ 0).
+      const denom = s.z - next.z;
+      const f = denom > 1e-12 ? clamp01((s.z - elevation) / denom) : 0;
       const x = s.x + (next.x - s.x) * f;
       const y = s.y + (next.y - s.y) * f;
-      const v = Math.hypot(next.vx, next.vy, next.vz);
+      const vx = s.vx + (next.vx - s.vx) * f;
+      const vy = s.vy + (next.vy - s.vy) * f;
+      const vz = s.vz + (next.vz - s.vz) * f;
       return {
         carryM: x,
         lateralM: y,
+        radialCarryM: Math.hypot(x, y),
         apexM: apex,
-        flightTimeS: next.t,
-        landingSpeedMs: v,
+        flightTimeS: s.t + f * dtS,
+        landingSpeedMs: Math.hypot(vx, vy, vz),
+        steps,
       };
     }
     s = next;
-    if (s.t > 30) throw new Error('Flight did not land within 30 s');
   }
+}
+
+/**
+ * Integrate the trajectory until first ground contact. Returns carry
+ * (longitudinal), lateral offset, radial carry, apex, flight time, landing
+ * speed and the step count. Launch at origin, z = 0.
+ */
+export function simulateFlight(
+  launch: LaunchConditions,
+  env: FlightEnvironment,
+): FlightResult {
+  return integrate(launch, env);
+}
+
+/** Full trajectory samples (every integration step) for exploratory/lab views. */
+export function simulateTrajectory(
+  launch: LaunchConditions,
+  env: FlightEnvironment,
+): TrajectoryPoint[] {
+  const points: TrajectoryPoint[] = [{ t: 0, x: 0, y: 0, z: 0, speedMs: launch.speedMs }];
+  integrate(launch, env, (p) => points.push(p));
+  return points;
 }
 
 /**
@@ -211,24 +362,38 @@ export function modelDifferenceCorrection(opts: {
   actualWind: WindVector;
   referenceWind?: WindVector;
   model?: BallModel;
-}): { normalizedCarryM: number; simulatedActualCarryM: number; simulatedReferenceCarryM: number } {
+  dtS?: number;
+  /** Landing elevation for the actual simulation (flat-carry semantics). */
+  actualLandingElevationM?: number;
+  /** Landing elevation for the reference simulation (usually the same). */
+  referenceLandingElevationM?: number;
+}): {
+  normalizedCarryM: number;
+  simulatedActualCarryM: number;
+  simulatedReferenceCarryM: number;
+  actual: FlightResult;
+  reference: FlightResult;
+} {
   const model = opts.model ?? GOLF_BALL;
-  const simulatedActualCarryM = simulateFlight(
-    opts.launch,
-    opts.actualDensityKgM3,
-    opts.actualWind,
+  const actual = simulateFlight(opts.launch, {
+    densityKgM3: opts.actualDensityKgM3,
+    wind: opts.actualWind,
     model,
-  ).carryM;
-  const simulatedReferenceCarryM = simulateFlight(
-    opts.launch,
-    opts.referenceDensityKgM3,
-    opts.referenceWind ?? CALM_WIND,
+    dtS: opts.dtS,
+    landingElevationM: opts.actualLandingElevationM ?? 0,
+  });
+  const reference = simulateFlight(opts.launch, {
+    densityKgM3: opts.referenceDensityKgM3,
+    wind: opts.referenceWind ?? CALM_WIND,
     model,
-  ).carryM;
+    dtS: opts.dtS,
+    landingElevationM: opts.referenceLandingElevationM ?? opts.actualLandingElevationM ?? 0,
+  });
   return {
-    normalizedCarryM:
-      opts.measuredCarryM + simulatedReferenceCarryM - simulatedActualCarryM,
-    simulatedActualCarryM,
-    simulatedReferenceCarryM,
+    normalizedCarryM: opts.measuredCarryM + reference.carryM - actual.carryM,
+    simulatedActualCarryM: actual.carryM,
+    simulatedReferenceCarryM: reference.carryM,
+    actual,
+    reference,
   };
 }

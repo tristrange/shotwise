@@ -41,7 +41,12 @@ action.
 
 ## 4. PoC implementation
 
-`app/src/domain/ballFlight.ts` (pure, unit-tested; vacuum-limit checks against
+`app/src/domain/ballFlight.ts` (pure, unit-tested; A2.1 hardening: all launch/
+model/atmosphere/timestep inputs validated with documented plausibility bounds,
+iteration count bounded, ground-contact interpolation incl. zero/negative
+launch angles and non-flat landing elevation, radial vs longitudinal carry,
+flight-time/landing-speed consistency, numerical convergence across
+dt = 0.004/0.002/0.001 s within 0.05 m; vacuum-limit checks against
 v²·sin(2θ)/g, plausible driver carry 225–270 m at 70 m/s/11°/2500 rpm in the
 reference atmosphere, headwind/tailwind/crosswind and density monotonicity,
 model-difference identity) and `app/scripts/weather-poc.ts`:
@@ -72,6 +77,21 @@ Sample output (synthetic driver launch 70 m/s, 11°, 2500 rpm; reference
   same four numbers** — the PoC shows the correction swinging by tens of metres
   across published-plausible spin/coefficient ranges. An inverse-estimated
   aerodynamic parameter must never be presented as measured spin.
+- **A2 update (2026-12-11, docs/inverse-identifiability.md):** conditioning the
+  candidate grid on the *observed* carry **and apex** narrows the correction
+  range by ~88–100 % in synthetic within-model cases (e.g. driver + 8 m/s
+  headwind: 109 m unconditional → 1.7 m conditioned, true correction inside
+  the range), while carry-only conditioning leaves 20–52 % of the width.
+  Parameters remain non-identifiable (equifinality), but the *correction* is
+  tightly constrained. A misspecified model class empties the retained set —
+  reported as "no compatible model", never force-fitted. The dominant
+  residual uncertainty is wind (measurement height/gusts, ±2–18 m), not
+  spin. The hardened integrator and the constrained search are unit-tested
+  (`ballFlight.test.ts`, `inverseModel.test.ts`); a dev-only lab exists at
+  `#normalization-lab` in dev builds. Conclusion unchanged: **no corrected
+  value enters production** — the remaining environmental uncertainty and the
+  unresolved vendor measurement contract still exceed the differences we would
+  remove per shot.
 - Wind measured at 10 m is not the wind through the whole flight (100 m values
   exist in our snapshots for later sensitivity analysis); gusts and gradients
   add more uncertainty. Range/target bearing uncertainty (venue bearing is

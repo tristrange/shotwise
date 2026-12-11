@@ -52,6 +52,14 @@ const Showcase = import.meta.env.DEV
   ? lazy(() => import('./showcase/Showcase'))
   : null;
 
+/**
+ * Dev-only normalization lab (A2.4, roadmap §15 W3). Same build-time elimination
+ * as the showcase: production builds never emit this chunk.
+ */
+const NormalizationLab = import.meta.env.DEV
+  ? lazy(() => import('./components/NormalizationLab').then((m) => ({ default: m.NormalizationLab })))
+  : null;
+
 const initialAnalysisSettings: AnalysisSettings = {
   mode: 'recent',
   basis: 'premium-flat',
@@ -389,6 +397,18 @@ export default function App() {
         }
       >
         {Showcase ? <Showcase /> : null}
+      </Suspense>
+    );
+  if (import.meta.env.DEV && window.location.hash.startsWith('#normalization-lab'))
+    return (
+      <Suspense
+        fallback={
+          <div className="auth-shell">
+            <p role="status">Loading normalization lab…</p>
+          </div>
+        }
+      >
+        {NormalizationLab ? <NormalizationLab data={data} /> : null}
       </Suspense>
     );
   if (backend.kind === 'unconfigured')
