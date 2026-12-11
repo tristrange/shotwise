@@ -27,12 +27,7 @@ import type { Session as AuthSession } from '@supabase/supabase-js';
 import { backend } from './data/repository';
 import { useWeatherEnrichment } from './data/useWeatherEnrichment';
 import { reconcileGoals } from './data/reconcileGoals';
-import {
-  emptyDataset,
-  idSchema,
-  localToday,
-  type Dataset,
-} from './domain/model';
+import { emptyDataset, idSchema, localToday, type Dataset } from './domain/model';
 import { parseBackup, serializeBackup } from './domain/backup';
 import { Analysis } from './components/Analysis';
 import { Sessions } from './components/Sessions';
@@ -87,92 +82,36 @@ type NavItem = {
 };
 /** Screens reachable from the Clubs tab (secondary navigation). */
 const clubScreens: NavItem[] = [
-  {
-    label: 'Club profiles',
-    hash: 'clubs',
-    page: 'clubs',
-    icon: Club,
-    key: 'clubs',
-  },
-  {
-    label: 'Gapping',
-    hash: 'gapping',
-    page: 'gapping',
-    icon: Ruler,
-    key: 'gapping',
-  },
-  {
-    label: 'Shot shape',
-    hash: 'shape',
-    page: 'shape',
-    icon: ScatterChart,
-    key: 'shape:shape',
-  },
-  {
-    label: 'Ball-flight explorer',
-    shortLabel: 'Explorer',
-    hash: 'shape/explorer',
-    page: 'shape',
-    icon: Radar,
-    key: 'shape:explorer',
-  },
+  { label: 'Club profiles', hash: 'clubs', page: 'clubs', icon: Club, key: 'clubs' },
+  { label: 'Gapping', hash: 'gapping', page: 'gapping', icon: Ruler, key: 'gapping' },
+  { label: 'Shot shape', hash: 'shape', page: 'shape', icon: ScatterChart, key: 'shape:shape' },
+  { label: 'Ball-flight explorer', shortLabel: 'Explorer', hash: 'shape/explorer', page: 'shape', icon: Radar, key: 'shape:explorer' },
 ];
 /** Screens reachable from the More tab (secondary navigation). */
 const moreScreens: NavItem[] = [
-  {
-    label: 'Settings',
-    hash: 'settings',
-    page: 'settings',
-    icon: Settings,
-    key: 'settings',
-  },
-  {
-    label: 'Shot review',
-    hash: 'review',
-    page: 'review',
-    icon: ClipboardCheck,
-    key: 'review',
-  },
+  { label: 'Settings', hash: 'settings', page: 'settings', icon: Settings, key: 'settings' },
+  { label: 'Shot review', hash: 'review', page: 'review', icon: ClipboardCheck, key: 'review' },
 ];
 /** Desktop sidebar: the same logical grouping as the five mobile tabs. */
-const sidebarGroups: { id: string; label: string | null; items: NavItem[] }[] =
-  [
-    {
-      id: 'primary-top',
-      label: null,
-      items: [
-        {
-          label: 'Overview',
-          hash: 'overview',
-          page: 'overview',
-          icon: BarChart3,
-          key: 'overview',
-        },
-      ],
-    },
-    { id: 'clubs', label: 'Clubs', items: clubScreens },
-    {
-      id: 'primary-bottom',
-      label: null,
-      items: [
-        {
-          label: 'Progress',
-          hash: 'progress',
-          page: 'progress',
-          icon: TrendingUp,
-          key: 'progress',
-        },
-        {
-          label: 'Sessions & import',
-          hash: 'sessions',
-          page: 'sessions',
-          icon: FolderOpen,
-          key: 'sessions',
-        },
-      ],
-    },
-    { id: 'more', label: 'More', items: moreScreens },
-  ];
+const sidebarGroups: { id: string; label: string | null; items: NavItem[] }[] = [
+  {
+    id: 'primary-top',
+    label: null,
+    items: [
+      { label: 'Overview', hash: 'overview', page: 'overview', icon: BarChart3, key: 'overview' },
+    ],
+  },
+  { id: 'clubs', label: 'Clubs', items: clubScreens },
+  {
+    id: 'primary-bottom',
+    label: null,
+    items: [
+      { label: 'Progress', hash: 'progress', page: 'progress', icon: TrendingUp, key: 'progress' },
+      { label: 'Sessions & import', hash: 'sessions', page: 'sessions', icon: FolderOpen, key: 'sessions' },
+    ],
+  },
+  { id: 'more', label: 'More', items: moreScreens },
+];
 type Tab = 'home' | 'clubs' | 'progress' | 'sessions' | 'more';
 /** Five primary mobile tabs; each opens its primary content directly. */
 const tabs: { id: Tab; label: string; icon: typeof Flag; page: Page }[] = [
@@ -256,10 +195,9 @@ function revealActiveSubNavEntry(entry: HTMLButtonElement | null) {
   if (!entry || !strip || strip.scrollWidth <= strip.clientWidth) return;
   const item = entry.getBoundingClientRect();
   const bounds = strip.getBoundingClientRect();
-  const offset =
-    item.left < bounds.left
-      ? item.left - bounds.left
-      : Math.max(0, item.right - bounds.right);
+  const offset = item.left < bounds.left
+    ? item.left - bounds.left
+    : Math.max(0, item.right - bounds.right);
   strip.scrollLeft += offset;
 }
 
@@ -291,7 +229,8 @@ export default function App() {
   const changeAnalysisSettings = useCallback(
     (
       next:
-        AnalysisSettings | ((current: AnalysisSettings) => AnalysisSettings),
+        | AnalysisSettings
+        | ((current: AnalysisSettings) => AnalysisSettings),
     ) => {
       const active = document.activeElement as HTMLElement | null;
       // Anchor on the shared controls container (stable across re-wraps of the
@@ -341,16 +280,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [
-    {
-      hash,
-      page,
-      sessionId,
-      compare,
-      club,
-      shapeView,
-      evidence,
-      referenceEdit,
-    },
+    { hash, page, sessionId, compare, club, shapeView, evidence, referenceEdit },
     setRoute,
   ] = useState(routeFromHash);
   useScrollReveal(`${page}:${data.sessions.length}:${data.shots.length}`);
@@ -363,16 +293,9 @@ export default function App() {
     const request = ++generation.current;
     try {
       const result = await backend.repository.load();
-      const isCurrent = () =>
-        identity.current === user && generation.current === request;
+      const isCurrent = () => identity.current === user && generation.current === request;
       if (!isCurrent()) return;
-      const goals = await reconcileGoals(
-        backend.repository,
-        result,
-        user,
-        localToday(),
-        isCurrent,
-      );
+      const goals = await reconcileGoals(backend.repository, result, user, localToday(), isCurrent);
       if (isCurrent()) {
         setData(goals.data);
         setGoalsPending(goals.pending);
@@ -552,8 +475,7 @@ export default function App() {
         </header>
         {(() => {
           const tab = tabForPage(page);
-          const items =
-            tab === 'clubs' ? clubScreens : tab === 'more' ? moreScreens : null;
+          const items = tab === 'clubs' ? clubScreens : tab === 'more' ? moreScreens : null;
           if (!items) return null;
           return (
             <nav
@@ -566,11 +488,7 @@ export default function App() {
                   aria-current={
                     secondaryKey(page, shapeView) === key ? 'page' : undefined
                   }
-                  ref={
-                    secondaryKey(page, shapeView) === key
-                      ? revealActiveSubNavEntry
-                      : undefined
-                  }
+                  ref={secondaryKey(page, shapeView) === key ? revealActiveSubNavEntry : undefined}
                   onClick={() => navigate(hash)}
                 >
                   <Icon size={15} aria-hidden="true" />
@@ -613,8 +531,7 @@ export default function App() {
           )}
           {goalsPending && !loading && !error && (
             <p className="panel" role="status">
-              Your sessions are available. Automatic carry goals are waiting to
-              sync.{' '}
+              Your sessions are available. Automatic carry goals are waiting to sync.{' '}
               <button onClick={() => void refresh()}>Retry goal sync</button>
             </p>
           )}
