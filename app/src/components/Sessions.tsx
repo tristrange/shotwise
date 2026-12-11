@@ -24,6 +24,7 @@ import { VenuePicker, recallLastVenue, rememberLastVenue } from './VenuePicker';
 import { findVenue, suggestVenueForText } from '../domain/venues';
 import { backfillReadiness } from '../domain/backfill';
 import {
+  currentSnapshotForSession,
   enrichEligibleSessions,
   refreshSessionWeather,
 } from '../data/weatherService';
@@ -103,8 +104,9 @@ export function Sessions({
           ),
         ];
         const coverage = reviewCoverage(shots, resolved);
-        const weather =
-          data.sessionWeather.find((w) => w.sessionId === s.id) ?? null;
+        // Only a snapshot whose session inputs still match is shown — a stale
+        // snapshot (edited date/time/venue) must not appear as current.
+        const weather = currentSnapshotForSession(data, s);
         return {
           session: s,
           recorded: shots.length,
@@ -655,9 +657,7 @@ function SessionDetail({
       )}
       <SessionConditions
         venue={findVenue(session.venueId)}
-        snapshot={
-          data.sessionWeather.find((w) => w.sessionId === session.id) ?? null
-        }
+        snapshot={currentSnapshotForSession(data, session)}
         onRefresh={async () => {
           const outcome = await refreshSessionWeather(session, data, {
             repository,

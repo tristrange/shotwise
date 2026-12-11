@@ -2,6 +2,7 @@ import type { Session } from './model';
 import { findVenue } from './venues';
 import {
   planWeatherRequest,
+  snapshotInputsMatchSession,
   zonedTimeToUtcMs,
   type WeatherSnapshot,
 } from './weather';
@@ -14,7 +15,8 @@ import {
  *  - 'approximate-time'   time present but not a valid local wall time (e.g. a DST gap)
  *  - 'missing-venue'      no venue text at all
  *  - 'unrecognized-venue' venue text present but not in the registry
- *  - 'enriched'           a weather snapshot already exists
+ *  - 'enriched'           a current weather snapshot exists (its session inputs
+ *                         still match; a stale snapshot is re-enriched, not counted)
  *  - 'unavailable'        eligible, but the provider request for this window failed recently
  * The classifier is read-only and deterministic; the caller decides what to fetch.
  */
@@ -46,7 +48,11 @@ export function backfillReadiness(
   const nowMs = opts.nowMs ?? Date.now();
   const entries: BackfillEntry[] = sessions.map((session) => {
     const venue = findVenue(session.venueId);
-    if (bySession.has(session.id)) {
+    const existing = bySession.get(session.id);
+    // Only an input-matching snapshot counts as enriched; a stale snapshot
+    // (session date/time/venue edited after it was saved) falls through and is
+    // re-enriched like any eligible session.
+    if (existing && snapshotInputsMatchSession(session, existing, nowMs)) {
       return { session, status: 'enriched', mode: 'daily' };
     }
     if (!venue) {

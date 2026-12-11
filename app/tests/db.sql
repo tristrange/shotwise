@@ -86,8 +86,9 @@ create function pg_temp.weather_snapshot(sid uuid, rev jsonb) returns jsonb lang
   'providerGrid',jsonb_build_object('lat',55.641476,'lon',12.596349,'elevationM',1.0),
   'retrievedAtUtc','2026-12-11T12:00:00.000Z','preliminary',false,'temporalResolutionMin',60,
   'windowUtc',jsonb_build_array('2026-11-15T23:00:00.000Z','2026-11-17T00:00:00.000Z'),
-  'method','instant-interpolated','observationTimeUtc','2026-11-16T14:00:00.000Z',
-  'sessionLocal',jsonb_build_object('date','2026-11-16','time','15:00','timeZone','Europe/Copenhagen'),
+  'method','date-daily','observationTimeUtc',null,
+  'sessionLocal',jsonb_build_object('date','2026-11-16','time',null,'timeZone','Europe/Copenhagen'),
+  'venueId','cph-driving-range',
   'temperatureC',4.2,'relativeHumidityPct',88,'surfacePressureHpa',1039.4,'mslPressureHpa',1039.5,
   'windSpeedMs',1.74,'windFromDeg',288,'windGustMs',4.3,'precipitationMm',0,'windReferenceHeightM',10,
   'wind100m',jsonb_build_object('speedMs',2.29,'fromDeg',290),
@@ -109,6 +110,14 @@ do $$ declare sid uuid; saved jsonb; begin
  begin perform public.save_session_weather((pg_temp.weather_snapshot(sid,null)) - 'temperatureC'); raise exception 'omitted scalar accepted'; exception when raise_exception then if sqlerrm='omitted scalar accepted' then raise; end if; end;
  begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{wind100m}','{}'::jsonb)); raise exception 'omitted wind100m field accepted'; exception when raise_exception then if sqlerrm='omitted wind100m field accepted' then raise; end if; end;
  begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{daily}','{"minTempC":1}'::jsonb)); raise exception 'omitted daily field accepted'; exception when raise_exception then if sqlerrm='omitted daily field accepted' then raise; end if; end;
+ -- A1.1 input binding: snapshots whose session inputs no longer match the
+ -- session row are rejected as conflicts, so stale in-flight results can
+ -- never overwrite weather sampled for old metadata.
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{venueId}','"other-venue"')); raise exception 'mismatched venueId accepted'; exception when raise_exception then if sqlerrm='mismatched venueId accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{sessionLocal,date}','"2026-11-15"')); raise exception 'mismatched date accepted'; exception when raise_exception then if sqlerrm='mismatched date accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{sessionLocal,time}','"16:00"')); raise exception 'mismatched time accepted'; exception when raise_exception then if sqlerrm='mismatched time accepted' then raise; end if; end;
+ begin perform public.save_session_weather((pg_temp.weather_snapshot(sid,null)) - 'venueId'); raise exception 'unbound venueId accepted'; exception when raise_exception then if sqlerrm='unbound venueId accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{venueId}','null'::jsonb)); raise exception 'null venueId accepted for venue session'; exception when raise_exception then if sqlerrm='null venueId accepted for venue session' then raise; end if; end;
 end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
 select pg_temp.assert_true(public.dataset_page('sessionWeather',0,100)='[]'::jsonb,'weather owner isolation');

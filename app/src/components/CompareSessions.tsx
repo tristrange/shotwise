@@ -26,6 +26,7 @@ import {
 import { BasisButton } from './AnalysisControls';
 import { Button, HelpPopover, Select } from './ds';
 import { WeatherChip } from './SessionConditions';
+import { currentSnapshotForSession } from '../data/weatherService';
 import {
   axisTick,
   ChartContainer,
@@ -874,8 +875,10 @@ function ConditionsLine({
   const ref = data.sessions.find((s) => s.id === referenceId);
   const cmp = data.sessions.find((s) => s.id === comparisonId);
   if (!ref || !cmp) return null;
-  const refWeather = data.sessionWeather.find((w) => w.sessionId === ref.id);
-  const cmpWeather = data.sessionWeather.find((w) => w.sessionId === cmp.id);
+  // Stale snapshots (session metadata edited afterwards) are not shown as
+  // current conditions in comparisons either.
+  const refWeather = currentSnapshotForSession(data, ref);
+  const cmpWeather = currentSnapshotForSession(data, cmp);
   if (!refWeather && !cmpWeather) return null;
   return (
     <p className="compare-conditions">
