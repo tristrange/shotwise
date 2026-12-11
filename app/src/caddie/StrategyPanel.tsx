@@ -181,7 +181,8 @@ export function StrategyPanel({
   aim: Point;
   outcomes: readonly Outcome[];
 }) {
-  const { recommended, alternatives, exposureLimit, unknownLimit } = comparison;
+  const { recommended, alternatives, exposureLimit, unknownLimit, constraints } =
+    comparison;
   const options = [
     { label: 'Suggested', action: recommended },
     ...alternatives,
@@ -206,6 +207,18 @@ export function StrategyPanel({
           unknown limit
         </span>
       </div>
+      {constraints.violated.length > 0 && (
+        <p className="notice" role="alert" data-testid="constraint-fallback">
+          Risk fallback at this preference: no action satisfies both limits.
+          The suggested action respects the severe-hazard limit but{' '}
+          {constraints.violated.includes('unknown-terrain limit') &&
+            `violates the unknown-terrain limit (${percent(unknownLimit)} limit, suggested action has ${percent(recommended.frequencies.unknown)} unknown)`}
+          {constraints.violated.includes('severe-hazard limit') &&
+            `violates the severe-hazard limit (${percent(exposureLimit)} limit, suggested action has ${percent(severeFrequency(recommended))} severe)`}
+          . The fallback is shown explicitly rather than presenting both limits
+          as satisfied.
+        </p>
+      )}
       <Slider
         label="Risk preference"
         value={preference}
