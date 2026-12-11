@@ -300,14 +300,20 @@ function integrate(
       z: next.z,
       speedMs: Math.hypot(next.vx, next.vy, next.vz),
     });
-    // Ground contact on the landing plane. The `s.z > elevation || s.vz <= 0`
-    // guard handles zero/negative launch angles (the ball starts at the plane
-    // and immediately goes below it) without relying on a minimum flight time.
-    if (next.z <= elevation && (s.z > elevation || s.vz <= 0)) {
+    // Ground contact requires a REAL DESCENDING CROSSING of the landing plane
+    // (s above it, next at/below) — never merely "below the plane and slowing
+    // down", which would falsely report a landing at the apex when the plane
+    // sits above the apex. Exception: a launch that starts on/below the plane
+    // and is already descending (zero/negative launch angle without enough
+    // lift) contacts immediately at the launch point.
+    const crossed = s.z > elevation && next.z <= elevation;
+    const immediate =
+      s.t === 0 && s.z <= elevation && s.vz <= 0 && next.z <= elevation;
+    if (crossed || immediate) {
       // Linear interpolation of the contact point between s and next,
-      // clamped to the segment (degenerate steps have denom ≈ 0).
+      // clamped to the segment; the immediate case contacts at the launch.
       const denom = s.z - next.z;
-      const f = denom > 1e-12 ? clamp01((s.z - elevation) / denom) : 0;
+      const f = crossed && denom > 1e-12 ? clamp01((s.z - elevation) / denom) : 0;
       const x = s.x + (next.x - s.x) * f;
       const y = s.y + (next.y - s.y) * f;
       const vx = s.vx + (next.vx - s.vx) * f;
@@ -322,6 +328,14 @@ function integrate(
         landingSpeedMs: Math.hypot(vx, vy, vz),
         steps,
       };
+    }
+    // The ball is descending and already at/below the landing plane without
+    // ever having crossed it from above: the plane is unreachable. Report that
+    // instead of fabricating a landing (and any downstream correction).
+    if (s.t > 0 && s.vz <= 0 && s.z <= elevation) {
+      throw new Error(
+        `Landing plane at ${elevation} m is unreachable (apex ${apex.toFixed(2)} m); no contact reported`,
+      );
     }
     s = next;
   }

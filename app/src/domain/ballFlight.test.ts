@@ -146,6 +146,18 @@ describe('A2.1 edge cases and consistency', () => {
     expect(flat.carryM).toBeCloseTo(simulateFlight(DRIVER, { densityKgM3: rho }).carryM, 9);
   });
 
+  it('reports an unreachable landing plane instead of fabricating a landing at the apex', () => {
+    // 10 m/s at 10°, no spin: apex ≈ 0.15 m, so a 1 m plane is never reached.
+    const weak = { speedMs: 10, launchAngleDeg: 10, launchDirectionDeg: 0, spinRpm: 0 };
+    expect(() =>
+      simulateFlight(weak, { densityKgM3: rho, landingElevationM: 1 }),
+    ).toThrow(/unreachable/);
+    // A reachable elevated plane still lands via a real crossing.
+    const r = simulateFlight(DRIVER, { densityKgM3: rho, landingElevationM: 5 });
+    expect(r.carryM).toBeLessThan(simulateFlight(DRIVER, { densityKgM3: rho }).carryM);
+    expect(r.apexM).toBeGreaterThan(5);
+  });
+
   it('flight time and landing speed are consistent with the trajectory', () => {
     const r = simulateFlight(DRIVER, { densityKgM3: rho });
     expect(r.flightTimeS).toBeGreaterThan(5);

@@ -68,9 +68,18 @@ export function NormalizationLab({ data }: { data: Dataset }) {
     launchDeg: 11,
     directionDeg: 0,
     carryM: 238,
-    apexM: 33,
+    apexM: 33 as number | null,
   });
-  const [atmo, setAtmo] = useState({
+  // Atmosphere fields are nullable: a null means "not observed / not entered",
+  // never silently replaced by the previous session's value.
+  const [atmo, setAtmo] = useState<{
+    tempC: number | null;
+    pressureHpa: number | null;
+    rhPct: number | null;
+    windSpeedMs: number | null;
+    windFromDeg: number | null;
+    bearingDeg: number;
+  }>({
     tempC: 2,
     pressureHpa: 1035,
     rhPct: 90,
@@ -79,11 +88,15 @@ export function NormalizationLab({ data }: { data: Dataset }) {
     bearingDeg: 270,
   });
   const [sessionId, setSessionId] = useState('');
+  /** Snapshot fields that were missing when loading session weather. */
+  const [missingWeather, setMissingWeather] = useState<string[]>([]);
   const [useApex, setUseApex] = useState(true);
   const [tolCarry, setTolCarry] = useState(1.0);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<InverseStudyResult | null>(null);
   const [trajectories, setTrajectories] = useState<Traj[]>([]);
+  const [runError, setRunError] = useState('');
+  const [assumptions, setAssumptions] = useState<string[]>([]);
 
   const selected = shots.find((s) => s.shot.id === shotId);
 
@@ -93,46 +106,83 @@ export function NormalizationLab({ data }: { data: Dataset }) {
     const snapshot = sessionSnapshot(data, session.id);
     const venue = findVenue(session.venueId);
     if (!snapshot) return;
+    const missing: string[] = [];
+    const field = (
+      value: number | null,
+      label: string,
+    ): number | null => {
+      if (value === null) {
+        missing.push(label);
+        return null;
+      }
+      return value;
+    };
     setAtmo({
-      tempC: snapshot.temperatureC ?? atmo.tempC,
-      pressureHpa: snapshot.surfacePressureHpa ?? atmo.pressureHpa,
-      rhPct: snapshot.relativeHumidityPct ?? atmo.rhPct,
-      windSpeedMs: snapshot.windSpeedMs ?? atmo.windSpeedMs,
-      windFromDeg: snapshot.windFromDeg ?? atmo.windFromDeg,
+      tempC: field(snapshot.temperatureC, 'temperature'),
+      pressureHpa: field(snapshot.surfacePressureHpa, 'surface pressure'),
+      rhPct: field(snapshot.relativeHumidityPct, 'humidity'),
+      windSpeedMs: field(snapshot.windSpeedMs, 'wind speed'),
+      windFromDeg: field(snapshot.windFromDeg, 'wind direction'),
       bearingDeg: venue?.defaultBearingDeg ?? atmo.bearingDeg,
     });
+    setMissingWeather(missing);
   }
 
   function run() {
+    setRunError('');
+    setAssumptions([]);
+    // Missing atmosphere fields are never silently filled from a previous
+    // session: density needs temperature + pressure (manual completion
+    // required); unknown wind/humidity become explicit disclosed assumptions.
+    if (atmo.tempC === null || atmo.pressureHpa === null) {
+      setRunError(
+        'Temperature and surface pressure are required to compute air density — enter them manually (the session snapshot does not have them).',
+      );
+      return;
+    }
+    const assumptions: string[] = [];
+    if (atmo.rhPct === null)
+      assumptions.push('dry-air density estimate (humidity not recorded)');
     setRunning(true);
     try {
-      // A picked shot pre-fills the manual fields when selected; the manual
-      // fields are the single source of truth for the run.
       void selected;
+      // A missing apex stays missing: the apex constraint is disabled until an
+      // observed or explicitly entered apex is available.
+      const apexObserved = useApex && manual.apexM !== null;
       const obs = {
         speedMs: manual.speedKph / 3.6,
         launchAngleDeg: manual.launchDeg,
         launchDirectionDeg: manual.directionDeg,
         carryM: manual.carryM,
-        apexM: useApex ? manual.apexM : null,
+        apexM: apexObserved ? manual.apexM : null,
       };
       const density = airDensity({
         tempC: atmo.tempC,
         surfacePressureHpa: atmo.pressureHpa,
         relativeHumidityPct: atmo.rhPct,
       }).densityKgM3;
-      const c = windComponents({
-        windSpeedMs: atmo.windSpeedMs,
-        windFromDeg: atmo.windFromDeg,
-        shotBearingDeg: atmo.bearingDeg,
-      });
-      const wind: WindVector = c
-        ? { downrangeMs: -c.headwindMs, crossMs: c.crosswindRightMs, upMs: 0 }
-        : CALM_WIND;
+      let wind: WindVector = CALM_WIND;
+      if (atmo.windSpeedMs !== null && atmo.windFromDeg !== null) {
+        const c = windComponents({
+          windSpeedMs: atmo.windSpeedMs,
+          windFromDeg: atmo.windFromDeg,
+          shotBearingDeg: atmo.bearingDeg,
+        });
+        if (c)
+          wind = {
+            downrangeMs: -c.headwindMs,
+            crossMs: c.crosswindRightMs,
+            upMs: 0,
+          };
+      } else {
+        assumptions.push('calm wind assumed (wind not recorded in the snapshot)');
+        wind = CALM_WIND;
+      }
+      setAssumptions(assumptions);
       const res = runInverseStudy(
         obs,
         { densityKgM3: density, wind },
-        { tolCarryM: tolCarry, tolApexM: useApex ? 1.5 : null },
+        { tolCarryM: tolCarry, tolApexM: apexObserved ? 1.5 : null },
       );
       setResult(res);
       // Trajectories for the min / median / max correction retained candidates:
@@ -226,13 +276,16 @@ export function NormalizationLab({ data }: { data: Dataset }) {
               setShotId(e.target.value);
               const s = shots.find((x) => x.shot.id === e.target.value);
               if (s) {
+                const apex = s.shot.measurements.apexPremium;
                 setManual({
                   speedKph: s.shot.measurements.speedPremium!,
                   launchDeg: s.shot.measurements.launchPremium!,
                   directionDeg: s.shot.measurements.launchDirection ?? 0,
                   carryM: s.shot.measurements.flatCarryPremium!,
-                  apexM: s.shot.measurements.apexPremium ?? 0,
+                  // Preserve a missing apex as missing — do not replace it with 0.
+                  apexM: apex,
                 });
+                if (apex === null) setUseApex(false);
                 setSessionId(s.shot.sessionId);
               }
             }}
@@ -305,13 +358,18 @@ export function NormalizationLab({ data }: { data: Dataset }) {
           />
         </label>
         <label>
-          Apex (m)
+          Apex (m) — empty = not observed
           <input
             type="number"
             step="0.1"
-            value={manual.apexM}
+            value={manual.apexM ?? ''}
             disabled={!useApex}
-            onChange={(e) => setManual({ ...manual, apexM: Number(e.target.value) })}
+            onChange={(e) =>
+              setManual({
+                ...manual,
+                apexM: e.target.value === '' ? null : Number(e.target.value),
+              })
+            }
           />
         </label>
         <label>
@@ -334,32 +392,50 @@ export function NormalizationLab({ data }: { data: Dataset }) {
       </div>
 
       <fieldset className="form-grid">
-        <legend>Actual atmosphere</legend>
+        <legend>Actual atmosphere — empty field = not observed</legend>
         <label>
           Temp (°C)
-          <input type="number" step="0.1" value={atmo.tempC} onChange={(e) => setAtmo({ ...atmo, tempC: Number(e.target.value) })} />
+          <input type="number" step="0.1" value={atmo.tempC ?? ''} onChange={(e) => setAtmo({ ...atmo, tempC: e.target.value === '' ? null : Number(e.target.value) })} />
         </label>
         <label>
           Surface pressure (hPa)
-          <input type="number" step="0.1" value={atmo.pressureHpa} onChange={(e) => setAtmo({ ...atmo, pressureHpa: Number(e.target.value) })} />
+          <input type="number" step="0.1" value={atmo.pressureHpa ?? ''} onChange={(e) => setAtmo({ ...atmo, pressureHpa: e.target.value === '' ? null : Number(e.target.value) })} />
         </label>
         <label>
           RH (%)
-          <input type="number" step="1" value={atmo.rhPct} onChange={(e) => setAtmo({ ...atmo, rhPct: Number(e.target.value) })} />
+          <input type="number" step="1" value={atmo.rhPct ?? ''} onChange={(e) => setAtmo({ ...atmo, rhPct: e.target.value === '' ? null : Number(e.target.value) })} />
         </label>
         <label>
           Wind (m/s)
-          <input type="number" step="0.1" value={atmo.windSpeedMs} onChange={(e) => setAtmo({ ...atmo, windSpeedMs: Number(e.target.value) })} />
+          <input type="number" step="0.1" value={atmo.windSpeedMs ?? ''} onChange={(e) => setAtmo({ ...atmo, windSpeedMs: e.target.value === '' ? null : Number(e.target.value) })} />
         </label>
         <label>
           Wind from (°)
-          <input type="number" step="1" value={atmo.windFromDeg} onChange={(e) => setAtmo({ ...atmo, windFromDeg: Number(e.target.value) })} />
+          <input type="number" step="1" value={atmo.windFromDeg ?? ''} onChange={(e) => setAtmo({ ...atmo, windFromDeg: e.target.value === '' ? null : Number(e.target.value) })} />
         </label>
         <label>
           Shot bearing (°)
           <input type="number" step="1" value={atmo.bearingDeg} onChange={(e) => setAtmo({ ...atmo, bearingDeg: Number(e.target.value) })} />
         </label>
       </fieldset>
+
+      {missingWeather.length > 0 && (
+        <p className="notice" role="status">
+          Not in this session's weather snapshot (left empty, not carried over
+          from another session): {missingWeather.join(', ')}. Enter them
+          manually or the run will disclose the assumption.
+        </p>
+      )}
+      {assumptions.length > 0 && (
+        <p className="notice" role="status">
+          Assumed, not observed: {assumptions.join('; ')}.
+        </p>
+      )}
+      {runError && (
+        <p className="notice" role="alert">
+          {runError}
+        </p>
+      )}
 
       <Button onClick={run} disabled={running}>
         {running ? 'Running grid search…' : 'Run constrained inverse study'}
