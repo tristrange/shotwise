@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { Session as AuthSession } from '@supabase/supabase-js';
 import { backend } from './data/repository';
+import { useWeatherEnrichment } from './data/useWeatherEnrichment';
 import { reconcileGoals } from './data/reconcileGoals';
 import { emptyDataset, idSchema, localToday, type Dataset } from './domain/model';
 import { parseBackup, serializeBackup } from './domain/backup';
@@ -349,6 +350,13 @@ export default function App() {
     window.addEventListener('focus', focus);
     return () => window.removeEventListener('focus', focus);
   }, [session, refresh]);
+  // Automatic background weather enrichment for sessions with a recognized
+  // venue and no snapshot yet (roadmap §15 W1). Never blocks the app.
+  useWeatherEnrichment(
+    data,
+    backend.kind === 'configured' ? backend.repository : null,
+    refresh,
+  );
   useEffect(() => {
     const onHashChange = () => setRoute(routeFromHash());
     window.addEventListener('hashchange', onHashChange);

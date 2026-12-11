@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { weatherSnapshotSchema } from './weather';
 
 export const idSchema = z.uuid();
 export const dateSchema = z
@@ -279,7 +280,14 @@ export const automaticGoalEventSchema = z
     // established goal — the recorded value is max(fitted, previous) — and the
     // club's independent raw estimate (P90) is preserved in
     // unconstrainedValueM whenever it differs from the recorded value.
-    reason: z.enum(['initial', 'established', 'increase', 'recalibration', 'constraint', 'refit']),
+    reason: z.enum([
+      'initial',
+      'established',
+      'increase',
+      'recalibration',
+      'constraint',
+      'refit',
+    ]),
     /** Present when a constraint/refit adjustment changed the independently estimated value. */
     unconstrainedValueM: z.number().int().positive().optional(),
     status: z.enum(['provisional', 'established']),
@@ -325,7 +333,10 @@ export const automaticGoalEventSchema = z
     const invalidCount =
       total < 10 ||
       (reason !== 'initial' && status !== 'established') ||
-      (reason === 'initial' && status === 'provisional' && evidence.length >= 2 && total >= 20) ||
+      (reason === 'initial' &&
+        status === 'provisional' &&
+        evidence.length >= 2 &&
+        total >= 20) ||
       new Set(evidence.map((visit) => visit.sessionId.toLowerCase())).size !==
         evidence.length ||
       (status === 'established' &&
@@ -355,6 +366,8 @@ export const datasetSchema = z.object({
   // Optional so backups written before this field existed still parse.
   userReferenceValues: z.array(userReferenceValueSchema).default([]),
   automaticGoalHistory: z.array(automaticGoalEventSchema).default([]),
+  // Weather snapshots (W1). Optional: older databases/backups have none.
+  sessionWeather: z.array(weatherSnapshotSchema).default([]),
 });
 export type Dataset = z.infer<typeof datasetSchema>;
 export const emptyDataset: Dataset = {
@@ -367,6 +380,7 @@ export const emptyDataset: Dataset = {
   equipmentAssignments: [],
   userReferenceValues: [],
   automaticGoalHistory: [],
+  sessionWeather: [],
 };
 export const basisSchema = z.enum([
   'premium-flat',

@@ -4710,7 +4710,7 @@ test('registers, edits and retires bag clubs with overlapping labels and round-t
     .click();
   const backupText = await readFile(await (await downloaded).path(), 'utf8');
   const dataset = await account.repository.load();
-  expect(JSON.parse(backupText).version).toBe(3);
+  expect(JSON.parse(backupText).version).toBe(4);
   const roundTrip = await parseBackup(backupText);
   expect(roundTrip.equipment).toEqual(dataset.equipment);
   expect(roundTrip.equipmentAssignments).toEqual(dataset.equipmentAssignments);

@@ -65,6 +65,7 @@ for (const size of [500, 3000, 6000, 12000]) {
     equipmentAssignments: [],
     userReferenceValues: [],
       automaticGoalHistory: [],
+      sessionWeather: [],
   };
   const ratingStart = performance.now();
   const ratings = clubRatings(data, {

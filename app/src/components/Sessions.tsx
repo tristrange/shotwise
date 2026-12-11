@@ -20,12 +20,14 @@ import { resolvePracticeEvidence } from './PracticeInsights';
 import { SessionRecap, recapEvidence, sessionHref } from './SessionRecap';
 import { ShotReview } from './ShotReview';
 import { AssignEquipment } from './AssignEquipment';
-import {
-  VenuePicker,
-  recallLastVenue,
-  rememberLastVenue,
-} from './VenuePicker';
+import { VenuePicker, recallLastVenue, rememberLastVenue } from './VenuePicker';
 import { findVenue, suggestVenueForText } from '../domain/venues';
+import { backfillReadiness } from '../domain/backfill';
+import {
+  enrichEligibleSessions,
+  refreshSessionWeather,
+} from '../data/weatherService';
+import { SessionConditions, WeatherChip } from './SessionConditions';
 import {
   CompareSessions,
   compareHref,
@@ -101,6 +103,8 @@ export function Sessions({
           ),
         ];
         const coverage = reviewCoverage(shots, resolved);
+        const weather =
+          data.sessionWeather.find((w) => w.sessionId === s.id) ?? null;
         return {
           session: s,
           recorded: shots.length,
@@ -108,6 +112,7 @@ export function Sessions({
           clubs,
           median: metricStats(included, carryKey).median,
           unassessed: coverage.total - coverage.assessed,
+          weather,
         };
       });
   }, [data, basis]);
@@ -312,6 +317,17 @@ export function Sessions({
                     />
                   </label>
                 </div>
+                {p.venueId &&
+                  findVenue(p.venueId) &&
+                  dateSchema.safeParse(p.date).success && (
+                    <p className="weather-hint" role="status">
+                      Weather will be fetched automatically after import
+                      {p.time
+                        ? ' (conditions near the recorded time)'
+                        : ' (day-level context)'}
+                      .
+                    </p>
+                  )}
                 {p.result === 'Same-day import requires acknowledgement' && (
                   <button
                     className="secondary"
@@ -322,7 +338,9 @@ export function Sessions({
                   </button>
                 )}
                 {p.preview.warnings.length > 0 && (
-                  <Disclosure summary={`View import warnings (${p.preview.warnings.length})`}>
+                  <Disclosure
+                    summary={`View import warnings (${p.preview.warnings.length})`}
+                  >
                     <ul>
                       {p.preview.warnings.map((w, i) => (
                         <li key={i}>
@@ -401,7 +419,11 @@ export function Sessions({
         {data.sessions.length === 0 ? (
           <p>No sessions yet. Import a CSV above to begin.</p>
         ) : (
-          <div className="session-list" role="list" aria-label="Session history">
+          <div
+            className="session-list"
+            role="list"
+            aria-label="Session history"
+          >
             {sessionCards.map((card) => {
               const { session: s } = card;
               const active = sessionId === s.id;
@@ -435,7 +457,8 @@ export function Sessions({
                   </a>
                   <div className="session-card-meta">
                     <span className="session-card-summary">
-                      {card.clubs.length} {card.clubs.length === 1 ? 'club' : 'clubs'}
+                      {card.clubs.length}{' '}
+                      {card.clubs.length === 1 ? 'club' : 'clubs'}
                       {card.median !== null && (
                         <> · median carry {card.median.toFixed(0)} m</>
                       )}
@@ -443,6 +466,7 @@ export function Sessions({
                         <> · {card.included} included</>
                       )}
                     </span>
+                    {card.weather && <WeatherChip snapshot={card.weather} />}
                     {s.archived && <Badge tone="warn">Archived</Badge>}
                     {card.unassessed > 0 && (
                       <a
@@ -470,11 +494,30 @@ export function Sessions({
                   <details className="session-card-more">
                     <summary>File details</summary>
                     <dl className="session-card-facts">
-                      <div><dt>File</dt><dd>{s.filename}</dd></div>
-                      <div><dt>Time</dt><dd>{s.time ?? 'Unknown'}</dd></div>
-                      <div><dt>Recorded / included</dt><dd>{card.recorded} / {card.included}</dd></div>
-                      <div><dt>Clubs</dt><dd>{card.clubs.join(', ') || '—'}</dd></div>
-                      {s.notes && <div><dt>Notes</dt><dd>{s.notes}</dd></div>}
+                      <div>
+                        <dt>File</dt>
+                        <dd>{s.filename}</dd>
+                      </div>
+                      <div>
+                        <dt>Time</dt>
+                        <dd>{s.time ?? 'Unknown'}</dd>
+                      </div>
+                      <div>
+                        <dt>Recorded / included</dt>
+                        <dd>
+                          {card.recorded} / {card.included}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Clubs</dt>
+                        <dd>{card.clubs.join(', ') || '—'}</dd>
+                      </div>
+                      {s.notes && (
+                        <div>
+                          <dt>Notes</dt>
+                          <dd>{s.notes}</dd>
+                        </div>
+                      )}
                     </dl>
                   </details>
                 </article>
@@ -483,6 +526,7 @@ export function Sessions({
           </div>
         )}
       </Card>
+      <WeatherBackfill data={data} repository={repository} refresh={refresh} />
       {sessionId && !session && data.sessions.length > 0 && (
         <p className="notice" role="status">
           This session is unavailable. Choose a session from the logbook.
@@ -609,6 +653,18 @@ function SessionDetail({
           This session is archived. Unarchive it to see its recap.
         </p>
       )}
+      <SessionConditions
+        venue={findVenue(session.venueId)}
+        snapshot={
+          data.sessionWeather.find((w) => w.sessionId === session.id) ?? null
+        }
+        onRefresh={async () => {
+          const outcome = await refreshSessionWeather(session, data, {
+            repository,
+          });
+          if (outcome.status === 'saved') await refresh();
+        }}
+      />
       <h3>Session metadata</h3>
       <div className="form-grid">
         <label>
@@ -767,5 +823,93 @@ function SessionDetail({
         />
       )}
     </section>
+  );
+}
+
+function WeatherBackfill({
+  data,
+  repository,
+  refresh,
+}: {
+  data: Dataset;
+  repository: Repository;
+  refresh: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState('');
+  const { counts } = backfillReadiness(data.sessions, data.sessionWeather);
+  const eligibleCount = counts.ready + counts['missing-time'];
+  if (data.sessions.length === 0) return null;
+  const total = data.sessions.length;
+  const covered = counts.enriched;
+  async function run() {
+    setBusy(true);
+    setSummary('');
+    try {
+      const { entries } = backfillReadiness(data.sessions, data.sessionWeather);
+      const eligibleSessions = entries
+        .filter((e) => e.status === 'ready' || e.status === 'missing-time')
+        .map((e) => e.session);
+      const result = await enrichEligibleSessions(
+        eligibleSessions,
+        data,
+        {
+          repository,
+        },
+        {
+          delayMs: 500,
+          onProgress: (done, totalCount) =>
+            setSummary(`Fetching weather… ${done}/${totalCount}`),
+        },
+      );
+      await refresh();
+      setSummary(
+        `Weather updated: ${result.saved} fetched, ${result.exists} already stored, ${result.failed} unavailable, ${result.skipped} skipped.`,
+      );
+    } catch (e) {
+      setSummary(
+        e instanceof Error
+          ? `Weather backfill failed: ${e.message}`
+          : 'Weather backfill failed. Imports and analytics are unaffected.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="weather-backfill">
+      <SectionHeader
+        title="Weather history"
+        sub={`${covered}/${total} sessions have stored conditions`}
+      />
+      <p className="weather-backfill-facts">
+        {eligibleCount > 0
+          ? `${eligibleCount} session${eligibleCount === 1 ? '' : 's'} ready for enrichment (${counts.ready} with a recorded time, ${counts['missing-time']} day-level only).`
+          : 'No sessions are ready for weather enrichment.'}
+        {counts['unrecognized-venue'] > 0 &&
+          ` ${counts['unrecognized-venue']} with an unrecognized venue.`}
+        {counts['missing-venue'] > 0 &&
+          ` ${counts['missing-venue']} without a venue.`}
+        {counts['approximate-time'] > 0 &&
+          ` ${counts['approximate-time']} with an approximate time only.`}
+        {counts.unavailable > 0 &&
+          ` ${counts.unavailable} temporarily unavailable at the provider.`}
+      </p>
+      {eligibleCount > 0 && (
+        <Button
+          variant="secondary"
+          small
+          disabled={busy}
+          onClick={() => void run()}
+        >
+          {busy ? 'Fetching weather…' : 'Fetch missing weather'}
+        </Button>
+      )}
+      {summary && (
+        <p role="status" className="notice">
+          {summary}
+        </p>
+      )}
+    </Card>
   );
 }

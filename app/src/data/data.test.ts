@@ -16,6 +16,7 @@ import {
   type Dataset,
 } from '../domain/model';
 import { parseCsv } from '../domain/csv';
+import type { WeatherSnapshot } from '../domain/weather';
 
 describe('complete snapshot loading', () => {
   it('retries a changing dataset and never returns partial pages', async () => {
@@ -52,7 +53,7 @@ describe('complete snapshot loading', () => {
     const result = await loadConsistent({
       version: async () => 7,
       page: async (table) => {
-        if (table === 'userReferenceValues')
+        if (table === 'userReferenceValues' || table === 'sessionWeather')
           throw new Error('Invalid dataset table'); // pre-migration dataset_page
         if (table === 'sessions') return [makeSession()];
         return [];
@@ -61,6 +62,7 @@ describe('complete snapshot loading', () => {
     });
     expect(result.sessions).toHaveLength(1);
     expect(result.userReferenceValues).toEqual([]);
+    expect(result.sessionWeather).toEqual([]);
     await expect(
       loadConsistent({
         version: async () => 7,
@@ -116,11 +118,7 @@ it('rejects case variants of the same shot in one equipment preview', () => {
 describe('portable private backups', () => {
   it('accepts unchanged raw cells whose keys were reordered by PostgreSQL jsonb', async () => {
     const session = makeSession();
-    const preview = await parseCsv(
-      new TextEncoder().encode(
-        csvFixture([{}]),
-      ),
-    );
+    const preview = await parseCsv(new TextEncoder().encode(csvFixture([{}])));
     const source = preview.shots[0];
     if (!source) throw new Error('Missing fixture shot');
     const shot = makeShot({
@@ -138,6 +136,7 @@ describe('portable private backups', () => {
       equipmentAssignments: [],
       userReferenceValues: [],
       automaticGoalHistory: [],
+      sessionWeather: [],
     };
     expect((await parseBackup(serializeBackup(data))).shots[0]?.id).toBe(
       shot.id,
@@ -157,6 +156,7 @@ describe('portable private backups', () => {
       equipmentAssignments: [],
       userReferenceValues: [],
       automaticGoalHistory: [],
+      sessionWeather: [],
     };
     const restored = await parseBackup(serializeBackup(dataset));
     expect(restored.shots[0]?.id).toBe(shot.id);
@@ -179,6 +179,7 @@ describe('portable private backups', () => {
           equipmentAssignments: [],
           userReferenceValues: [],
           automaticGoalHistory: [],
+          sessionWeather: [],
         }),
       ),
     ).rejects.toThrow();
@@ -191,7 +192,11 @@ describe('equipment backups', () => {
     shot: Dataset['shots'][number];
   }> {
     const session = makeSession();
-    const preview = await parseCsv(new TextEncoder().encode(csvFixture(Array.from({ length: count }, () => ({})))));
+    const preview = await parseCsv(
+      new TextEncoder().encode(
+        csvFixture(Array.from({ length: count }, () => ({}))),
+      ),
+    );
     const source = preview.shots[0];
     if (!source) throw new Error('Missing fixture shot');
     const shots = preview.shots.map((row) =>
@@ -211,6 +216,7 @@ describe('equipment backups', () => {
         equipmentAssignments: [],
         userReferenceValues: [],
         automaticGoalHistory: [],
+        sessionWeather: [],
       },
       shot,
     };
@@ -228,7 +234,7 @@ describe('equipment backups', () => {
       equipment: [club],
       equipmentAssignments: [assignment],
     });
-    expect(JSON.parse(text).version).toBe(3);
+    expect(JSON.parse(text).version).toBe(4);
     const restored = await parseBackup(text);
     expect(restored.equipment).toEqual([club]);
     expect(restored.equipmentAssignments).toEqual([assignment]);
@@ -263,9 +269,11 @@ describe('equipment backups', () => {
     expect(
       (await parseBackup(JSON.stringify(v2))).automaticGoalHistory,
     ).toEqual([]);
-    const v3 = JSON.parse(text);
-    delete v3.dataset.automaticGoalHistory;
-    await expect(parseBackup(JSON.stringify(v3))).rejects.toThrow(
+    // A v4 envelope missing the weather collection is rejected (it then fails
+    // every lower version literal and reports an unsupported version).
+    const v4 = JSON.parse(text);
+    delete v4.dataset.sessionWeather;
+    await expect(parseBackup(JSON.stringify(v4))).rejects.toThrow(
       'Unsupported backup version',
     );
   });
@@ -281,7 +289,9 @@ describe('equipment backups', () => {
     const [s1, s2] = dataset.sessions;
     const evidenceOf = (session: (typeof dataset.sessions)[number]) => ({
       sessionId: session.id,
-      shotIds: dataset.shots.filter((shot) => shot.sessionId === session.id).map((shot) => shot.id),
+      shotIds: dataset.shots
+        .filter((shot) => shot.sessionId === session.id)
+        .map((shot) => shot.id),
       date: session.date,
       time: session.time,
       n: 10,
@@ -300,15 +310,36 @@ describe('equipment backups', () => {
       evidence: [evidenceOf(s1!), evidenceOf(s2!)],
     };
     // A refit may raise (or hold) an established goal and carries adaptive-2.
-    const refit = { ...base, revision: 2, reason: 'refit' as const, valueM: 125, formulaVersion: 'adaptive-2' as const, unconstrainedValueM: 118 };
-    const text = serializeBackup({ ...dataset, automaticGoalHistory: [base, refit] });
-    expect((await parseBackup(text)).automaticGoalHistory).toEqual([base, refit]);
+    const refit = {
+      ...base,
+      revision: 2,
+      reason: 'refit' as const,
+      valueM: 125,
+      formulaVersion: 'adaptive-2' as const,
+      unconstrainedValueM: 118,
+    };
+    const text = serializeBackup({
+      ...dataset,
+      automaticGoalHistory: [base, refit],
+    });
+    expect((await parseBackup(text)).automaticGoalHistory).toEqual([
+      base,
+      refit,
+    ]);
     // A refit that would lower the established goal is rejected.
     const lowering = { ...refit, revision: 3, valueM: 119 };
-    const bad = serializeBackup({ ...dataset, automaticGoalHistory: [base, refit, lowering] });
-    await expect(parseBackup(bad)).rejects.toThrow('invalid automatic goal transition');
+    const bad = serializeBackup({
+      ...dataset,
+      automaticGoalHistory: [base, refit, lowering],
+    });
+    await expect(parseBackup(bad)).rejects.toThrow(
+      'invalid automatic goal transition',
+    );
     // Legacy adaptive-1 events still round-trip unchanged.
-    const legacy = serializeBackup({ ...dataset, automaticGoalHistory: [base] });
+    const legacy = serializeBackup({
+      ...dataset,
+      automaticGoalHistory: [base],
+    });
     expect((await parseBackup(legacy)).automaticGoalHistory[0]).toMatchObject({
       formulaVersion: 'adaptive-1',
       reason: 'initial',
@@ -364,6 +395,7 @@ describe('equipment backups', () => {
       equipmentAssignments: [],
       userReferenceValues: [],
       automaticGoalHistory: [],
+      sessionWeather: [],
     });
     await expect(parseBackup(duplicate)).rejects.toThrow('duplicate');
     const orphanEquipment = serializeBackup({
@@ -451,6 +483,7 @@ describe('repository error mapping', () => {
         equipmentAssignments: [],
         userReferenceValues: [],
         automaticGoalHistory: [],
+        sessionWeather: [],
       }),
     ).rejects.toThrow(
       'Restore timed out before saving. Keep your backup file and retry.',
@@ -466,6 +499,116 @@ describe('repository error mapping', () => {
     );
     await expect(repo.importCsv(await input())).rejects.toThrow(
       'Invalid import',
+    );
+  });
+});
+
+describe('weather snapshot backups (v4)', () => {
+  function makeSnapshot(sessionId: string): WeatherSnapshot {
+    return {
+      schemaVersion: 1,
+      sessionId,
+      requestKey: 'open-meteo|archive-reanalysis|55.64025,12.57255|w0|w1|vars',
+      provider: 'open-meteo',
+      sourceKind: 'archive-reanalysis',
+      sourceDataset: 'ERA5 / ERA5-Land / ECMWF IFS best-match reanalysis',
+      providerGrid: { lat: 55.641476, lon: 12.596349, elevationM: 1 },
+      retrievedAtUtc: '2026-12-11T12:00:00.000Z',
+      preliminary: false,
+      temporalResolutionMin: 60,
+      windowUtc: ['2026-11-30T23:00:00.000Z', '2026-12-02T00:00:00.000Z'],
+      method: 'instant-interpolated',
+      observationTimeUtc: '2026-12-01T14:00:00.000Z',
+      sessionLocal: {
+        date: '2026-12-01',
+        time: '15:00',
+        timeZone: 'Europe/Copenhagen',
+      },
+      temperatureC: 4.2,
+      relativeHumidityPct: 88,
+      surfacePressureHpa: 1039.4,
+      mslPressureHpa: 1039.5,
+      windSpeedMs: 1.74,
+      windFromDeg: 288,
+      windGustMs: 4.3,
+      precipitationMm: 0,
+      windReferenceHeightM: 10,
+      wind100m: { speedMs: 2.29, fromDeg: 290 },
+      daily: null,
+      qualityFlags: [],
+      completeness: 1,
+      sourceHash: '0123456789abcdef',
+      revision: 0,
+    };
+  }
+
+  async function baseDataset() {
+    const session = makeSession();
+    const preview = await parseCsv(new TextEncoder().encode(csvFixture([{}])));
+    const shot = makeShot({ ...preview.shots[0], sessionId: session.id });
+    return {
+      version: 1,
+      sessions: [session],
+      shots: [shot],
+      imports: [{ id: crypto.randomUUID(), sessionId: session.id, ...preview }],
+      events: [],
+      equipment: [],
+      equipmentAssignments: [],
+      userReferenceValues: [],
+      automaticGoalHistory: [],
+      sessionWeather: [makeSnapshot(session.id)],
+    } satisfies Dataset;
+  }
+
+  it('round-trips session weather through a v4 backup', async () => {
+    const dataset = await baseDataset();
+    const text = serializeBackup(dataset);
+    expect(JSON.parse(text).version).toBe(4);
+    const restored = await parseBackup(text);
+    expect(restored.sessionWeather).toHaveLength(1);
+    expect(restored.sessionWeather[0]?.sessionId).toBe(dataset.sessions[0]?.id);
+    expect(restored.sessionWeather[0]?.windFromDeg).toBe(288);
+  });
+
+  it('reads v3 backups with an empty weather collection', async () => {
+    const v3 = {
+      format: 'shotwise',
+      version: 3,
+      exportedAt: '2026-12-10T00:00:00.000Z',
+      dataset: {
+        version: 1,
+        sessions: [],
+        shots: [],
+        imports: [],
+        events: [],
+        equipment: [],
+        equipmentAssignments: [],
+        userReferenceValues: [],
+        automaticGoalHistory: [],
+      },
+    };
+    const restored = await parseBackup(JSON.stringify(v3));
+    expect(restored.sessionWeather).toEqual([]);
+  });
+
+  it('rejects dangling or duplicate weather snapshots', async () => {
+    const dataset = await baseDataset();
+    const dangling = {
+      ...dataset,
+      sessionWeather: [makeSnapshot(crypto.randomUUID())],
+    };
+    await expect(parseBackup(serializeBackup(dangling))).rejects.toThrow(
+      'weather',
+    );
+    const duplicate = {
+      ...dataset,
+      sessionWeather: [
+        makeSnapshot(dataset.sessions[0]!.id),
+        makeSnapshot(dataset.sessions[0]!.id),
+      ],
+    };
+    await expect(parseBackup(serializeBackup(duplicate))).rejects.toThrow(
+      'weather',
     );
   });
 });

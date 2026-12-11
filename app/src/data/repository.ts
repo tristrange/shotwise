@@ -10,6 +10,7 @@ import {
   userReferenceValueSaveInputSchema,
   userReferenceValueSchema,
 } from '../domain/model';
+import { weatherSnapshotSchema } from '../domain/weather';
 import { loadConsistent } from './snapshot';
 import {
   AutomaticGoalConflict,
@@ -134,6 +135,20 @@ export function createRepository(client: SupabaseClient<Database>): Repository {
         p_expected_owner: z.uuid().parse(expectedOwner),
       });
     },
+    saveSessionWeather: async (input) =>
+      weatherSnapshotSchema.parse(
+        await rpc('save_session_weather', {
+          p_snapshot: z
+            .json()
+            .parse(
+              weatherSnapshotSchema
+                .extend({
+                  revision: weatherSnapshotSchema.shape.revision.nullable(),
+                })
+                .parse(input),
+            ),
+        }),
+      ),
     restore: async (dataset) => {
       await rpc('restore_backup', {
         p_dataset: z.json().parse(datasetSchema.parse(dataset)),

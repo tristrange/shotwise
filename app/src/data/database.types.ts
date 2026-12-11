@@ -192,6 +192,33 @@ export type Database = {
         };
         Relationships: [];
       };
+      session_weather: {
+        Row: {
+          data: NonNullable<Json>;
+          owner_id: string;
+          session_id: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          data: NonNullable<Json>;
+          owner_id: string;
+          session_id: string;
+        };
+        Update: {
+          data?: NonNullable<Json>;
+          owner_id?: string;
+          session_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'session_weather_owner_id_session_id_fkey';
+            columns: ['owner_id', 'session_id'];
+            isOneToOne: true;
+            referencedRelation: 'sessions';
+            referencedColumns: ['owner_id', 'id'];
+          },
+        ];
+      };
       shots: {
         Row: {
           id: string;
@@ -246,7 +273,14 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      append_automatic_goals: { Args: { p_expected_version: number; p_events: Json; p_expected_owner: string }; Returns: undefined };
+      append_automatic_goals: {
+        Args: {
+          p_expected_version: number;
+          p_events: Json;
+          p_expected_owner: string;
+        };
+        Returns: undefined;
+      };
       apply_reviews: { Args: { p_changes: Json }; Returns: undefined };
       assign_equipment: { Args: { p_preview: Json }; Returns: undefined };
       commit_import: { Args: { p_input: Json }; Returns: Json };
@@ -262,6 +296,7 @@ export type Database = {
       restore_backup: { Args: { p_dataset: Json }; Returns: undefined };
       save_equipment: { Args: { p_equipment: Json }; Returns: Json };
       save_reference_value: { Args: { p_value: Json }; Returns: Json };
+      save_session_weather: { Args: { p_snapshot: Json }; Returns: Json };
       undo_reviews: { Args: { p_shots: Json }; Returns: undefined };
       update_session: { Args: { p_session: Json }; Returns: undefined };
     };

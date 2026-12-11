@@ -78,12 +78,50 @@ select pg_temp.assert_true((public.commit_import(input)->>'duplicate')='false','
 select pg_temp.assert_true((select count(*)=1 from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-17'),'import venueId missing');
 set local role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
-update saved set dataset=jsonb_build_object('version',public.dataset_version(),'sessions',public.dataset_page('sessions',0,100),'shots',public.dataset_page('shots',0,100),'imports',public.dataset_page('imports',0,100),'events',public.dataset_page('events',0,100));
+-- W1 session weather: owner-scoped snapshots with revision-checked upsert.
+create function pg_temp.weather_snapshot(sid uuid, rev jsonb) returns jsonb language sql as $$
+ select jsonb_build_object(
+  'schemaVersion',1,'sessionId',sid,'requestKey','open-meteo|archive-reanalysis|55.64025,12.57255|2026-11-15T23:00:00.000Z|2026-11-17T00:00:00.000Z|vars',
+  'provider','open-meteo','sourceKind','archive-reanalysis','sourceDataset','ERA5 / ERA5-Land / ECMWF IFS best-match reanalysis',
+  'providerGrid',jsonb_build_object('lat',55.641476,'lon',12.596349,'elevationM',1.0),
+  'retrievedAtUtc','2026-12-11T12:00:00.000Z','preliminary',false,'temporalResolutionMin',60,
+  'windowUtc',jsonb_build_array('2026-11-15T23:00:00.000Z','2026-11-17T00:00:00.000Z'),
+  'method','instant-interpolated','observationTimeUtc','2026-11-16T14:00:00.000Z',
+  'sessionLocal',jsonb_build_object('date','2026-11-16','time','15:00','timeZone','Europe/Copenhagen'),
+  'temperatureC',4.2,'relativeHumidityPct',88,'surfacePressureHpa',1039.4,'mslPressureHpa',1039.5,
+  'windSpeedMs',1.74,'windFromDeg',288,'windGustMs',4.3,'precipitationMm',0,'windReferenceHeightM',10,
+  'wind100m',jsonb_build_object('speedMs',2.29,'fromDeg',290),
+  'daily',null,'qualityFlags',jsonb_build_array(),'completeness',1,'sourceHash','0123456789abcdef','revision',rev) $$;
+select pg_temp.assert_true(public.dataset_page('sessionWeather',0,100)='[]'::jsonb,'fresh account has no weather');
+do $$ declare sid uuid; saved jsonb; begin
+ select id into sid from public.sessions where data->>'date'='2026-11-16' limit 1;
+ saved:=public.save_session_weather(pg_temp.weather_snapshot(sid,null));
+ if (saved->>'revision')<>'0' then raise exception 'weather create revision'; end if;
+ if (select count(*) from jsonb_array_elements(public.dataset_page('sessionWeather',0,100)))<>1 then raise exception 'weather not paged'; end if;
+ saved:=public.save_session_weather(pg_temp.weather_snapshot(sid,'0'::jsonb));
+ if (saved->>'revision')<>'1' then raise exception 'weather update revision'; end if;
+ begin perform public.save_session_weather(pg_temp.weather_snapshot(sid,'0'::jsonb)); raise exception 'stale weather accepted'; exception when raise_exception then if sqlerrm='stale weather accepted' then raise; end if; end;
+ begin perform public.save_session_weather(pg_temp.weather_snapshot(sid,'5'::jsonb)); raise exception 'unknown revision accepted'; exception when raise_exception then if sqlerrm='unknown revision accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{provider}','"other"')); raise exception 'invalid snapshot accepted'; exception when raise_exception then if sqlerrm='invalid snapshot accepted' then raise; end if; end;
+ begin perform public.save_session_weather(pg_temp.weather_snapshot(gen_random_uuid(),null)); raise exception 'unknown session accepted'; exception when raise_exception then if sqlerrm='unknown session accepted' then raise; end if; end;
+ -- omitted condition fields must be rejected, not skipped (jsonb_typeof of a
+ -- missing key is SQL NULL, which previously slipped through the check)
+ begin perform public.save_session_weather((pg_temp.weather_snapshot(sid,null)) - 'temperatureC'); raise exception 'omitted scalar accepted'; exception when raise_exception then if sqlerrm='omitted scalar accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{wind100m}','{}'::jsonb)); raise exception 'omitted wind100m field accepted'; exception when raise_exception then if sqlerrm='omitted wind100m field accepted' then raise; end if; end;
+ begin perform public.save_session_weather(jsonb_set(pg_temp.weather_snapshot(sid,null),'{daily}','{"minTempC":1}'::jsonb)); raise exception 'omitted daily field accepted'; exception when raise_exception then if sqlerrm='omitted daily field accepted' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
+select pg_temp.assert_true(public.dataset_page('sessionWeather',0,100)='[]'::jsonb,'weather owner isolation');
+select pg_temp.assert_true(not exists(select 1 from public.session_weather where owner_id=auth.uid()),'weather isolation table');
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
+
+update saved set dataset=jsonb_build_object('version',public.dataset_version(),'sessions',public.dataset_page('sessions',0,100),'shots',public.dataset_page('shots',0,100),'imports',public.dataset_page('imports',0,100),'events',public.dataset_page('events',0,100),'sessionWeather',public.dataset_page('sessionWeather',0,100));
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
 select public.restore_backup(dataset) from saved;
 select pg_temp.assert_true(jsonb_array_length(public.dataset_page('shots',0,100))=(select jsonb_array_length(dataset->'shots') from saved),'restore same IDs');
 select pg_temp.assert_true((select dataset->'events'=public.dataset_page('events',0,100) from saved),'restore undo markers');
 select pg_temp.assert_true((select count(*) from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-16')=1,'restore keeps venueId');
+select pg_temp.assert_true((select count(*) from jsonb_array_elements(public.dataset_page('sessionWeather',0,100)) w where w->>'provider'='open-meteo' and (w->>'revision')='1')=1,'restore keeps weather snapshot');
 do $$ begin begin perform public.restore_backup((select dataset from saved)); raise exception 'nonempty accepted'; exception when raise_exception then if sqlerrm='nonempty accepted' then raise; end if; end; end $$;
 
 -- Roadmap row 3: equipment persistence. Owner A keeps its imported dataset; owner C
@@ -507,6 +545,10 @@ do $$ begin
  begin perform public.save_reference_value('{}'::jsonb); raise exception 'anon reference write allowed'; exception when insufficient_privilege then null; end;
  begin perform public.delete_reference_value(gen_random_uuid(),0); raise exception 'anon reference delete allowed'; exception when insufficient_privilege then null; end;
 end $$;
+-- W1: restore rejects weather snapshots with omitted condition fields.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','abababab-abab-4bab-8bab-abababababab',true);
+do $$ begin perform public.restore_backup(jsonb_set((select dataset from saved),'{sessionWeather}',(select jsonb_agg(x - 'windSpeedMs') from jsonb_array_elements((select dataset from saved)->'sessionWeather') x))); raise exception 'omitted weather field accepted on restore'; exception when raise_exception then if sqlerrm='omitted weather field accepted on restore' then raise; end if; end; $$;
 -- W0: restore also accepts legacy backups whose sessions have no venueId key
 -- at all. Runs last, under a dedicated owner, so earlier probes stay isolated.
 set local role authenticated;

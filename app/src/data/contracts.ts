@@ -12,6 +12,7 @@ import type {
   UserReferenceValueRecord,
   UserReferenceValueSaveInput,
 } from '../domain/model';
+import type { WeatherSnapshot } from '../domain/weather';
 
 export type ImportInput = {
   filename: string;
@@ -52,6 +53,14 @@ export interface Repository {
     events: AutomaticGoalEvent[],
     expectedOwner: string,
   ): Promise<void>;
+  /**
+   * Idempotent weather snapshot upsert. `revision` is null to create and the
+   * previously read revision to update; a conflict rejects without changes.
+   * Returns the stored snapshot (with its new revision).
+   */
+  saveSessionWeather(
+    input: Omit<WeatherSnapshot, 'revision'> & { revision: number | null },
+  ): Promise<WeatherSnapshot>;
   restore(dataset: Dataset): Promise<void>;
 }
 export type Backend =
