@@ -1627,3 +1627,17 @@ Use the paired landing population, evidence counts, date-respecting evaluation a
 ## Rules and future on-course use
 
 The lab is for practice and pre-round planning. R&A Rule 4.3a allows obtaining distance or directional information in general, subject to the applicable Model Local Rule G-5. The rule prohibits measuring elevation changes and using a device to interpret distance or direction into a recommended club or line based on the ball's location during a round. Forecast weather and information gathered before the round can be used within Rule 4.3's conditions. On-site wind measurement and live recommendations require separate treatment. Check the current Rules, clarifications and event Local Rules before designing any competition mode. [R&A Rule 4](https://www.randa.org/rog/the-rules-of-golf/rule-4), [Model Local Rules](https://www.randa.org/rog/committee-procedures/8).
+
+# 15. Weather intelligence (W0–W3)
+
+Goal: make weather collection a reliable, largely invisible part of the existing import workflow, while establishing a credible scientific foundation for future weather-normalized analytics. Raw Inrange measurements and CSV bytes are never modified; weather is supplemental, owner-scoped evidence. See [ADR-0010](adr/0010-venue-registry-and-weather-snapshots.md).
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| W0 · Venue registry | Static versioned registry (`app/src/domain/venues.ts`), Copenhagen Driving Range profile (`cph-driving-range`, docs/venues.md), optional `venueId` on sessions, recognized-venue selection at import/edit, last-venue memory, no auto-assignment of history. Migration `20261211093000_venue_registry.sql`. | Implemented on `feat/w0-venue-registry` |
+| W1 · Weather ingestion | Open-Meteo adapter (Historical Weather API archive + Forecast API `past_days` for recent), tz-correct local-time handling, versioned session weather snapshots (`public.session_weather`, `save_session_weather`), request dedup/caching, automatic enrichment after import, backfill readiness + bulk enrichment, backup v4. | Implemented on `feat/w1-w2-weather` |
+| W2 · Environmental layer + UI | Pure domain layer (`app/src/domain/environment.ts`): moist-air density, wind decomposition, u/v interpolation across north; compact session-conditions component, import weather preview, session-card chips. | Implemented on `feat/w1-w2-weather` |
+| W3 · Normalization research | Extended Inrange measurement-contract questions (docs/caddie-inrange-validation.md), model comparison + identifiability + sensitivity assessment, model-difference correction architecture, validation plan, W4–W6 proposal, dev-only physics PoC (docs/weather-normalization.md). | Implemented on `feat/w3-normalization-research` |
+| W4–W6 (proposed) | Normalized measurement dimension (independent of the distance-basis enum), Caddie condition-aware predictions, validated normalization — each gated on its own ADR, held-out validation and owner approval. No weather-corrected ratings/goals/production carry estimates yet. | Proposed — see docs/weather-normalization.md §8 |
+
+Provider: Open-Meteo (free, no key, CC BY 4.0 attribution, CORS-enabled, limits 600/min · 5,000/h · 10,000/day non-commercial). DMI Open Data is the documented validation source. Bounded live smoke test for Copenhagen Driving Range: 4 requests, 0 cost (docs/weather.md). Privacy: requests carry only coordinates + UTC window.

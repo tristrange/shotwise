@@ -28,3 +28,13 @@ for the precedence policy these terms rely on.
   or `automatic` (versioned classifier). Manual > automatic > recorded.
 - **Classifier version** — version string stamped on automatic assessments so
   algorithms can be compared and manual decisions stay stable across upgrades.
+- **Venue** — a registry entry (`app/src/domain/venues.ts`) with coordinates,
+  elevation, IANA time zone and an optional default hitting bearing; sessions
+  reference it via `venueId` while keeping the free-text `venue`.
+- **Weather snapshot** — a versioned, owner-scoped record of conditions near a
+  session (temperature, pressure, humidity, wind, …) retrieved from a weather
+  provider; supplemental evidence, never a correction to raw measurements.
+- **Wind-from direction** — meteorological convention: the compass direction
+  the wind blows *from* (true north reference).
+- **Headwind / crosswind components** — for wind speed `w`, wind-from `φ` and
+  shot bearing `θ`: headwind `= w·cos(φ−θ)`, rightward crosswind `= −w·sin(φ−θ)`.

@@ -1,0 +1,25 @@
+-- W0 venue registry (roadmap weather W0, ADR-0010): sessions gain an optional
+-- (possibly absent) venueId referencing the client-side static venue registry
+-- venueId referencing the client-side static venue registry
+-- (app/src/domain/venues.ts). The legacy free-text venue string is unchanged,
+-- and no historical session is auto-assigned a venueId. Existing public RPC
+-- signatures are unchanged.
+create or replace function private.valid_session(s jsonb) returns boolean language plpgsql stable set search_path='' as $$ declare d date; begin if jsonb_typeof(s)<>'object' or (s->>'date') !~ '^\d{4}-\d{2}-\d{2}$' then return false; end if; d := (s->>'date')::date; return coalesce(to_char(d,'YYYY-MM-DD')=s->>'date' and (s->'time'='null'::jsonb or (s->>'time' ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$')) and jsonb_typeof(s->'venue')='string' and length(s->>'venue')<=200 and ((not (s ? 'venueId')) or s->'venueId'='null'::jsonb or (jsonb_typeof(s->'venueId')='string' and s->>'venueId' ~ '^[a-z0-9][a-z0-9-]{0,59}$')) and jsonb_typeof(s->'notes')='string' and length(s->>'notes')<=2000 and jsonb_typeof(s->'archived')='boolean' and jsonb_typeof(s->'filename')='string' and (s->>'revision') ~ '^[0-9]+$',false); exception when others then return false; end $$;
+-- commit_import additionally accepts an optional venueId (null or a registry
+-- slug) and stores it on the new session. Unknown slugs are accepted at the
+-- database layer: the registry itself is versioned client-side, and the
+-- database must not reject venues added by a newer client.
+create or replace function private.commit_import(p_input jsonb) returns jsonb language plpgsql security definer set search_path='' as $$ declare u uuid:=private.lock_owner(); p jsonb:=p_input->'preview'; raw_bytes bytea; existing uuid; sid uuid:=extensions.gen_random_uuid(); iid uuid:=extensions.gen_random_uuid(); session_data jsonb; bad integer; begin
+ if not coalesce(jsonb_typeof(p_input->'confirmedFull')='boolean' and jsonb_typeof(p_input->'allowSameDay')='boolean' and jsonb_typeof(p->'shots')='array' and jsonb_array_length(p->'shots') between 1 and 20000 and jsonb_typeof(p->'originalBase64')='string' and (p->>'fileHash') ~ '^[0-9a-f]{64}$' and (p->>'contentHash') ~ '^[0-9a-f]{64}$' and jsonb_typeof(p->'parserVersion')='string' and (coalesce(p_input->'venueId','null'::jsonb)='null'::jsonb or (jsonb_typeof(p_input->'venueId')='string' and p_input->>'venueId' ~ '^[a-z0-9][a-z0-9-]{0,59}$')),false) then raise exception 'Invalid import'; end if;
+ if private.canonical_hash(p)<>p->>'contentHash' then raise exception 'Invalid content hash'; end if; raw_bytes:=decode(p->>'originalBase64','base64'); if octet_length(raw_bytes)>5242880 or encode(extensions.digest(raw_bytes,'sha256'),'hex')<>p->>'fileHash' then raise exception 'Invalid file hash or size'; end if; perform private.validate_source(raw_bytes,p,p->>'parserVersion');
+ select session_id into existing from public.imports where owner_id=u and (file_hash=p->>'fileHash' or content_hash=p->>'contentHash') limit 1; if existing is not null then return jsonb_build_object('sessionId',existing,'duplicate',true); end if;
+ session_data:=jsonb_build_object('id',sid,'date',p_input->'date','time',p_input->'time','venue',p_input->'venue','venueId',coalesce(p_input->'venueId','null'::jsonb),'notes',p_input->'notes','archived',false,'filename',p_input->'filename','revision',0); if not private.valid_session(session_data) then raise exception 'Invalid session'; end if;
+ if not (p_input->>'allowSameDay')::boolean and exists(select 1 from public.sessions where owner_id=u and data->>'date'=p_input->>'date') then raise exception 'Same-day import requires acknowledgement'; end if;
+ insert into public.sessions values(sid,u,session_data); insert into public.imports values(iid,u,sid,raw_bytes,p->>'fileHash',p->>'contentHash',p->>'parserVersion');
+ select min(t.n) into bad from (select row_number() over () as n, value as v from jsonb_array_elements(p->'shots')) t where not private.valid_shot(t.v);
+ if bad is not null then raise exception 'Invalid shot row'; end if;
+ select min(t.n) into bad from (select row_number() over () as n, value as v from jsonb_array_elements(p->'shots')) t where (t.v->>'rowIndex')::integer<>t.n;
+ if bad is not null then raise exception 'Invalid shot row'; end if;
+ insert into public.shots select extensions.gen_random_uuid(),u,sid,t.v from (select value as v from jsonb_array_elements(p->'shots')) t;
+ insert into public.reviews select s.id,u,jsonb_build_object('intent',case when (p_input->>'confirmedFull')::boolean and trim(s.payload->>'recordedClub') !~* '^(PW|SW|GW|LW|AW|UW|W|[0-9]{2}°?)$' and lower(trim(s.payload->>'recordedClub')) not in ('','?','unknown','--') then 'full' else 'unknown' end,'contact','uncertain','club',jsonb_build_object('kind','unreviewed'),'exclusion',jsonb_build_object('kind','included')),0 from public.shots s where s.owner_id=u and s.session_id=sid;
+ perform private.bump(u); return jsonb_build_object('sessionId',sid,'duplicate',false); end $$;

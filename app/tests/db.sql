@@ -32,11 +32,58 @@ do $$ declare shots jsonb:=public.dataset_page('shots',0,100); first_shot jsonb:
  if (select revision from public.reviews where shot_id=(first_shot->>'id')::uuid)<>current_rev then raise exception 'batch did not roll back'; end if;
  end $$;
 do $$ declare sess jsonb:=public.dataset_page('sessions',0,100)->0; begin perform public.update_session(jsonb_set(sess,'{archived}','true')); if not ((public.dataset_page('sessions',0,100)->0->>'archived')::boolean) then raise exception 'archive failed'; end if; begin perform public.update_session(sess); raise exception 'stale session accepted'; exception when raise_exception then if sqlerrm='stale session accepted' then raise; end if; end; end $$;
+-- W0 venue registry: venueId is optional, validated, storable, clearable and restored.
+do $$ declare sess jsonb; begin
+ sess:=public.dataset_page('sessions',0,100)->0;
+ perform public.update_session(jsonb_set(sess,'{venueId}','"cph-driving-range"'));
+ if (public.dataset_page('sessions',0,100)->0->>'venueId')<>'cph-driving-range' then raise exception 'venueId not stored'; end if;
+ sess:=public.dataset_page('sessions',0,100)->0;
+ begin perform public.update_session(jsonb_set(sess,'{venueId}','"Bad ID"')); raise exception 'invalid venueId accepted'; exception when raise_exception then if sqlerrm='invalid venueId accepted' then raise; end if;
+ perform public.update_session(jsonb_set(sess,'{venueId}','null'::jsonb));
+ if (public.dataset_page('sessions',0,100)->0->'venueId') is distinct from 'null'::jsonb then raise exception 'venueId not cleared'; end if;
+ sess:=public.dataset_page('sessions',0,100)->0;
+ perform public.update_session(jsonb_set(sess,'{venueId}','"cph-driving-range"'));
+end; end $$;
+-- W0: legacy sessions whose JSON has no venueId key at all (pre-migration
+-- backups) stay valid for update_session; the key must not be required.
+do $$ declare sess jsonb; begin
+ sess:=(public.dataset_page('sessions',0,100)->0) - 'venueId';
+ if sess ? 'venueId' then raise exception 'venueId key present unexpectedly'; end if;
+ perform public.update_session(sess);
+ if (public.dataset_page('sessions',0,100)->0) ? 'venueId' then raise exception 'venueId key reintroduced'; end if;
+ begin perform public.update_session(jsonb_set(sess,'{venueId}','"Bad ID"')); raise exception 'invalid venueId accepted'; exception when raise_exception then if sqlerrm='invalid venueId accepted' then raise; end if; end;
+ perform public.update_session(jsonb_set(public.dataset_page('sessions',0,100)->0,'{venueId}','"cph-driving-range"'));
+end $$;
+-- W0 venueId import validation. Runs as postgres so private.canonical_hash is
+-- callable; auth.uid() still comes from the jwt claim, and the positive import
+-- uses a dedicated owner so owner 1111 keeps exactly one session (shot_at
+-- resolves shots by row index over the caller's sessions, so a second session
+-- under owner 1111 would make the later equipment probes flaky).
+set local role postgres;
+do $$ declare i jsonb; begin
+ i:=jsonb_set(pg_temp.input(),'{venueId}','"Bad ID"');
+ begin perform public.commit_import(i); raise exception 'import with invalid venueId accepted'; exception when raise_exception then if sqlerrm='import with invalid venueId accepted' then raise; end if; end;
+end $$;
+select set_config('request.jwt.claim.sub','99999999-9999-4999-8999-999999999999',true);
+create temp table venue_import as
+with p as (
+  select jsonb_set(jsonb_set(jsonb_set(jsonb_set(pg_temp.input()->'preview',
+    '{originalBase64}',to_jsonb(encode(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'base64'))),
+    '{fileHash}',to_jsonb(encode(extensions.digest(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'sha256'),'hex'))),
+    '{shots,0,raw,Carry Dist. Range (m)}','"5"'),
+    '{shots,0,measurements,carryRange}','5') as p
+)
+select jsonb_set(jsonb_set(jsonb_set(jsonb_set(pg_temp.input(),'{preview}',p),'{date}','"2026-11-17"'),'{venueId}','"cph-driving-range"'),'{preview,contentHash}',to_jsonb(private.canonical_hash(p))) as input from p;
+select pg_temp.assert_true((public.commit_import(input)->>'duplicate')='false','distinct export flagged duplicate') from venue_import;
+select pg_temp.assert_true((select count(*)=1 from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-17'),'import venueId missing');
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
 update saved set dataset=jsonb_build_object('version',public.dataset_version(),'sessions',public.dataset_page('sessions',0,100),'shots',public.dataset_page('shots',0,100),'imports',public.dataset_page('imports',0,100),'events',public.dataset_page('events',0,100));
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
 select public.restore_backup(dataset) from saved;
-select pg_temp.assert_true(jsonb_array_length(public.dataset_page('shots',0,100))=2,'restore same IDs');
+select pg_temp.assert_true(jsonb_array_length(public.dataset_page('shots',0,100))=(select jsonb_array_length(dataset->'shots') from saved),'restore same IDs');
 select pg_temp.assert_true((select dataset->'events'=public.dataset_page('events',0,100) from saved),'restore undo markers');
+select pg_temp.assert_true((select count(*) from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-16')=1,'restore keeps venueId');
 do $$ begin begin perform public.restore_backup((select dataset from saved)); raise exception 'nonempty accepted'; exception when raise_exception then if sqlerrm='nonempty accepted' then raise; end if; end; end $$;
 
 -- Roadmap row 3: equipment persistence. Owner A keeps its imported dataset; owner C
@@ -460,4 +507,10 @@ do $$ begin
  begin perform public.save_reference_value('{}'::jsonb); raise exception 'anon reference write allowed'; exception when insufficient_privilege then null; end;
  begin perform public.delete_reference_value(gen_random_uuid(),0); raise exception 'anon reference delete allowed'; exception when insufficient_privilege then null; end;
 end $$;
+-- W0: restore also accepts legacy backups whose sessions have no venueId key
+-- at all. Runs last, under a dedicated owner, so earlier probes stay isolated.
+set local role authenticated;
+select set_config('request.jwt.claim.sub','eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',true);
+select public.restore_backup(jsonb_set((select dataset from saved),'{sessions}',(select jsonb_agg(x - 'venueId') from jsonb_array_elements((select dataset from saved)->'sessions') x)));
+select pg_temp.assert_true((select count(*) from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where not (s ? 'venueId'))=(select jsonb_array_length(dataset->'sessions') from saved),'restore accepts sessions without venueId key');
 rollback;
