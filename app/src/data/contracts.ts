@@ -18,6 +18,8 @@ export type ImportInput = {
   date: string;
   time: string | null;
   venue: string;
+  /** Optional registry venue id (app/src/domain/venues.ts); null/omitted for custom/unknown venues. */
+  venueId?: string | null;
   notes: string;
   confirmedFull: boolean;
   allowSameDay: boolean;

@@ -109,6 +109,18 @@ export const sessionSchema = z.object({
     .regex(/^\d{2}:\d{2}$/)
     .nullable(),
   venue: z.string().max(200),
+  /**
+   * Optional reference to a registry venue (app/src/domain/venues.ts). Legacy
+   * sessions have no venueId; it is only set when the owner explicitly selects
+   * a recognized venue. The free-text `venue` is always kept for backward
+   * compatibility. Optional (not defaulted) so existing records and fixtures
+   * stay valid and no historical session is auto-assigned.
+   */
+  venueId: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,59}$/)
+    .nullable()
+    .optional(),
   notes: z.string().max(2000),
   archived: z.boolean(),
   filename: z.string(),

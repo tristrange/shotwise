@@ -21,6 +21,12 @@ import { SessionRecap, recapEvidence, sessionHref } from './SessionRecap';
 import { ShotReview } from './ShotReview';
 import { AssignEquipment } from './AssignEquipment';
 import {
+  VenuePicker,
+  recallLastVenue,
+  rememberLastVenue,
+} from './VenuePicker';
+import { findVenue, suggestVenueForText } from '../domain/venues';
+import {
   CompareSessions,
   compareHref,
   parseCompareQuery,
@@ -34,6 +40,7 @@ type Preview = {
   date: string;
   time: string;
   venue: string;
+  venueId: string | null;
   notes: string;
   result: string;
   saved?: Awaited<ReturnType<Repository['importCsv']>>;
@@ -115,6 +122,10 @@ export function Sessions({
   }
   async function filesChosen(files: File[]) {
     setBusy(true);
+    // New imports default to the owner's last selected venue (best-effort,
+    // per browser). Historical sessions are never re-assigned.
+    const lastVenueId = recallLastVenue();
+    const lastVenue = findVenue(lastVenueId);
     const next: Preview[] = [];
     for (const [i, file] of files.entries()) {
       try {
@@ -127,7 +138,8 @@ export function Sessions({
           preview,
           date: suggestDate(file.name),
           time: '',
-          venue: '',
+          venue: lastVenue?.displayName ?? '',
+          venueId: lastVenue?.id ?? null,
           notes: '',
           result: '',
         });
@@ -138,7 +150,8 @@ export function Sessions({
           preview: null,
           date: '',
           time: '',
-          venue: '',
+          venue: lastVenue?.displayName ?? '',
+          venueId: lastVenue?.id ?? null,
           notes: '',
           result: e instanceof Error ? e.message : 'Could not read file',
         });
@@ -170,11 +183,13 @@ export function Sessions({
           date: p.date,
           time: p.time || null,
           venue: p.venue,
+          venueId: p.venueId,
           notes: p.notes,
           confirmedFull: false,
           allowSameDay: p.id === separateSessionId,
           preview: p.preview,
         });
+        rememberLastVenue(p.venueId);
         await refresh();
         patch(p.id, { saved, result: '' });
       } catch (e) {
@@ -282,13 +297,13 @@ export function Sessions({
                       onChange={(e) => patch(p.id, { time: e.target.value })}
                     />
                   </label>
-                  <label>
-                    Venue
-                    <input
-                      value={p.venue}
-                      onChange={(e) => patch(p.id, { venue: e.target.value })}
-                    />
-                  </label>
+                  <VenuePicker
+                    venueId={p.venueId}
+                    venue={p.venue}
+                    onChange={(next) =>
+                      patch(p.id, { venueId: next.venueId, venue: next.venue })
+                    }
+                  />
                   <label>
                     Notes
                     <input
@@ -510,6 +525,10 @@ function SessionDetail({
   const [baseline, setBaseline] = useState(session);
   const [conflict, setConflict] = useState<Session | null>(null);
   const [busy, setBusy] = useState(false);
+  // A legacy free-text venue that matches the registry is offered as a
+  // preselected suggestion in the picker, but only an explicit picker change
+  // persists a venueId — historical sessions are never auto-assigned.
+  const venueSuggestion = suggestVenueForText(session.venue);
   const recap = useMemo(
     () => sessionRecap(data, session.id, basis),
     [data, session.id, basis],
@@ -611,14 +630,14 @@ function SessionDetail({
             }
           />
         </label>
-        <label>
-          Venue
-          <input
-            value={draft.venue}
-            disabled={busy}
-            onChange={(e) => setDraft({ ...draft, venue: e.target.value })}
-          />
-        </label>
+        <VenuePicker
+          venueId={draft.venueId ?? venueSuggestion?.id ?? null}
+          venue={draft.venue}
+          disabled={busy}
+          onChange={(next) =>
+            setDraft({ ...draft, venueId: next.venueId, venue: next.venue })
+          }
+        />
         <label>
           Notes
           <input
@@ -669,6 +688,10 @@ function SessionDetail({
                 time: draft.time !== baseline.time ? draft.time : conflict.time,
                 venue:
                   draft.venue !== baseline.venue ? draft.venue : conflict.venue,
+                venueId:
+                  draft.venueId !== baseline.venueId
+                    ? draft.venueId
+                    : conflict.venueId,
                 notes:
                   draft.notes !== baseline.notes ? draft.notes : conflict.notes,
                 archived:

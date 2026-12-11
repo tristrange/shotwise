@@ -32,11 +32,43 @@ do $$ declare shots jsonb:=public.dataset_page('shots',0,100); first_shot jsonb:
  if (select revision from public.reviews where shot_id=(first_shot->>'id')::uuid)<>current_rev then raise exception 'batch did not roll back'; end if;
  end $$;
 do $$ declare sess jsonb:=public.dataset_page('sessions',0,100)->0; begin perform public.update_session(jsonb_set(sess,'{archived}','true')); if not ((public.dataset_page('sessions',0,100)->0->>'archived')::boolean) then raise exception 'archive failed'; end if; begin perform public.update_session(sess); raise exception 'stale session accepted'; exception when raise_exception then if sqlerrm='stale session accepted' then raise; end if; end; end $$;
+-- W0 venue registry: venueId is optional, validated, storable, clearable and restored.
+do $$ declare sess jsonb; begin
+ sess:=public.dataset_page('sessions',0,100)->0;
+ perform public.update_session(jsonb_set(sess,'{venueId}','"cph-driving-range"'));
+ if (public.dataset_page('sessions',0,100)->0->>'venueId')<>'cph-driving-range' then raise exception 'venueId not stored'; end if;
+ sess:=public.dataset_page('sessions',0,100)->0;
+ begin perform public.update_session(jsonb_set(sess,'{venueId}','"Bad ID"')); raise exception 'invalid venueId accepted'; exception when raise_exception then if sqlerrm='invalid venueId accepted' then raise; end if;
+ perform public.update_session(jsonb_set(sess,'{venueId}','null'::jsonb));
+ if (public.dataset_page('sessions',0,100)->0->'venueId') is distinct from 'null'::jsonb then raise exception 'venueId not cleared'; end if;
+ sess:=public.dataset_page('sessions',0,100)->0;
+ perform public.update_session(jsonb_set(sess,'{venueId}','"cph-driving-range"'));
+end; end $$;
+set local role postgres;
+do $$ declare i jsonb; p jsonb; begin
+ i:=jsonb_set(pg_temp.input(),'{venueId}','"Bad ID"');
+ begin perform public.commit_import(i); raise exception 'import with invalid venueId accepted'; exception when raise_exception then if sqlerrm='import with invalid venueId accepted' then raise; end if;
+ -- a distinct export on another date with a valid venueId
+ p:=pg_temp.input()->'preview';
+ p:=jsonb_set(p,'{originalBase64}',to_jsonb(encode(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'base64')));
+ p:=jsonb_set(p,'{fileHash}',to_jsonb(encode(extensions.digest(convert_to(E'Shot #,Club,Carry Dist. Range (m)\n1,7i,5\n2,PW,','utf8'),'sha256'),'hex')));
+ p:=jsonb_set(p,'{shots,0,raw,Carry Dist. Range (m)}','"5"');
+ p:=jsonb_set(p,'{shots,0,measurements,carryRange}','5');
+ i:=jsonb_set(pg_temp.input(),'{preview}',p);
+ i:=jsonb_set(i,'{date}','"2026-11-17"');
+ i:=jsonb_set(i,'{venueId}','"cph-driving-range"');
+ i:=jsonb_set(i,'{preview,contentHash}',to_jsonb(private.canonical_hash(p)));
+ if (public.commit_import(i)->>'duplicate')::boolean then raise exception 'distinct export flagged duplicate'; end if;
+ if (select count(*) from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-17')<>1 then raise exception 'import venueId missing'; end if;
+end; end $$;
+set local role authenticated;
+select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true);
 update saved set dataset=jsonb_build_object('version',public.dataset_version(),'sessions',public.dataset_page('sessions',0,100),'shots',public.dataset_page('shots',0,100),'imports',public.dataset_page('imports',0,100),'events',public.dataset_page('events',0,100));
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',true);
 select public.restore_backup(dataset) from saved;
-select pg_temp.assert_true(jsonb_array_length(public.dataset_page('shots',0,100))=2,'restore same IDs');
+select pg_temp.assert_true(jsonb_array_length(public.dataset_page('shots',0,100))=(select jsonb_array_length(dataset->'shots') from saved),'restore same IDs');
 select pg_temp.assert_true((select dataset->'events'=public.dataset_page('events',0,100) from saved),'restore undo markers');
+select pg_temp.assert_true((select count(*) from jsonb_array_elements(public.dataset_page('sessions',0,100)) s where s->>'venueId'='cph-driving-range' and s->>'date'='2026-11-16')=1,'restore keeps venueId');
 do $$ begin begin perform public.restore_backup((select dataset from saved)); raise exception 'nonempty accepted'; exception when raise_exception then if sqlerrm='nonempty accepted' then raise; end if; end; end $$;
 
 -- Roadmap row 3: equipment persistence. Owner A keeps its imported dataset; owner C
