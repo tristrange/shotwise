@@ -25,6 +25,7 @@ import {
 } from '../domain/equipment';
 import { BasisButton } from './AnalysisControls';
 import { Button, HelpPopover, Select } from './ds';
+import { WeatherChip } from './SessionConditions';
 import {
   axisTick,
   ChartContainer,
@@ -125,7 +126,10 @@ function SideSummary({
 }) {
   return (
     <div className={`compare-side ab-${chip === 'A' ? 'a' : 'b'}`}>
-      <span className={`ab-chip ${chip === 'A' ? 'a' : 'b'}`} aria-hidden="true">
+      <span
+        className={`ab-chip ${chip === 'A' ? 'a' : 'b'}`}
+        aria-hidden="true"
+      >
         {chip}
       </span>
       <p>
@@ -232,7 +236,8 @@ function CarryCompareChart({
       </ChartContainer>
       <p className="chart-legend muted compare-chart-legend" aria-hidden="true">
         <span className="legend-dot a" /> Reference (A)
-        <span className="legend-dot b" /> Comparison (B) · shared 0–{xMax} m scale
+        <span className="legend-dot b" /> Comparison (B) · shared 0–{xMax} m
+        scale
       </p>
     </>
   );
@@ -621,7 +626,10 @@ export function CompareSessions({
     comparisonId && !options.some((session) => session.id === comparisonId),
   );
   const comparison =
-    referenceId && comparisonId && !referenceUnavailable && !comparisonUnavailable
+    referenceId &&
+    comparisonId &&
+    !referenceUnavailable &&
+    !comparisonUnavailable
       ? compareSessions(data, referenceId, comparisonId, basis, intent)
       : null;
   // Open (and scroll to) one club's detail accordion from a chart bar or chip.
@@ -651,9 +659,10 @@ export function CompareSessions({
           <BasisButton basis={basis} onChange={onBasisChange} />
           <HelpPopover label="How this comparison works">
             <p>
-              Both sessions use their complete non-archived included shots on the
-              same measurement basis and intent filter. Only clubs present in
-              both are compared; “Only in reference/comparison” lists the rest.
+              Both sessions use their complete non-archived included shots on
+              the same measurement basis and intent filter. Only clubs present
+              in both are compared; “Only in reference/comparison” lists the
+              rest.
             </p>
             <p>
               Differences are comparison minus reference. Direction and review
@@ -737,6 +746,11 @@ export function CompareSessions({
         </p>
       ) : comparison ? (
         <>
+          <ConditionsLine
+            data={data}
+            referenceId={referenceId}
+            comparisonId={comparisonId}
+          />
           <div className="compare-sides">
             <SideSummary
               label="Reference"
@@ -845,5 +859,35 @@ export function CompareSessions({
         </>
       ) : null}
     </section>
+  );
+}
+
+function ConditionsLine({
+  data,
+  referenceId,
+  comparisonId,
+}: {
+  data: Dataset;
+  referenceId: string | undefined;
+  comparisonId: string | undefined;
+}) {
+  const ref = data.sessions.find((s) => s.id === referenceId);
+  const cmp = data.sessions.find((s) => s.id === comparisonId);
+  if (!ref || !cmp) return null;
+  const refWeather = data.sessionWeather.find((w) => w.sessionId === ref.id);
+  const cmpWeather = data.sessionWeather.find((w) => w.sessionId === cmp.id);
+  if (!refWeather && !cmpWeather) return null;
+  return (
+    <p className="compare-conditions">
+      Conditions <strong>A</strong>{' '}
+      {refWeather ? <WeatherChip snapshot={refWeather} /> : '—'} vs{' '}
+      <strong>B</strong>{' '}
+      {cmpWeather ? <WeatherChip snapshot={cmpWeather} /> : '—'}
+      <HelpPopover label="What the session conditions mean">
+        Compact weather near each session's recorded time (Open-Meteo, CC BY
+        4.0). Different conditions do not by themselves prove a performance
+        difference — they are context for the comparison.
+      </HelpPopover>
+    </p>
   );
 }
