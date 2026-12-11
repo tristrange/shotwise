@@ -64,9 +64,14 @@ with `app/scripts/backfill-readiness.ts`-style tooling or a scratchpad script):
    ⇒ scored shot.
 4. **Club and intent coverage**: which clubs/intents carry SG (tee shots and
    target shots; wedges in target practice).
-5. **Scoring-context differences across sessions**: mean SG by session over time
-   — if the session mean shifts when the Inrange Handicap updates, that is
-   evidence of the moving reference, not performance change.
+5. **Scoring-context differences across sessions**: mean SG by session over
+   time. A shift that coincides with an Inrange Handicap update is **ambiguous**:
+   the Inrange Handicap itself is computed from scored-session performance
+   (best-10-of-last-20), so baseline movement and genuine performance change are
+   competing explanations, not mutually exclusive. Treat baseline movement as
+   a hypothesis that requires a fixed-reference comparison (e.g. expected
+   strokes against a published fixed baseline) before attributing any shift to
+   the golfer — do not instruct the owner to rule out performance change.
 
 Do not infer an exact handicap benchmark from these values; do not treat
 zero vs blank as equivalent until verified.
