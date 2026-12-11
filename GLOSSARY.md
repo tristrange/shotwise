@@ -38,3 +38,10 @@ for the precedence policy these terms rely on.
   the wind blows *from* (true north reference).
 - **Headwind / crosswind components** — for wind speed `w`, wind-from `φ` and
   shot bearing `θ`: headwind `= w·cos(φ−θ)`, rightward crosswind `= −w·sin(φ−θ)`.
+- **Reference atmosphere** — the experimental Shotwise convention for normalized
+  comparisons: 20 °C, 1013.25 hPa surface pressure, 50 % RH, calm. Not a universal
+  golf standard.
+- **Normalized carry (future, experimental)** — `measured + simulatedReference −
+  simulatedActual` from a versioned flight model; an independent dimension that
+  preserves the measured value and carries model version and uncertainty. Not in
+  production.

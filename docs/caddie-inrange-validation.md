@@ -26,6 +26,23 @@ Thank you,
 
 [Name]
 
+## Environmental measurement contract (W3 addendum, 2026-12-11)
+
+Draft for the owner to send alongside the questions above. These pin down
+whether the exported values are raw physical measurements under the actual
+conditions, or already adjusted — we must avoid double-correcting. Answer
+against the exact header names where a column is involved.
+
+8. **Range-ball carry under actual conditions:** is `Carry Dist. Range (m)` (and the flat/total variants) measured under the actual environmental conditions at the time of the shot — actual temperature, pressure, humidity, altitude and wind — or under some assumed/reference atmosphere?
+9. **Premium conversion:** does the premium-ball conversion (`Carry Dist. Premium (m)` etc.) preserve the actual wind and atmosphere, or is it a fixed ball-model conversion applied to range-ball measurements? If wind is included, how is it applied (vector, scalar, at what reference height)?
+10. **Vendor normalization:** does Inrange apply any temperature, pressure, altitude/elevation or wind normalization before exporting measurements? If yes, which fields and which reference atmosphere?
+11. **Flat carry:** is `Flat Carry Dist. *` exclusively an elevation/landing-height adjustment of the same trajectory (bay-height projection), with the atmosphere and wind unchanged?
+12. **Premium internal consistency:** are premium ball speed (`Ball Speed (kph) Premium`), launch angle and apex physically compatible with premium carry under one consistent model — i.e. can a single trajectory explain them?
+13. **Spin estimation:** does Inrange estimate spin internally (from radar data or a model)? If yes, what does it assume about ball type, and can estimated spin, flight time or trajectory samples be exported?
+14. **Exportable trajectory:** can estimated spin rate/spin axis, time of flight, or sampled trajectory points be exported in any format?
+
+If a field cannot be supplied, a clear "not available" is as useful as a value.
+
 ## Controlled normal-practice protocol (lightweight)
 
 Purpose: collect comparable full-swing blocks that test the field contract against independent evidence. Keep it close to normal practice — a short, repeatable run sheet, not a laboratory exercise.
