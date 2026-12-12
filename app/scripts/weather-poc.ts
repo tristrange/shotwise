@@ -64,7 +64,7 @@ function main() {
   console.log('');
 
   // Baseline simulated flight in reference conditions, calm.
-  const refFlight = simulateFlight(LAUNCH, refDensity, CALM_WIND);
+  const refFlight = simulateFlight(LAUNCH, { densityKgM3: refDensity, wind: CALM_WIND });
   console.log(
     `Synthetic driver launch ${LAUNCH.speedMs} m/s, ${LAUNCH.launchAngleDeg}°, ${LAUNCH.spinRpm} rpm → reference carry ${fmt(refFlight.carryM)} m, apex ${fmt(refFlight.apexM)} m, flight ${fmt(refFlight.flightTimeS, 2)} s`,
   );
@@ -73,7 +73,7 @@ function main() {
   // "Actual" session: cold, high pressure, 8 m/s headwind (wind from 270°).
   const actualDensity = actualAtmosphere(2, 1035, 90);
   const headwind = windFor(8, 270);
-  const actualFlight = simulateFlight(LAUNCH, actualDensity, headwind);
+  const actualFlight = simulateFlight(LAUNCH, { densityKgM3: actualDensity, wind: headwind });
   console.log(
     `Actual session (2 °C, 1035 hPa, 90% RH → ρ = ${fmt(actualDensity, 4)} kg/m³; wind 8 m/s from 270° = pure headwind at bearing ${SHOT_BEARING}°):`,
   );
@@ -99,8 +99,8 @@ function main() {
   console.log('Sensitivity to assumed spin (actual weather, correction vs reference):');
   for (const spin of [1500, 2000, 2500, 3000, 3500]) {
     const launch = { ...LAUNCH, spinRpm: spin };
-    const simActual = simulateFlight(launch, actualDensity, headwind).carryM;
-    const simRef = simulateFlight(launch, refDensity, CALM_WIND).carryM;
+    const simActual = simulateFlight(launch, { densityKgM3: actualDensity, wind: headwind }).carryM;
+    const simRef = simulateFlight(launch, { densityKgM3: refDensity, wind: CALM_WIND }).carryM;
     console.log(
       `  spin ${spin} rpm: simActual ${fmt(simActual)} m, simRef ${fmt(simRef)} m, correction ${fmt(simRef - simActual)} m`,
     );
@@ -112,8 +112,8 @@ function main() {
   for (const cd of [0.18, 0.21, 0.25, 0.30]) {
     for (const clSlope of [2.0, 2.75, 3.5]) {
       const model: BallModel = { ...GOLF_BALL, cd, clSlope };
-      const simActual = simulateFlight(LAUNCH, actualDensity, headwind, model).carryM;
-      const simRef = simulateFlight(LAUNCH, refDensity, CALM_WIND, model).carryM;
+      const simActual = simulateFlight(LAUNCH, { densityKgM3: actualDensity, wind: headwind, model }).carryM;
+      const simRef = simulateFlight(LAUNCH, { densityKgM3: refDensity, wind: CALM_WIND, model }).carryM;
       console.log(
         `  C_D ${cd}, C_L slope ${clSlope}: correction ${fmt(simRef - simActual)} m (simActual ${fmt(simActual)}, simRef ${fmt(simRef)})`,
       );
@@ -133,16 +133,16 @@ function main() {
     [8, 90],
   ] as const) {
     const wind = windFor(speed, from);
-    const simActual = simulateFlight(LAUNCH, actualDensity, wind).carryM;
-    const simRef = simulateFlight(LAUNCH, refDensity, CALM_WIND).carryM;
+    const simActual = simulateFlight(LAUNCH, { densityKgM3: actualDensity, wind }).carryM;
+    const simRef = simulateFlight(LAUNCH, { densityKgM3: refDensity, wind: CALM_WIND }).carryM;
     console.log(
-      `  wind ${speed} m/s from ${from}°: correction ${fmt(simRef - simActual)} m, lateral ${fmt(simulateFlight(LAUNCH, actualDensity, wind).lateralM)} m`,
+      `  wind ${speed} m/s from ${from}°: correction ${fmt(simRef - simActual)} m, lateral ${fmt(simulateFlight(LAUNCH, { densityKgM3: actualDensity, wind }).lateralM)} m`,
     );
   }
   console.log('');
 
   // Atmosphere-only effect (calm wind): cold+high pressure vs reference.
-  const calmActual = simulateFlight(LAUNCH, actualDensity, CALM_WIND).carryM;
+  const calmActual = simulateFlight(LAUNCH, { densityKgM3: actualDensity, wind: CALM_WIND }).carryM;
   console.log(
     `Atmosphere-only (calm): actual density ${fmt(actualDensity, 4)} vs reference ${fmt(refDensity, 4)} kg/m³ → Δcarry ${fmt(refFlight.carryM - calmActual)} m for Δρ ${fmt((actualDensity - refDensity) / refDensity * 100)} % (density % ≠ carry %).`,
   );
