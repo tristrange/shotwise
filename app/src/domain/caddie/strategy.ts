@@ -90,7 +90,22 @@ export function unknownExposureLimit(
   return conservative + (aggressive - conservative) * (1 - preference / 100);
 }
 
-function constrainedChoice(ordered: readonly Candidate[], preference: number) {
+/** Which risk constraints the recommended action actually satisfies. When the
+ * severe-hazard and unknown-terrain limits cannot both be met, the fallback is
+ * disclosed explicitly instead of presenting both limits as satisfied. */
+export type ConstraintDisclosure = {
+  severeLimit: number;
+  unknownLimit: number;
+  severeSatisfied: boolean;
+  unknownSatisfied: boolean;
+  /** Names of limits the recommended action violates, e.g. 'unknown-terrain limit'. */
+  violated: string[];
+};
+
+function constrainedChoice(
+  ordered: readonly Candidate[],
+  preference: number,
+): { action: Candidate | undefined; violated: string[] } {
   const severeLimit = exposureLimit(ordered, preference);
   const unknownLimit = unknownExposureLimit(ordered, preference);
   const withinSevere = ordered.filter(
@@ -99,15 +114,23 @@ function constrainedChoice(ordered: readonly Candidate[], preference: number) {
   const withinBoth = withinSevere.find(
     (row) => row.frequencies.unknown <= unknownLimit + EPSILON,
   );
-  if (withinBoth) return withinBoth;
+  if (withinBoth) return { action: withinBoth, violated: [] };
   // The unknown limit is a hard preference when feasible; when no action
   // satisfies it, take the least-unknown action that respects the severe
-  // limit so risk is never shifted into unmapped terrain unnecessarily.
-  return withinSevere.reduce<Candidate | undefined>(
+  // limit so risk is never shifted into unmapped terrain unnecessarily —
+  // and report that the unknown-terrain limit is violated.
+  const fallback = withinSevere.reduce<Candidate | undefined>(
     (best, row) =>
       !best || row.frequencies.unknown < best.frequencies.unknown ? row : best,
     undefined,
   );
+  if (!fallback) return { action: undefined, violated: ['severe-hazard limit'] };
+  const violated: string[] = [];
+  if (severeFrequency(fallback) > severeLimit + EPSILON)
+    violated.push('severe-hazard limit');
+  if (fallback.frequencies.unknown > unknownLimit + EPSILON)
+    violated.push('unknown-terrain limit');
+  return { action: fallback, violated };
 }
 
 function similarAction(a: Candidate, b: Candidate) {
@@ -126,8 +149,25 @@ export function compareStrategies(
   preference: number,
 ) {
   const ordered = [...front].sort(compareGreen);
-  const recommended = constrainedChoice(ordered, preference);
+  const choice = constrainedChoice(ordered, preference);
+  const recommended = choice.action;
   if (!recommended) return null;
+  const severeLimit = exposureLimit(ordered, preference);
+  const unknownLimit = unknownExposureLimit(ordered, preference);
+  const severeSatisfied = severeFrequency(recommended) <= severeLimit + EPSILON;
+  const unknownSatisfied =
+    recommended.frequencies.unknown <= unknownLimit + EPSILON;
+  const violated: string[] = [
+    ...(severeSatisfied ? [] : ['severe-hazard limit']),
+    ...(unknownSatisfied ? [] : ['unknown-terrain limit']),
+  ];
+  const constraints: ConstraintDisclosure = {
+    severeLimit,
+    unknownLimit,
+    severeSatisfied,
+    unknownSatisfied,
+    violated,
+  };
   const alternatives: { label: string; action: Candidate }[] = [];
   const closest = ordered.reduce(
     (best, row) => (row.meanDistanceM < best.meanDistanceM ? row : best),
@@ -135,9 +175,9 @@ export function compareStrategies(
   );
   for (const [label, action] of [
     ['More green', ordered[0]],
-    ['Less mapped hazard', constrainedChoice(ordered, 100)],
+    ['Less mapped hazard', constrainedChoice(ordered, 100).action],
     ['Closer to target', closest],
-    ['Middle ground', constrainedChoice(ordered, 50)],
+    ['Middle ground', constrainedChoice(ordered, 50).action],
   ] as const) {
     if (
       action &&
@@ -151,8 +191,9 @@ export function compareStrategies(
   return {
     recommended,
     alternatives,
-    exposureLimit: exposureLimit(ordered, preference),
-    unknownLimit: unknownExposureLimit(ordered, preference),
+    exposureLimit: severeLimit,
+    unknownLimit,
+    constraints,
   };
 }
 
@@ -202,7 +243,9 @@ export function searchStrategies(
   const candidates = evaluate(coarse);
   const ordered = [...paretoStrategies(candidates)].sort(compareGreen);
   const seeds = [
-    ...PREFERENCES.map((preference) => constrainedChoice(ordered, preference)),
+    ...PREFERENCES.map(
+      (preference) => constrainedChoice(ordered, preference).action,
+    ),
     ordered.reduce<Candidate | undefined>(
       (best, row) =>
         !best || row.meanDistanceM < best.meanDistanceM ? row : best,
@@ -275,7 +318,7 @@ export function visitSensitivity(
     const next = constrainedChoice(
       [...paretoStrategies(candidates)].sort(compareGreen),
       preference,
-    );
+    ).action;
     if (!next || !club) return { kind: 'withheld' } as const;
     const fixed = evaluateApproach(hole, action.aim, club);
     omissions.push({

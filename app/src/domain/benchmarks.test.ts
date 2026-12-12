@@ -2,16 +2,24 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BENCHMARK_MODEL_VERSION,
+  BENCHMARK_REFERENCE_RECORDS,
   BENCHMARK_SOURCES,
   attributionFor,
+  benchmarkCoverageForClub,
   benchmarkHygieneProblems,
+  benchmarkRecordsForClub,
   benchmarkReferencesForClub,
+  compareWithExternalRecord,
   compareWithReference,
+  localRecordAsReference,
   normalizeBenchmarkClub,
+  parseLocalReferenceFile,
   REFERENCE_STATISTIC_LABEL,
   REFERENCE_TYPE_LABEL,
   referenceBasisCompatible,
+  referenceRecordCompatibility,
   validateUserReferenceValue,
+  type BenchmarkReferenceRecord,
 } from './benchmarks';
 import {
   userReferenceValueSchema,
@@ -369,6 +377,214 @@ describe('reference value metadata (C1)', () => {
 
 describe('model version', () => {
   it('is pinned', () => {
-    expect(BENCHMARK_MODEL_VERSION).toBe('benchmark-1');
+    expect(BENCHMARK_MODEL_VERSION).toBe('benchmark-2');
+  });
+});
+
+describe('benchmark-2 reference records and compatibility (B1)', () => {
+  const driverMeanCarryCourse: BenchmarkReferenceRecord = {
+    recordVersion: 1,
+    sourceId: 'example-licensed',
+    source: 'embedded-licensed',
+    licenseEvidence: 'test license ref',
+    club: 'driver',
+    loftDeg: 10.5,
+    metric: 'carry',
+    statistic: 'mean',
+    value: 230,
+    unit: 'm',
+    basis: 'premium',
+    population: 'male 10-14.9 handicap, amateur',
+    venue: 'range',
+    ballBasis: 'premium-ball',
+    normalization: 'actual',
+    retrievedAt: '2026-12-11',
+  };
+
+  it('link-only registry carries no numerical records and hygiene passes', () => {
+    expect(BENCHMARK_REFERENCE_RECORDS).toEqual([]);
+    expect(BENCHMARK_SOURCES.every((s) => s.license === 'link-only')).toBe(true);
+    expect(benchmarkHygieneProblems()).toEqual([]);
+  });
+
+  it('hygiene rejects records without license evidence or with link-only source', () => {
+    const bad: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, licenseEvidence: undefined };
+    expect(
+      benchmarkHygieneProblems(BENCHMARK_SOURCES, [bad]).some((p) =>
+        p.includes('embedded-licensed requires licenseEvidence'),
+      ),
+    ).toBe(true);
+    const linkOnly: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, source: 'link-only' as never };
+    expect(
+      benchmarkHygieneProblems(BENCHMARK_SOURCES, [linkOnly]).some((p) =>
+        p.includes('link-only sources carry no numerical records'),
+      ),
+    ).toBe(true);
+  });
+
+  it('metric must match exactly — carry never compares with total, dispersion with error', () => {
+    const base = { statistic: 'mean' as const, basis: 'premium' as const, venue: 'range' as const, club: 'driver', loftDeg: 10.5 };
+    expect(
+      referenceRecordCompatibility(driverMeanCarryCourse, { ...base, metric: 'carry' }).compatible,
+    ).toBe(true);
+    expect(
+      referenceRecordCompatibility(driverMeanCarryCourse, { ...base, metric: 'total' }).compatible,
+    ).toBe(false);
+    const lateral: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, metric: 'lateral-dispersion', statistic: 'iqr' };
+    expect(
+      referenceRecordCompatibility(lateral, { ...base, metric: 'lateral-dispersion', statistic: 'iqr' }).compatible,
+    ).toBe(true);
+    // a dispersion width never compares with a signed lateral error
+    expect(
+      referenceRecordCompatibility(lateral, { ...base, metric: 'lateral-dispersion', statistic: 'mean' }).compatible,
+    ).toBe(false);
+  });
+
+  it('statistic must match — an external mean never compares with a personal P80', () => {
+    const base = { metric: 'carry' as const, basis: 'premium' as const, venue: 'range' as const, club: 'driver', loftDeg: 10.5 };
+    const verdict = referenceRecordCompatibility(driverMeanCarryCourse, { ...base, statistic: 'p80' });
+    expect(verdict.compatible).toBe(false);
+    expect(verdict.reasons.join(' ')).toContain('statistic mismatch');
+    // 'other' (undefined statistic) never matches
+    expect(
+      referenceRecordCompatibility({ ...driverMeanCarryCourse, statistic: 'other' }, { ...base, statistic: 'other' }).compatible,
+    ).toBe(false);
+  });
+
+  it('preserves the flat/unadjusted basis and enforces it in compatibility', () => {
+    const flatRecord: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, basis: 'premium-flat' };
+    const base = { metric: 'carry' as const, statistic: 'mean' as const, venue: 'range' as const, club: 'driver', loftDeg: 10.5 };
+    // flat reference vs unadjusted measurement: never mixed
+    expect(
+      referenceRecordCompatibility(flatRecord, { ...base, basis: 'premium' }).compatible,
+    ).toBe(false);
+    expect(
+      referenceRecordCompatibility(flatRecord, { ...base, basis: 'premium-flat' }).compatible,
+    ).toBe(true);
+  });
+
+  it('rejects a unit that does not match the metric, in records and in the local file', () => {
+    const wrongUnit: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, unit: 'deg' };
+    const base = { metric: 'carry' as const, statistic: 'mean' as const, basis: 'premium' as const, venue: 'range' as const, club: 'driver', loftDeg: 10.5 };
+    const verdict = referenceRecordCompatibility(wrongUnit, base);
+    expect(verdict.compatible).toBe(false);
+    expect(verdict.reasons.join(' ')).toContain('unit mismatch');
+    const file = {
+      formatVersion: 1,
+      kind: 'shotwise-private-references',
+      records: [
+        {
+          club: '7i',
+          metric: 'carry',
+          statistic: 'mean',
+          value: 142,
+          unit: 'deg',
+          basis: 'premium-flat',
+          venue: 'range',
+          source: 'local-import',
+          recordedAt: '2026-11-20',
+        },
+      ],
+    };
+    const parsed = parseLocalReferenceFile(file);
+    expect(parsed.ok).toBe(false);
+    expect(parsed.problems.join(' ')).toContain('unit must match the metric');
+  });
+
+  it('ball basis, venue, normalization and loft mismatches are all reported', () => {
+    const base = { metric: 'carry' as const, statistic: 'mean' as const, club: 'driver', loftDeg: 10.5, venue: 'range' as const };
+    expect(
+      referenceRecordCompatibility(driverMeanCarryCourse, { ...base, basis: 'range' }).compatible,
+    ).toBe(false); // premium-ball record vs range basis
+    expect(
+      referenceRecordCompatibility(driverMeanCarryCourse, { ...base, basis: 'premium', venue: 'course' }).compatible,
+    ).toBe(false); // course record vs range measurement
+    expect(
+      referenceRecordCompatibility(
+        { ...driverMeanCarryCourse, normalization: 'normalized:20C-1013hPa-calm' },
+        { ...base, basis: 'premium' },
+      ).compatible,
+    ).toBe(false);
+    expect(
+      referenceRecordCompatibility(driverMeanCarryCourse, { ...base, basis: 'premium', loftDeg: 9 }).compatible,
+    ).toBe(false); // loft difference visible
+    expect(
+      referenceRecordCompatibility({ ...driverMeanCarryCourse, ballBasis: 'unknown' }, { ...base, basis: 'premium' }).compatible,
+    ).toBe(false);
+  });
+
+  it('compareWithExternalRecord returns a delta only when compatible', () => {
+    const base = { metric: 'carry' as const, statistic: 'mean' as const, basis: 'premium' as const, venue: 'range' as const, club: 'driver', loftDeg: 10.5 };
+    const ok = compareWithExternalRecord(driverMeanCarryCourse, 235, base);
+    expect(ok.compatible).toBe(true);
+    expect(ok.delta).toBe(5);
+    const bad = compareWithExternalRecord(driverMeanCarryCourse, 235, { ...base, statistic: 'p80' });
+    expect(bad.compatible).toBe(false);
+    expect(bad.delta).toBeNull();
+    expect(compareWithExternalRecord(driverMeanCarryCourse, null, base).delta).toBeNull();
+  });
+
+  it('coverage lists only metric kinds that actually have records — missing categories stay unavailable', () => {
+    expect(benchmarkCoverageForClub('driver')).toEqual([]);
+    expect(benchmarkRecordsForClub('7i')).toEqual([]);
+    const records = [driverMeanCarryCourse];
+    expect(benchmarkCoverageForClub('driver', records)).toEqual(['carry']);
+    expect(benchmarkCoverageForClub('7i', records)).toEqual([]); // club-specific record does not cover 7i
+    const clubLess: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, club: undefined };
+    expect(benchmarkCoverageForClub('7i', [clubLess])).toEqual(['carry']); // club-less record covers all clubs
+    expect(benchmarkCoverageForClub('?', records)).toEqual([]);
+  });
+
+  it('parses and rejects the private local reference-file format', () => {
+    const good = {
+      formatVersion: 1,
+      kind: 'shotwise-private-references',
+      note: 'fitting session 2026-11',
+      records: [
+        {
+          club: '7i',
+          metric: 'carry',
+          statistic: 'mean',
+          value: 142,
+          unit: 'm',
+          basis: 'premium-flat',
+          venue: 'range',
+          source: 'fitting' as never,
+          recordedAt: '2026-11-20',
+        },
+      ],
+    };
+    // 'fitting' is a personal-source enum value; the file format allows user-entered/local-import
+    const fixed = { ...good, records: [{ ...good.records[0], source: 'local-import' }] };
+    const parsed = parseLocalReferenceFile(fixed);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.file?.records).toHaveLength(1);
+    const asRecord = localRecordAsReference(parsed.file!.records[0]!);
+    expect(asRecord.source).toBe('private-user');
+    expect(asRecord.ballBasis).toBe('premium-ball');
+    expect(asRecord.metric).toBe('carry');
+    // compatibility of a private premium-flat carry mean vs a premium-flat measurement
+    expect(asRecord.basis).toBe('premium-flat');
+    expect(
+      referenceRecordCompatibility(asRecord, {
+        metric: 'carry',
+        statistic: 'mean',
+        basis: 'premium-flat',
+        venue: 'range',
+        club: '7i',
+      }).compatible,
+    ).toBe(true);
+    // …but never against the unadjusted premium basis
+    expect(
+      referenceRecordCompatibility(asRecord, {
+        metric: 'carry',
+        statistic: 'mean',
+        basis: 'premium',
+        venue: 'range',
+        club: '7i',
+      }).compatible,
+    ).toBe(false);
+    expect(parseLocalReferenceFile({ formatVersion: 2 }).ok).toBe(false);
+    expect(parseLocalReferenceFile({ ...fixed, records: [{ ...fixed.records[0], value: -3 }] }).ok).toBe(false);
   });
 });

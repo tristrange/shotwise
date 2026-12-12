@@ -197,6 +197,22 @@ describe('unknown-terrain constraint', () => {
     // least-unknown one (safeUnknown, 0.5) rather than greenish (0.9).
     expect(conservative?.recommended.clubId).toBe('9i');
     expect(conservative?.recommended.frequencies.unknown).toBeCloseTo(0.5, 10);
+    // A2/D fix: the fallback is disclosed — the unknown-terrain limit is NOT
+    // satisfied and must not be presented as satisfied.
+    expect(conservative?.constraints.severeSatisfied).toBe(true);
+    expect(conservative?.constraints.unknownSatisfied).toBe(false);
+    expect(conservative?.constraints.violated).toEqual(['unknown-terrain limit']);
+  });
+
+  it('reports no violation when the recommended action satisfies both limits', () => {
+    const aggressive = withUnknown('5i', 0.8, 0.2, 0.1, 10);
+    const greenish = withUnknown('7i', 0.7, 0, 0.05, 12);
+    const safeUnknown = withUnknown('9i', 0.6, 0, 0.02, 14);
+    const front = paretoStrategies([aggressive, greenish, safeUnknown]);
+    const comparison = compareStrategies(front, 50);
+    expect(comparison?.constraints.violated).toEqual([]);
+    expect(comparison?.constraints.severeSatisfied).toBe(true);
+    expect(comparison?.constraints.unknownSatisfied).toBe(true);
   });
 
   it('reports the unknown limit alongside the severe limit', () => {
