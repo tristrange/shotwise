@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { findVenue } from './venues';
 
 /**
  * Weather domain layer (roadmap §15 W1, ADR-0010). Pure functions and schemas:
@@ -52,6 +53,18 @@ export const weatherSnapshotSchema = z.object({
     time: z.string().regex(TIME_RE).nullable(),
     timeZone: z.string().max(60),
   }),
+  /**
+   * Registry venue the snapshot was sampled for. Written by current clients
+   * and verified server-side against the session row on every RPC write, so a
+   * stale in-flight result for an edited session is rejected. Optional so
+   * snapshots written before this field existed (backup v4, older clients) stay
+   * valid; those are matched on date/time and the requestKey venue segment.
+   */
+  venueId: z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9-]{0,59}$/)
+    .nullable()
+    .optional(),
   temperatureC: z.number().nullable(),
   relativeHumidityPct: z.number().nullable(),
   surfacePressureHpa: z.number().nullable(),
@@ -549,11 +562,13 @@ export function buildSnapshot(opts: {
   date: string;
   time: string | null;
   timeZone: string;
+  venueId?: string | null;
   plan: WeatherRequestPlan;
   series: HourlySeries;
   retrievedAtMs: number;
 }): WeatherSnapshot {
-  const { sessionId, date, time, timeZone, plan, series, retrievedAtMs } = opts;
+  const { sessionId, date, time, timeZone, venueId, plan, series, retrievedAtMs } =
+    opts;
   const flags: string[] = [];
   let sampled: Record<HourlyVariable, number | null>;
   let method: WeatherSnapshot['method'];
@@ -633,6 +648,7 @@ export function buildSnapshot(opts: {
     method,
     observationTimeUtc,
     sessionLocal: { date, time, timeZone },
+    venueId: venueId ?? null,
     temperatureC: sampled.temperature_2m,
     relativeHumidityPct: sampled.relative_humidity_2m,
     surfacePressureHpa: sampled.surface_pressure,
@@ -660,4 +676,51 @@ export function buildSnapshot(opts: {
     sourceHash: sourceHash(series),
     revision: 0,
   };
+}
+
+// ------------------------------------------------- snapshot/session binding
+
+/** The venue grid segment of a requestKey ('open-meteo|kind|lat,lon|…'). */
+export function requestKeyVenueSegment(requestKey: string): string | null {
+  const parts = requestKey.split('|');
+  return parts.length >= 3 ? (parts[2] ?? null) : null;
+}
+
+/**
+ * True when a snapshot was sampled for exactly these session inputs (date,
+ * time, recognized venue). This is the invalidation predicate: any change to
+ * the session date, time or recognized venue makes the snapshot stale — it must
+ * not be presented as current conditions and the session must be re-enriched.
+ *
+ * A source-kind change alone (recent forecast archive → finalized reanalysis for
+ * the same venue/day) does NOT make a snapshot stale: a preliminary snapshot
+ * stays valid and current until the explicit Refresh reconciles it, so it is
+ * never hidden as "stale" merely because the day aged past the archive latency.
+ */
+export function snapshotInputsMatchSession(
+  session: { date: string; time: string | null; venueId?: string | null },
+  snapshot: WeatherSnapshot,
+  nowMs: number,
+): boolean {
+  if (snapshot.sessionLocal.date !== session.date) return false;
+  if (snapshot.sessionLocal.time !== (session.time || null)) return false;
+  const venue = findVenue(session.venueId);
+  if (!venue) return false;
+  if (snapshot.venueId !== undefined && snapshot.venueId !== null) {
+    if (snapshot.venueId !== venue.id) return false;
+  }
+  const plan = planWeatherRequest({
+    date: session.date,
+    time: session.time,
+    timeZone: venue.ianaTimeZone,
+    lat: venue.coordinates.lat,
+    lon: venue.coordinates.lon,
+    nowMs,
+  });
+  // Venue identity via the grid segment also covers legacy snapshots written
+  // before venueId was stored on the snapshot itself.
+  return (
+    requestKeyVenueSegment(snapshot.requestKey) ===
+    requestKeyVenueSegment(plan.requestKey)
+  );
 }

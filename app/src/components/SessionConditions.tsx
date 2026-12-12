@@ -254,8 +254,9 @@ export function SessionConditions({
         </>
       ) : (
         <p className="condition-empty">
-          Weather unavailable for this session. Imports and analytics work
-          without it.
+          Weather unavailable or no longer current for this session — it
+          refreshes automatically when a recognized venue and date are known.
+          Imports and analytics work without it.
         </p>
       )}
     </section>

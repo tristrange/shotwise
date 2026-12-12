@@ -1,4 +1,4 @@
-import type { Repository } from './contracts';
+import { WeatherConflict, type Repository } from './contracts';
 import type { Dataset, Session } from '../domain/model';
 import { findVenue, type Venue } from '../domain/venues';
 import {
@@ -6,6 +6,7 @@ import {
   buildSnapshot,
   parseHourlyResponse,
   planWeatherRequest,
+  snapshotInputsMatchSession,
   type HourlySeries,
   type WeatherSnapshot,
 } from '../domain/weather';
@@ -22,16 +23,31 @@ import {
  * Caching/dedup layers:
  *  1. Persisted snapshots in the dataset (one per session) — loaded with the
  *     dataset, so no provider request happens on page load when present.
- *  2. requestKey equality — equivalent venue/time windows share one request.
+ *  2. A bounded in-memory success cache (requestKey, TTL 30 min, max 32
+ *     entries, LRU) — sequential backfill of the same venue/day shares one
+ *     request; explicit refresh bypasses it on read.
  *  3. An in-flight map — concurrent triggers share one request.
  *  4. A short-lived failure cache (localStorage, 60 min) — failed windows are
  *     not retried on every render.
+ *
+ * Invalidation: a snapshot is only "current" while its session inputs
+ * (date, time, recognized venue) still match (snapshotInputsMatchSession in
+ * domain/weather.ts). Any metadata edit makes it stale: it is hidden from the
+ * UI immediately and re-enriched in place by the automatic hook. Weather writes
+ * are additionally bound to the session metadata server-side: the
+ * save_session_weather RPC rejects a snapshot whose sessionLocal/venueId no
+ * longer match the session row, so stale in-flight results are rejected.
  */
 
 export type FetchLike = (
   url: string,
   init?: { signal?: AbortSignal },
-) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+) => Promise<{
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+  headers?: { get(name: string): string | null };
+}>;
 
 export class OpenMeteoClient {
   private readonly fetchImpl: FetchLike;
@@ -39,6 +55,8 @@ export class OpenMeteoClient {
     maxRetries?: number;
     baseDelayMs?: number;
     timeoutMs?: number;
+    /** Cap for honouring a Retry-After header, ms. */
+    maxRetryAfterMs?: number;
   };
   constructor(
     fetchImpl?: FetchLike,
@@ -46,6 +64,7 @@ export class OpenMeteoClient {
       maxRetries?: number;
       baseDelayMs?: number;
       timeoutMs?: number;
+      maxRetryAfterMs?: number;
     } = {},
   ) {
     this.fetchImpl =
@@ -55,6 +74,7 @@ export class OpenMeteoClient {
           ok: boolean;
           status: number;
           json(): Promise<unknown>;
+          headers?: { get(name: string): string | null };
         }>);
     this.opts = opts;
   }
@@ -63,6 +83,7 @@ export class OpenMeteoClient {
     const maxRetries = this.opts.maxRetries ?? 2;
     const baseDelayMs = this.opts.baseDelayMs ?? 1500;
     const timeoutMs = this.opts.timeoutMs ?? 15000;
+    const maxRetryAfterMs = this.opts.maxRetryAfterMs ?? 60000;
     let attempt = 0;
     for (;;) {
       const controller = new AbortController();
@@ -74,8 +95,22 @@ export class OpenMeteoClient {
         if (response.ok) return await response.json();
         if (response.status === 429 && attempt < maxRetries) {
           attempt++;
+          const backoff = baseDelayMs * 2 ** (attempt - 1);
+          // Honour Retry-After (seconds or HTTP-date) when present, capped so
+          // a hostile value cannot stall enrichment for long.
+          let retryAfterMs = 0;
+          const header = response.headers?.get('retry-after');
+          if (header !== null && header !== undefined) {
+            const seconds = Number(header);
+            if (Number.isFinite(seconds)) retryAfterMs = seconds * 1000;
+            else {
+              const asDate = Date.parse(header);
+              if (!Number.isNaN(asDate))
+                retryAfterMs = Math.max(0, asDate - Date.now());
+            }
+          }
           await new Promise((r) =>
-            setTimeout(r, baseDelayMs * 2 ** (attempt - 1)),
+            setTimeout(r, Math.min(maxRetryAfterMs, Math.max(backoff, retryAfterMs))),
           );
           continue;
         }
@@ -158,7 +193,52 @@ export type EnrichResult =
   | 'exists'
   | 'skipped-no-venue'
   | 'skipped-failed-recently'
-  | 'failed';
+  | 'failed'
+  | 'conflict';
+
+/**
+ * Bounded in-memory cache of SUCCESSFUL provider responses, keyed by requestKey
+ * (venue grid + UTC window + variables + source kind). Sequential backfill of
+ * many sessions on the same venue/day shares one request through it, while
+ * different session times still sample their own instant from the one hourly
+ * series. Explicit refresh bypasses the read so it always re-validates with
+ * the provider.
+ */
+const SUCCESS_CACHE_TTL_MS = 30 * 60 * 1000;
+const SUCCESS_CACHE_MAX_ENTRIES = 32;
+const seriesCache = new Map<string, { series: HourlySeries; atMs: number }>();
+
+function readSeriesCache(requestKey: string, nowMs: number): HourlySeries | null {
+  const hit = seriesCache.get(requestKey);
+  if (!hit) return null;
+  if (nowMs - hit.atMs > SUCCESS_CACHE_TTL_MS) {
+    seriesCache.delete(requestKey);
+    return null;
+  }
+  seriesCache.delete(requestKey);
+  seriesCache.set(requestKey, hit); // LRU touch
+  return hit.series;
+}
+
+function writeSeriesCache(
+  requestKey: string,
+  series: HourlySeries,
+  nowMs: number,
+): void {
+  seriesCache.delete(requestKey);
+  seriesCache.set(requestKey, { series, atMs: nowMs });
+  while (seriesCache.size > SUCCESS_CACHE_MAX_ENTRIES) {
+    const oldest = seriesCache.keys().next();
+    if (oldest.done) break;
+    seriesCache.delete(oldest.value);
+  }
+}
+
+/** Test-only: clears the in-flight map and the success cache. */
+export function resetWeatherServiceCachesForTests(): void {
+  seriesCache.clear();
+  pending.clear();
+}
 
 export type EnrichOutcome = {
   status: EnrichResult;
@@ -184,9 +264,39 @@ export function existingSnapshot(
   return dataset.sessionWeather.find((w) => w.sessionId === sessionId) ?? null;
 }
 
+/** The snapshot for a session, but only while its inputs still match. */
+export function currentSnapshotForSession(
+  dataset: Dataset,
+  session: Session,
+  nowMs: number = Date.now(),
+): WeatherSnapshot | null {
+  const existing = existingSnapshot(dataset, session.id);
+  if (!existing) return null;
+  return snapshotInputsMatchSession(session, existing, nowMs) ? existing : null;
+}
+
 /**
- * Enrich one session if eligible. Never throws: provider or save failures
- * return 'failed' and are cached briefly.
+ * Sessions the automatic hook should enrich: recognized venue, not archived,
+ * and no input-matching snapshot yet (missing OR stale after a date/time/venue
+ * edit). Stale snapshots are re-enriched in place; venue-cleared sessions drop
+ * out entirely so no misleading chip remains.
+ */
+export function sessionsNeedingEnrichment(
+  data: Dataset,
+  nowMs: number = Date.now(),
+): Session[] {
+  return data.sessions.filter(
+    (s) =>
+      !s.archived &&
+      findVenue(s.venueId) !== null &&
+      currentSnapshotForSession(data, s, nowMs) === null,
+  );
+}
+
+/**
+ * Enrich one session if eligible. Never throws: provider failures return
+ * 'failed' (cached briefly), save conflicts return 'conflict' (never cached as
+ * a provider failure — the next dataset change re-runs enrichment).
  */
 export async function ensureSessionWeather(
   session: Session,
@@ -205,14 +315,11 @@ export async function ensureSessionWeather(
     lon: venue.coordinates.lon,
     nowMs,
   });
-  // A snapshot whose recorded session local time or request window no longer
-  // matches the session (date/time/venue edited after import) is stale and is
-  // re-enriched in place via its revision — never silently kept.
+  // A snapshot whose session inputs (date/time/venue) no longer match is
+  // stale: re-enrich in place via its revision — never silently kept. A mere
+  // source-kind change (preliminary → archive) is NOT stale; refresh reconciles.
   const stale =
-    existing !== null &&
-    (existing.sessionLocal.date !== session.date ||
-      existing.sessionLocal.time !== session.time ||
-      existing.requestKey !== plan.requestKey);
+    existing !== null && !snapshotInputsMatchSession(session, existing, nowMs);
   if (existing && !stale) return { status: 'exists', snapshot: existing };
   const storage = deps.storage === undefined ? safeStorage() : deps.storage;
   const failures = readFailures(storage);
@@ -220,29 +327,50 @@ export async function ensureSessionWeather(
   if (failedAt !== undefined && nowMs - failedAt < FAILURE_TTL_MS)
     return { status: 'skipped-failed-recently', snapshot: null };
 
+  const cached = readSeriesCache(plan.requestKey, nowMs);
   const client = deps.client ?? new OpenMeteoClient();
-  const inFlight = pending.get(plan.requestKey);
-  const seriesPromise =
-    inFlight ??
-    (async (): Promise<HourlySeries | null> => {
-      try {
-        return await client.fetchSeries(plan.url);
-      } catch {
-        writeFailure(storage, plan.requestKey, nowMs);
-        return null;
-      } finally {
-        pending.delete(plan.requestKey);
-      }
-    })();
-  pending.set(plan.requestKey, seriesPromise);
+  let seriesPromise: Promise<HourlySeries | null>;
+  if (cached) {
+    seriesPromise = Promise.resolve(cached);
+  } else {
+    const inFlight = pending.get(plan.requestKey);
+    seriesPromise =
+      inFlight ??
+      (async (): Promise<HourlySeries | null> => {
+        try {
+          const series = await client.fetchSeries(plan.url);
+          writeSeriesCache(plan.requestKey, series, nowMs);
+          return series;
+        } catch {
+          writeFailure(storage, plan.requestKey, nowMs);
+          return null;
+        } finally {
+          pending.delete(plan.requestKey);
+        }
+      })();
+    pending.set(plan.requestKey, seriesPromise);
+  }
   const series = await seriesPromise;
   if (!series) return { status: 'failed', snapshot: null };
+  // Race guard: if the session row in the current dataset moved on while the
+  // request was in flight, do not write a snapshot sampled for old inputs.
+  // The server-side RPC performs the same binding check authoritatively.
+  const current = dataset.sessions.find((s) => s.id === session.id);
+  if (
+    current &&
+    (current.date !== session.date ||
+      current.time !== session.time ||
+      current.venueId !== session.venueId)
+  ) {
+    return { status: 'conflict', snapshot: existing };
+  }
   try {
     const snapshot = buildSnapshot({
       sessionId: session.id,
       date: session.date,
       time: session.time,
       timeZone: venue.ianaTimeZone,
+      venueId: venue.id,
       plan,
       series,
       retrievedAtMs: deps.now?.() ?? Date.now(),
@@ -252,7 +380,17 @@ export async function ensureSessionWeather(
       revision: stale ? (existing?.revision ?? null) : null,
     });
     return { status: 'saved', snapshot: saved };
-  } catch {
+  } catch (error) {
+    // Stale in-flight result (session metadata or revision moved). The adapter
+    // preserves this as a typed WeatherConflict; the message fallback covers
+    // callers that see the raw RPC error. Not a provider failure: never write
+    // the failure cache for this.
+    if (
+      error instanceof WeatherConflict ||
+      (error instanceof Error && /weather conflict/i.test(error.message))
+    ) {
+      return { status: 'conflict', snapshot: existing };
+    }
     writeFailure(storage, plan.requestKey, nowMs);
     return { status: 'failed', snapshot: null };
   }
@@ -282,26 +420,29 @@ export async function refreshSessionWeather(
     nowMs,
   });
   try {
+    // Explicit refresh always re-validates with the provider: it bypasses the
+    // success cache on read (and refreshes it on success).
     const client = deps.client ?? new OpenMeteoClient();
     const series = await client.fetchSeries(plan.url);
+    writeSeriesCache(plan.requestKey, series, nowMs);
     const snapshot = buildSnapshot({
       sessionId: session.id,
       date: session.date,
       time: session.time,
       timeZone: venue.ianaTimeZone,
+      venueId: venue.id,
       plan,
       series,
       retrievedAtMs: nowMs,
     });
     // The source hash covers the provider series only; the sampling inputs
-    // (session local date/time, request window, method) must match too,
+    // (session local date/time/venue, request window, method) must match too,
     // otherwise a corrected practice time would keep the old sampled hour.
     const unchanged =
       existing !== null &&
       existing.sourceHash === snapshot.sourceHash &&
       existing.requestKey === snapshot.requestKey &&
-      existing.sessionLocal.date === snapshot.sessionLocal.date &&
-      existing.sessionLocal.time === snapshot.sessionLocal.time &&
+      snapshotInputsMatchSession(session, existing, nowMs) &&
       existing.method === snapshot.method;
     if (unchanged) return { status: 'exists', snapshot: existing };
     const saved = await deps.repository.saveSessionWeather({
@@ -309,9 +450,17 @@ export async function refreshSessionWeather(
       revision: existing?.revision ?? null,
     });
     return { status: 'saved', snapshot: saved };
-  } catch {
+  } catch (error) {
     const storage = deps.storage === undefined ? safeStorage() : deps.storage;
-    writeFailure(storage, plan.requestKey, nowMs);
+    // A metadata/revision conflict is not a provider failure — don't cache it.
+    if (
+      !(
+        error instanceof WeatherConflict ||
+        (error instanceof Error && /weather conflict/i.test(error.message))
+      )
+    ) {
+      writeFailure(storage, plan.requestKey, nowMs);
+    }
     return { status: 'failed', snapshot: existing };
   }
 }
@@ -321,6 +470,7 @@ export type BulkEnrichmentSummary = {
   exists: number;
   skipped: number;
   failed: number;
+  conflicts: number;
 };
 
 /**
@@ -344,6 +494,7 @@ export async function enrichEligibleSessions(
     exists: 0,
     skipped: 0,
     failed: 0,
+    conflicts: 0,
   };
   const eligible = sessions.filter((s) =>
     opts.eligible ? opts.eligible(s) : true,
@@ -363,6 +514,7 @@ export async function enrichEligibleSessions(
     if (result.status === 'saved') summary.saved++;
     else if (result.status === 'exists') summary.exists++;
     else if (result.status === 'failed') summary.failed++;
+    else if (result.status === 'conflict') summary.conflicts++;
     else summary.skipped++;
     done++;
     opts.onProgress?.(done, eligible.length);
