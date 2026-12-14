@@ -3007,6 +3007,65 @@ test('opens saved recaps and supporting shots from imports and the logbook', asy
   await expect(recap).toContainText('16 recorded · 16 included shots');
 });
 
+test('follows a carry checkpoint through imports and archive without changing the saved reviews', async ({
+  page,
+  account,
+}, testInfo) => {
+  async function add(offset: number, spread: number, club = '7i') {
+    const date = shiftDate(localToday(), offset);
+    return account.repository.importCsv({
+      filename: 'follow-' + date + '.csv',
+      date,
+      time: '11:00',
+      venue: 'Test range',
+      notes: '',
+      confirmedFull: true,
+      allowSameDay: false,
+      preview: await parseCsv(
+        new TextEncoder().encode(
+          csvFixture(
+            Array.from({ length: 12 }, (_, i) => ({
+              Club: club,
+              'Flat Carry Dist. Premium (m)': String(
+                100 + ((i % 2 ? 1 : -1) * spread) / 2,
+              ),
+            })),
+          ),
+        ),
+      ),
+    });
+  }
+  await add(-4, 40);
+  await add(-3, 42);
+  await login(page, account);
+  const practice = page.getByRole('region', { name: 'Next practice' });
+  await expect(practice).toContainText('Awaiting a comparable visit');
+  await add(-2, 4, '5i');
+  await page.reload();
+  await expect(practice).toContainText('Awaiting a comparable visit');
+  await add(-1, 20);
+  await page.reload();
+  await expect(practice).toContainText('One visit met the objective');
+  const final = await add(0, 22);
+  await page.reload();
+  await expect(practice).toContainText('Met on two visits');
+  await practice.locator('summary').click();
+  await expect(practice.locator('details a')).toHaveCount(4);
+  await practice.screenshot({
+    path: testInfo.outputPath('practice-followup.png'),
+  });
+  const data = await account.repository.load();
+  await account.repository.updateSession({
+    ...data.sessions.find((s) => s.id === final.sessionId)!,
+    archived: true,
+  });
+  await page.reload();
+  await expect(practice).toContainText('One visit met the objective');
+  expect((await account.repository.load()).shots.map((s) => s.review)).toEqual(
+    data.shots.map((s) => s.review),
+  );
+});
+
 test('shows a carry objective and opens measured shots from Home and Gapping', async ({
   page,
   account,
