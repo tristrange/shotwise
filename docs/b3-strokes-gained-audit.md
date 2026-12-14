@@ -91,3 +91,7 @@ zero vs blank as equivalent until verified.
   lawfully usable reference data (B0/B1) and explicit labelling. Not now.
 - If the owner later confirms the measurement contract (e.g. blank-vs-zero
   semantics for unscored shots), extend the view; until then withhold.
+
+## B3.1 decision after the local audit
+
+The [aggregate CLI](private-audit.md) supersedes the proposed manual audit. Populated sessions included rows both with and without target and proximity. A shared category and reference cannot be established even within one session. Preserve the raw field and withhold the proposed session mean, ranking and comparison UI. Keep private counts outside version control.
