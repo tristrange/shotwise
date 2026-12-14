@@ -3629,6 +3629,88 @@ test('exact undo conflicts and restores zero shots after an intervening edit', a
   expect(await account.repository.load()).toEqual(afterEdit);
 });
 
+test('compares in-memory private populations and clears them on reload', async ({
+  page,
+  account,
+}, testInfo) => {
+  await account.repository.importCsv({
+    filename: 'profile.csv',
+    date: localToday(),
+    time: '10:00',
+    venue: 'Test',
+    notes: '',
+    confirmedFull: true,
+    allowSameDay: false,
+    preview: await parseCsv(
+      new TextEncoder().encode(
+        csvFixture(
+          Array.from({ length: 12 }, () => ({
+            'Flat Carry Dist. Premium (m)': '150',
+          })),
+        ),
+      ),
+    ),
+  });
+  await login(page, account);
+  await page.goto('/#clubs/7i');
+  const input = page.getByLabel('Import a private reference file (JSON)');
+  const file = {
+    kind: 'shotwise-private-references',
+    formatVersion: 2,
+    permission: { status: 'own-measurement', evidence: 'Synthetic test only' },
+    records: ['Synthetic A', 'Synthetic B'].map((label, i) => ({
+      club: '7i',
+      metric: 'carry',
+      statistic: 'mean',
+      value: 145 + 10 * i,
+      unit: 'm',
+      population: { label },
+      normalization: 'inrange-export',
+      venue: 'range',
+      basis: 'premium-flat',
+      methodology: 'Synthetic',
+      sampleSize: '12 synthetic shots',
+      publisher: {
+        name: 'Synthetic lab',
+        url: 'https://example.org/',
+        publicationDate: null,
+        accessedOn: localToday(),
+      },
+      source: 'local-import',
+      recordedAt: localToday(),
+    })),
+  };
+  await input.setInputFiles({
+    name: 'synthetic.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  const panel = page.locator('.bp-block');
+  await expect(panel).toContainText('145 m');
+  await page
+    .getByLabel('Reference population')
+    .selectOption({ label: 'Synthetic B' });
+  await expect(panel).toContainText('155 m');
+  if (testInfo.project.name === 'phone-webkit') {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+      await panel.screenshot({
+        path: testInfo.outputPath('benchmark-' + width + '.png'),
+      });
+    }
+  }
+  await page.reload();
+  await expect(input).toHaveCount(1);
+  await expect(panel).toHaveCount(0);
+});
+
 test('shows derived read-only club profiles that agree with the recap and fit a phone', async ({
   page,
   account,
@@ -5385,4 +5467,50 @@ test('Explorer keeps large plots on one tab stop and pages the full shot table',
   ).toContainText('Row 51');
   await explorer.getByRole('button', { name: 'Previous shot page' }).click();
   await expect(inspect).toHaveCount(50);
+});
+
+test('normalization lab isolates manual assumptions and invalidates worker results', async ({
+  page,
+  account,
+}) => {
+  await account.repository.importCsv({
+    filename: 'lab.csv',
+    date: localToday(),
+    time: '10:00',
+    venue: 'Test',
+    notes: '',
+    confirmedFull: false,
+    allowSameDay: false,
+    preview: await parseCsv(
+      new TextEncoder().encode(csvFixture([{}, { 'Apex (m) Premium': '21' }])),
+    ),
+  });
+  await login(page, account);
+  await page.goto('/#normalization-lab');
+  const shot = page.getByRole('combobox', { name: 'Shot', exact: true });
+  await expect(shot.locator('option')).toHaveCount(3);
+  await shot.selectOption({ label: localToday() + ' · 7i · Row 1' });
+  const apex = page.getByLabel('Use apex constraint');
+  await expect(apex).not.toBeChecked();
+  const run = page.getByRole('button', {
+    name: 'Run constrained inverse study',
+  });
+  await expect(run).toBeDisabled();
+  await expect(page.getByLabel('Launch direction (°)')).toHaveValue('');
+  await page.getByText('Copy into a manual scenario').click();
+  await page.getByLabel('Temperature (°C)').fill('20');
+  await run.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await shot.selectOption({ label: localToday() + ' · 7i · Row 2' });
+  await expect(apex).toBeChecked();
+  await expect(page.getByLabel('Temperature (°C)')).toHaveValue('');
+  await expect(page.getByLabel('Wind speed (m/s)')).toHaveValue('');
+  await shot.selectOption({ index: 0 });
+  await run.click();
+  const result = page.getByRole('heading', { name: 'Result' });
+  await expect(result).toBeVisible({ timeout: 45000 });
+  await page.getByLabel('Wind speed (m/s)').fill('');
+  await expect(result).toHaveCount(0);
+  await run.click();
+  await expect(page.getByRole('alert')).toBeVisible();
 });

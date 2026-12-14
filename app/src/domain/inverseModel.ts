@@ -1,6 +1,10 @@
 import {
   CALM_WIND,
   GOLF_BALL,
+  MAX_FLIGHT_TIME_S,
+  validateEnvironment,
+  validateLaunch,
+  validateModel,
   simulateFlight,
   type BallModel,
   type WindVector,
@@ -110,7 +114,12 @@ function stats(xs: number[]): RangeStats {
 }
 
 export function candidateModel(p: CandidateParams): BallModel {
-  return { ...GOLF_BALL, cd: p.cd, clSlope: p.clSlope, spinDecayTauS: p.spinDecayTauS };
+  return {
+    ...GOLF_BALL,
+    cd: p.cd,
+    clSlope: p.clSlope,
+    spinDecayTauS: p.spinDecayTauS,
+  };
 }
 
 /**
@@ -127,13 +136,60 @@ export function runInverseStudy(
   opts: InverseGridOptions = {},
 ): InverseStudyResult {
   const g = { ...DEFAULT_GRID, ...opts };
-  const tolApex = opts.tolApexM === undefined ? (observation.apexM !== null ? 1.5 : null) : opts.tolApexM;
+  const tolApex =
+    opts.tolApexM === undefined
+      ? observation.apexM !== null
+        ? 1.5
+        : null
+      : opts.tolApexM;
   const refDensity = opts.referenceDensityKgM3 ?? referenceAirDensityKgM3();
   const launchBase = {
     speedMs: observation.speedMs,
     launchAngleDeg: observation.launchAngleDeg,
     launchDirectionDeg: observation.launchDirectionDeg,
   };
+  if (
+    ![
+      g.spinMinRpm,
+      g.spinMaxRpm,
+      g.spinStepRpm,
+      g.dtS,
+      g.tolCarryM,
+      tolApex ?? 0,
+      observation.carryM,
+      observation.apexM ?? 0,
+      actual.wind?.downrangeMs,
+      actual.wind?.crossMs,
+      actual.wind?.upMs,
+    ].every(Number.isFinite) ||
+    g.spinStepRpm < 1 ||
+    g.spinMaxRpm < g.spinMinRpm ||
+    g.tolCarryM < 0 ||
+    (tolApex ?? 0) < 0 ||
+    observation.carryM <= 0 ||
+    (observation.apexM ?? 0) < 0
+  )
+    throw new RangeError('Invalid observation, wind or grid limits');
+  validateLaunch({ ...launchBase, spinRpm: g.spinMinRpm });
+  validateLaunch({ ...launchBase, spinRpm: g.spinMaxRpm });
+  validateEnvironment({ ...actual, dtS: g.dtS });
+  validateEnvironment({ densityKgM3: refDensity });
+  const spins = Math.floor((g.spinMaxRpm - g.spinMinRpm) / g.spinStepRpm) + 1;
+  const size =
+    spins * g.cds.length * g.clSlopes.length * g.spinDecayTauS.length;
+  if (
+    !size ||
+    size > 25000 ||
+    size * 2 * Math.ceil(MAX_FLIGHT_TIME_S / g.dtS) > 200_000_000
+  )
+    throw new RangeError('Empty or excessive inverse grid');
+  for (const cd of g.cds) validateModel({ ...GOLF_BALL, cd });
+  for (const clSlope of g.clSlopes) validateModel({ ...GOLF_BALL, clSlope });
+  for (const spinDecayTauS of g.spinDecayTauS) {
+    validateModel({ ...GOLF_BALL, spinDecayTauS });
+    if (spinDecayTauS < g.dtS)
+      throw new RangeError('Spin decay is faster than the integration step');
+  }
   const withholdReasons: string[] = [];
   if (observation.apexM === null) {
     withholdReasons.push(
@@ -144,11 +200,8 @@ export function runInverseStudy(
   const unconditional: number[] = [];
   const retained: RetainedCandidate[] = [];
   let gridSize = 0;
-  for (
-    let spin = g.spinMinRpm;
-    spin <= g.spinMaxRpm + 1e-9;
-    spin += g.spinStepRpm
-  ) {
+  for (let i = 0; i < spins; i++) {
+    const spin = g.spinMinRpm + i * g.spinStepRpm;
     for (const cd of g.cds)
       for (const clSlope of g.clSlopes)
         for (const tau of g.spinDecayTauS) {
@@ -175,7 +228,8 @@ export function runInverseStudy(
           );
           const correctionM = simRef.carryM - simActual.carryM;
           unconditional.push(correctionM);
-          const carryOk = Math.abs(simActual.carryM - observation.carryM) <= g.tolCarryM;
+          const carryOk =
+            Math.abs(simActual.carryM - observation.carryM) <= g.tolCarryM;
           const apexOk =
             tolApex === null ||
             observation.apexM === null ||
@@ -202,7 +256,9 @@ export function runInverseStudy(
     gridSize,
     unconditional: stats(unconditional),
     retained,
-    correction: retained.length ? stats(retained.map((r) => r.correctionM)) : null,
+    correction: retained.length
+      ? stats(retained.map((r) => r.correctionM))
+      : null,
     withholdReasons,
   };
 }

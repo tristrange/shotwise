@@ -324,6 +324,7 @@ test('club profiles show the filtered ring and keep canonical rating in the brea
 test('filter changes update the view in place: no viewport jump, no drift, expanded cards stay open', async ({
   page,
   account,
+  isMobile,
 }) => {
   await seedBag(account);
   await login(page, account);
@@ -343,11 +344,14 @@ test('filter changes update the view in place: no viewport jump, no drift, expan
     });
 
   // Scroll so the shared filter controls sit near the top of the viewport.
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    // Overview fonts can load after sign-in. Finish layout before establishing
+    // the baseline, and avoid the root's smooth scrolling during test setup.
+    await document.fonts.ready;
     document
       .querySelector('.main-content .card-controls')
       ?.scrollIntoView({ block: 'start', behavior: 'instant' });
-    window.scrollBy(0, -70);
+    window.scrollBy({ top: -70, behavior: 'instant' });
   });
   await page.waitForTimeout(200);
   const initial = await position();
@@ -356,20 +360,25 @@ test('filter changes update the view in place: no viewport jump, no drift, expan
   // (a shorter document clamps at its end — that is not a jump).
   expect(initial.maxScroll).toBeGreaterThan(initial.y + 200);
 
+  const press = async (label: string) => {
+    const button = page.getByRole('button', { name: label, exact: true });
+    if (isMobile) await button.tap();
+    else await button.click();
+  };
   const steps: [string, () => Promise<void>][] = [
-    ['Typical', () => page.getByRole('button', { name: 'Typical', exact: true }).click()],
-    ['Strong-strike', () => page.getByRole('button', { name: 'Strong-strike', exact: true }).click()],
-    ['All', () => page.getByRole('button', { name: 'All', exact: true }).click()],
+    ['Typical', () => press('Typical')],
+    ['Strong-strike', () => press('Strong-strike')],
+    ['All', () => press('All')],
     [
       'mishits on',
-      () => page.getByRole('button', { name: 'Hide likely mishits', exact: true }).click(),
+      () => press('Hide likely mishits'),
     ],
     [
       'mishits off',
-      () => page.getByRole('button', { name: 'Hide likely mishits', exact: true }).click(),
+      () => press('Hide likely mishits'),
     ],
-    ['All-time', () => page.getByRole('button', { name: 'All-time', exact: true }).click()],
-    ['Recent', () => page.getByRole('button', { name: 'Recent', exact: true }).click()],
+    ['All-time', () => press('All-time')],
+    ['Recent', () => press('Recent')],
     ['basis', () => page.getByTitle('Change measurement basis').click()],
   ];
   for (const [label, action] of steps) {
@@ -388,13 +397,13 @@ test('filter changes update the view in place: no viewport jump, no drift, expan
 
   // Repeated filter changes must not accumulate scroll drift: cycling back to
   // the initial filter state returns the controls to their initial position.
-  await page.getByRole('button', { name: 'Typical', exact: true }).click();
+  await press('Typical');
   await page.waitForTimeout(250);
-  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await press('All');
   await page.waitForTimeout(250);
-  await page.getByRole('button', { name: 'Typical', exact: true }).click();
+  await press('Typical');
   await page.waitForTimeout(250);
-  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await press('All');
   await page.waitForTimeout(250);
   const settled = await position();
   expect(Math.abs((settled.controlsTop ?? 0) - (initial.controlsTop ?? 0))).toBeLessThanOrEqual(1);
@@ -404,10 +413,10 @@ test('filter changes update the view in place: no viewport jump, no drift, expan
   const header = card.getByRole('button', { name: /7i/ }).first();
   await header.click();
   await expect(header).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('button', { name: 'Typical', exact: true }).click();
+  await press('Typical');
   await page.waitForTimeout(250);
   await expect(header).toHaveAttribute('aria-expanded', 'true');
-  await page.getByRole('button', { name: 'All', exact: true }).click();
+  await press('All');
   await page.waitForTimeout(250);
   await expect(header).toHaveAttribute('aria-expanded', 'true');
 });
