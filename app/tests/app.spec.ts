@@ -5407,7 +5407,7 @@ test('normalization lab isolates manual assumptions and invalidates worker resul
   await page.goto('/#normalization-lab');
   const shot = page.getByRole('combobox', { name: 'Shot', exact: true });
   await expect(shot.locator('option')).toHaveCount(3);
-  await shot.selectOption({ index: 1 });
+  await shot.selectOption({ label: localToday() + ' · 7i · Row 1' });
   const apex = page.getByLabel('Use apex constraint');
   await expect(apex).not.toBeChecked();
   const run = page.getByRole('button', {
@@ -5419,7 +5419,7 @@ test('normalization lab isolates manual assumptions and invalidates worker resul
   await page.getByLabel('Temperature (°C)').fill('20');
   await run.click();
   await expect(page.getByRole('alert')).toBeVisible();
-  await shot.selectOption({ index: 2 });
+  await shot.selectOption({ label: localToday() + ' · 7i · Row 2' });
   await expect(apex).toBeChecked();
   await expect(page.getByLabel('Temperature (°C)')).toHaveValue('');
   await expect(page.getByLabel('Wind speed (m/s)')).toHaveValue('');
