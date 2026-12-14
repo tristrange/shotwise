@@ -429,11 +429,11 @@ export type BenchmarkReferenceRecord = {
   basis: ReferenceBasis;
   /** Handicap/skill population label, e.g. "male 10–14.9 handicap". */
   population: string;
-  venue: BenchmarkVenue;
+  venue: BenchmarkVenue | 'unknown';
   ballBasis: 'range-ball' | 'premium-ball' | 'unknown';
   /** 'actual' or 'normalized:<convention>'; normalized records never compare
    *  with actual-condition measurements. */
-  normalization: 'actual' | `normalized:${string}` | 'unknown';
+  normalization: 'actual' | 'inrange-export' | `normalized:${string}` | 'unknown';
   sampleSize?: string;
   retrievedAt: string;
 };
@@ -467,11 +467,19 @@ export function canonicalUnitForMetric(
 }
 
 /** What a measured summary looks like, for compatibility checks. */
+// Numerical comparisons preserve numbered hybrids. Link directories may group them.
+export function numericClubKey(club:string){
+  const key=club.trim().toLowerCase()
+  return /^\d+h$/.test(key) ? key : normalizeBenchmarkClub(key)
+}
+
 export type MeasurementSummary = {
   metric: BenchmarkMetricKind;
   statistic: BenchmarkStatistic;
   basis: Basis;
   venue: 'range' | 'course';
+  normalization?: 'actual'|'inrange-export';
+  equipment?: string;
   club?: string;
   loftDeg?: number;
 };
@@ -502,6 +510,11 @@ export function referenceRecordCompatibility(
   measurement: MeasurementSummary,
 ): CompatibilityVerdict {
   const reasons: string[] = [];
+  if(!record.licenseEvidence?.trim() || record.source==='link-only') reasons.push('missing numerical use permission')
+  if(!record.population.trim() || /^(unknown|unspecified|n\/a)$/i.test(record.population.trim())) reasons.push('unknown population')
+  if(!Number.isFinite(record.value))reasons.push('non-finite reference')
+  if(!record.club || !measurement.club || isUnknownClub(record.club.trim()) || isUnknownClub(measurement.club.trim())) reasons.push('missing club identity')
+  if(record.loftDeg!==undefined && (!Number.isFinite(record.loftDeg)|| !Number.isFinite(measurement.loftDeg)))reasons.push('loft mismatch: verified equipment loft required')
   if (record.metric !== measurement.metric)
     reasons.push(
       `metric mismatch: reference is ${record.metric}, measurement is ${measurement.metric}`,
@@ -514,7 +527,7 @@ export function referenceRecordCompatibility(
     reasons.push('reference statistic is undefined ("other") — never compared');
   // The measurement basis must be compatible — flat and unadjusted variants
   // are never mixed (same contract as personal references, referenceBasisCompatible).
-  if (!referenceBasisCompatible(record.basis, measurement.basis))
+  if (record.basis !== measurement.basis)
     reasons.push(
       `measurement-basis mismatch: reference is ${record.basis}, measurement is ${measurement.basis} — flat/unadjusted and ball families are never mixed`,
     );
@@ -538,12 +551,12 @@ export function referenceRecordCompatibility(
     reasons.push(
       `venue mismatch: reference is ${record.venue}, measurement is ${measurement.venue} — an on-course total never compares with range carry`,
     );
-  if (record.normalization !== 'actual')
+  if (record.normalization !== (measurement.normalization ?? 'actual'))
     reasons.push(
-      `normalization mismatch: reference is ${record.normalization}, measurements are actual-condition`,
+      `normalization mismatch: reference is ${record.normalization}, measurement is ${measurement.normalization ?? "actual"}`,
     );
   if (record.club !== undefined && measurement.club !== undefined) {
-    if (normalizeBenchmarkClub(record.club) !== normalizeBenchmarkClub(measurement.club))
+    if (numericClubKey(record.club) !== numericClubKey(measurement.club))
       reasons.push(`club mismatch: reference ${record.club}, measurement ${measurement.club}`);
     if (
       record.loftDeg !== undefined &&
@@ -564,7 +577,7 @@ export function compareWithExternalRecord(
   measurement: MeasurementSummary,
 ): { compatible: boolean; reasons: string[]; delta: number | null; pct: number | null } {
   const verdict = referenceRecordCompatibility(record, measurement);
-  if (!verdict.compatible || measured === null)
+  if (!verdict.compatible || measured === null || !Number.isFinite(measured))
     return { ...verdict, delta: null, pct: null };
   return {
     ...verdict,
@@ -580,10 +593,10 @@ export function benchmarkCoverageForClub(
   records: readonly BenchmarkReferenceRecord[] = BENCHMARK_REFERENCE_RECORDS,
 ): BenchmarkMetricKind[] {
   if (isUnknownClub(club)) return [];
-  const key = normalizeBenchmarkClub(club);
+  const key = numericClubKey(club);
   const kinds = new Set<BenchmarkMetricKind>();
   for (const record of records)
-    if (record.club === undefined || record.club === key) kinds.add(record.metric);
+    if (record.club && numericClubKey(record.club) === key) kinds.add(record.metric);
   return [...kinds].sort();
 }
 
@@ -593,9 +606,9 @@ export function benchmarkRecordsForClub(
   records: readonly BenchmarkReferenceRecord[] = BENCHMARK_REFERENCE_RECORDS,
 ): BenchmarkReferenceRecord[] {
   if (isUnknownClub(club)) return [];
-  const key = normalizeBenchmarkClub(club);
+  const key = numericClubKey(club);
   return records.filter(
-    (r) => (r.club === undefined || r.club === key) && r.source !== 'link-only',
+    (r) => r.club && numericClubKey(r.club) === key && r.source !== 'link-only',
   );
 }
 
@@ -627,7 +640,7 @@ export const localReferenceRecordSchema = z
     value: z.number().positive().max(500),
     unit: z.enum(['m', 'ms', 'deg']),
     basis: referenceBasisSchema,
-    venue: z.enum(['range', 'course', 'mixed']).default('range'),
+    venue: z.enum(['range', 'course', 'mixed','unknown']).default('unknown'),
     source: z.enum(['user-entered', 'local-import']),
     sourceNote: z.string().max(300).optional(),
     recordedAt: dateSchema,
@@ -683,15 +696,15 @@ export function localRecordAsReference(
     recordVersion: 1,
     sourceId,
     source: 'private-user',
-    licenseEvidence: 'Owner-permitted private reference; not redistributed',
-    club: normalizeBenchmarkClub(record.club),
+    licenseEvidence: undefined,
+    club: numericClubKey(record.club),
     metric: metricMap[record.metric] ?? record.metric,
     statistic: record.statistic,
     value: record.value,
     unit: unitMap[record.unit] ?? 'm',
     // The exact basis (incl. flat vs unadjusted) is preserved, not collapsed.
     basis: record.basis,
-    population: 'private user reference',
+    population: 'unknown',
     venue: record.venue,
     ballBasis:
       record.basis === 'range' || record.basis === 'range-flat'
@@ -699,7 +712,7 @@ export function localRecordAsReference(
         : record.basis === 'premium' || record.basis === 'premium-flat'
           ? 'premium-ball'
           : 'unknown',
-    normalization: 'actual',
+    normalization: 'unknown',
     retrievedAt: record.recordedAt,
   };
 }
