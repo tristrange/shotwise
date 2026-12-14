@@ -82,7 +82,15 @@ export const CALM_WIND: WindVector = {
   upMs: 0,
 };
 
+/** Optional W4 synthetic perturbations evaluated at each RK stage. */
+export type FlightVariation = {
+  windAt?: (heightM:number, timeS:number, wind:WindVector)=>WindVector;
+  dragAt?: (speedMs:number, cd:number)=>number;
+  axisTiltDeg?: number;
+};
+
 export type FlightEnvironment = {
+  variation?: FlightVariation;
   /** Air density, kg/m³. Must be finite and in (0, 2.5] (plausible atmosphere ≈ 0.9–1.6). */
   densityKgM3: number;
   wind?: WindVector;
@@ -197,7 +205,9 @@ function derivatives(
   densityKgM3: number,
   wind: WindVector,
   model: BallModel,
+  variation?: FlightVariation,
 ): Omit<State, 't' | 'omega'> & { omegaDot: number } {
+  if (variation?.windAt) wind = variation.windAt(s.z, s.t, wind);
   const vax = s.vx - wind.downrangeMs;
   const vay = s.vy - wind.crossMs;
   const vaz = s.vz - wind.upMs;
@@ -205,13 +215,14 @@ function derivatives(
   const area = Math.PI * model.radiusM ** 2;
   const q = 0.5 * densityKgM3 * area * vAir; // ½ρA|v|
   const spinFactor = (model.radiusM * s.omega) / Math.max(vAir, 1e-6);
-  const cd = model.cd;
+  const cd = variation?.dragAt?.(vAir, model.cd) ?? model.cd;
   const cl = Math.min(model.clSlope * spinFactor, model.clMax);
   // Drag: −q·cd·v_air. Lift direction n = (ω × v_air)/|ω × v_air|; for pure
   // backspin the axis points to the left of the shot (−y).
   const wx = 0;
-  const wy = -s.omega;
-  const wz = 0;
+  const tilt = ((variation?.axisTiltDeg ?? 0) * Math.PI) / 180;
+  const wy = -s.omega * Math.cos(tilt);
+  const wz = s.omega * Math.sin(tilt);
   const cx = wy * vaz - wz * vay;
   const cy = wz * vax - wx * vaz;
   const cz = wx * vay - wy * vax;
@@ -281,10 +292,10 @@ function integrate(
   for (;;) {
     if (++steps > maxSteps || s.t > MAX_FLIGHT_TIME_S)
       throw new Error(`Flight did not land within ${MAX_FLIGHT_TIME_S} s (dt=${dtS})`);
-    const k1 = derivatives(s, densityKgM3, wind, model);
-    const k2 = derivatives(addState(s, k1, dtS / 2), densityKgM3, wind, model);
-    const k3 = derivatives(addState(s, k2, dtS / 2), densityKgM3, wind, model);
-    const k4 = derivatives(addState(s, k3, dtS), densityKgM3, wind, model);
+    const k1 = derivatives(s, densityKgM3, wind, model, env.variation);
+    const k2 = derivatives(addState(s, k1, dtS / 2), densityKgM3, wind, model, env.variation);
+    const k3 = derivatives(addState(s, k2, dtS / 2), densityKgM3, wind, model, env.variation);
+    const k4 = derivatives(addState(s, k3, dtS), densityKgM3, wind, model, env.variation);
     const next = addState(
       addState(addState(addState(s, k1, dtS / 6), k2, dtS / 3), k3, dtS / 3),
       k4,
