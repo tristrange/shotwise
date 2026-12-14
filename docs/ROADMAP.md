@@ -1673,3 +1673,7 @@ benchmarks stay link-only/private, imported strokes gained stays descriptive.
   contract; the large `verify:import-restore` run needs a disposable local stack).
 - A2.5 real-data readiness audit and B3.0 aggregate audit against private exports
   (read-only).
+
+## Practice Intelligence — first carry objective
+
+[ADR 0011](adr/0011-practice-carry-objectives.md) implements the Home carry-spread slice and two-date follow-up. This supersedes the proposed three-action Home and weather-weighted ranking. Finishing position, strategic priority, persistent recommendation history and benchmark overlays for carry IQR remain deferred.
