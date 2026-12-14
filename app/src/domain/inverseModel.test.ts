@@ -103,3 +103,30 @@ describe('runInverseStudy', () => {
     expect(result.retained.length).toBeGreaterThan(1);
   });
 });
+
+it('rejects invalid grids, incomplete wind and excessive integration work before searching', () => {
+  const obs = observationFor(2500);
+  const actual = { densityKgM3: REF, wind: HEADWIND };
+  for (const grid of [
+    { spinStepRpm: 0 },
+    { spinStepRpm: -1 },
+    { spinStepRpm: 1e-14 },
+    { spinMaxRpm: Infinity },
+    { spinMinRpm: 9999 },
+    { cds: [] },
+    { clSlopes: [NaN] },
+    { tolCarryM: -1 },
+    { tolApexM: Infinity },
+    { spinDecayTauS: [0.0001] },
+    { dtS: 0.0001 },
+    { spinStepRpm: 1 },
+  ]) {
+    expect(() => runInverseStudy(obs, actual, grid)).toThrow(RangeError);
+  }
+  expect(() => runInverseStudy({ ...obs, carryM: NaN }, actual)).toThrow(
+    RangeError,
+  );
+  expect(() =>
+    runInverseStudy(obs, { ...actual, wind: { ...HEADWIND, crossMs: NaN } }),
+  ).toThrow(RangeError);
+});

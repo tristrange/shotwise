@@ -1,12 +1,9 @@
-import { useMemo, useState } from 'react';
-import type { Dataset, Shot } from '../domain/model';
+import { useEffect, useRef, useState } from 'react';
+import type { Dataset } from '../domain/model';
+import { currentSnapshotForSession } from '../data/weatherService';
+import { CALM_WIND, simulateTrajectory } from '../domain/ballFlight';
 import {
-  CALM_WIND,
-  simulateTrajectory,
-  type WindVector,
-} from '../domain/ballFlight';
-import {
-  runInverseStudy,
+  candidateModel,
   retainedSpinRange,
   type InverseStudyResult,
 } from '../domain/inverseModel';
@@ -16,226 +13,243 @@ import {
   windComponents,
 } from '../domain/environment';
 import { findVenue } from '../domain/venues';
+import { Badge, Button } from './ds';
 
-/** Latest snapshot for a session (dev-only lab; staleness filtering lives in A1). */
-function sessionSnapshot(data: Dataset, sessionId: string) {
-  return data.sessionWeather.find((w) => w.sessionId === sessionId) ?? null;
-}
-import { Badge, Button, HelpPopover } from './ds';
-
-/**
- * A2.4 — development-only normalization laboratory (roadmap §15 W3/A2).
- * Rendered only when `import.meta.env.DEV` and the hash is `#normalization-lab`
- * (see App.tsx) — never shipped in production builds.
- *
- * Shows, for one synthetic or imported shot: measured carry, simulated
- * actual-condition trajectories, the compatible parameter range, reference-
- * condition trajectories and the estimated model-difference correction range,
- * plus explicit reasons when an estimate is withheld. Sensitivity ranges are
- * NOT statistical confidence intervals; nothing here enters ratings, goals,
- * classifiers or production analytics.
- */
-
-type ShotOption = { shot: Shot; sessionLabel: string };
-
-function premiumShots(data: Dataset): ShotOption[] {
-  const sessionLabel = new Map(
-    data.sessions.map((s) => [
-      s.id,
-      `${s.date}${s.time ? ` ${s.time}` : ''} · ${s.venue || 'no venue'}`,
-    ]),
-  );
-  return data.shots
-    .filter(
-      (shot) =>
-        shot.measurements.speedPremium !== null &&
-        shot.measurements.launchPremium !== null &&
-        shot.measurements.flatCarryPremium !== null,
-    )
-    .map((shot) => ({
-      shot,
-      sessionLabel: sessionLabel.get(shot.sessionId) ?? shot.sessionId,
-    }));
-}
-
-type Traj = { points: { x: number; z: number }[]; label: string; dashed: boolean };
+type Traj = {
+  points: { x: number; z: number }[];
+  label: string;
+  dashed: boolean;
+};
+const synthetic = {
+  speed: 252,
+  angle: 11,
+  direction: 0,
+  carry: 238,
+  apex: 33,
+  temp: 2,
+  pressure: 1035,
+  rh: 90,
+  wind: 8,
+  from: 270,
+  bearing: 270,
+  tolerance: 1,
+};
+type Fields = { [K in keyof typeof synthetic]: number | null };
+const labels: Record<keyof Fields, string> = {
+  speed: 'Ball speed (kph)',
+  angle: 'Launch angle (°)',
+  direction: 'Launch direction (°)',
+  carry: 'Carry (m)',
+  apex: 'Apex (m)',
+  temp: 'Temperature (°C)',
+  pressure: 'Surface pressure (hPa)',
+  rh: 'Humidity (%)',
+  wind: 'Wind speed (m/s)',
+  from: 'Wind from (°)',
+  bearing: 'Shot bearing (°)',
+  tolerance: 'Carry tolerance (m)',
+};
 
 export function NormalizationLab({ data }: { data: Dataset }) {
-  const shots = useMemo(() => premiumShots(data), [data]);
-  const [shotId, setShotId] = useState('');
-  const [manual, setManual] = useState({
-    speedKph: 252,
-    launchDeg: 11,
-    directionDeg: 0,
-    carryM: 238,
-    apexM: 33 as number | null,
-  });
-  // Atmosphere fields are nullable: a null means "not observed / not entered",
-  // never silently replaced by the previous session's value.
-  const [atmo, setAtmo] = useState<{
-    tempC: number | null;
-    pressureHpa: number | null;
-    rhPct: number | null;
-    windSpeedMs: number | null;
-    windFromDeg: number | null;
-    bearingDeg: number;
-  }>({
-    tempC: 2,
-    pressureHpa: 1035,
-    rhPct: 90,
-    windSpeedMs: 8,
-    windFromDeg: 270,
-    bearingDeg: 270,
-  });
-  const [sessionId, setSessionId] = useState('');
-  /** Snapshot fields that were missing when loading session weather. */
-  const [missingWeather, setMissingWeather] = useState<string[]>([]);
-  const [useApex, setUseApex] = useState(true);
-  const [tolCarry, setTolCarry] = useState(1.0);
+  const [id, select] = useState('');
+  const sessions = new Map(
+    data.sessions.filter((s) => !s.archived).map((s) => [s.id, s]),
+  );
+  const shots = data.shots.filter(
+    (s) => sessions.has(s.sessionId) && s.review.exclusion.kind === 'included',
+  );
+  const shot = shots.find((s) => s.id === id);
+  const session = shot && sessions.get(shot.sessionId);
+  const w = session && currentSnapshotForSession(data, session);
+  const m = shot?.measurements;
+  const fields: Fields = m
+    ? {
+        speed: m.speedPremium,
+        angle: m.launchPremium,
+        direction: m.launchDirection,
+        carry: m.flatCarryPremium,
+        apex: m.apexPremium,
+        temp: w?.temperatureC ?? null,
+        pressure: w?.surfacePressureHpa ?? null,
+        rh: w?.relativeHumidityPct ?? null,
+        wind: w?.windSpeedMs ?? null,
+        from: w?.windFromDeg ?? null,
+        bearing: findVenue(session?.venueId)?.defaultBearingDeg ?? null,
+        tolerance: 1,
+      }
+    : synthetic;
+  return (
+    <section
+      className="ds-card normalization-lab"
+      aria-label="Normalization lab"
+    >
+      <h2>Normalization lab (development-only)</h2>
+      <p>Experimental sensitivity only. Raw measurements stay unchanged.</p>
+      <label>
+        Shot
+        <select value={id} onChange={(e) => select(e.target.value)}>
+          <option value="">Synthetic / manual</option>
+          {shots.map((s) => (
+            <option key={s.id} value={s.id}>
+              {sessions.get(s.sessionId)?.date} · {s.recordedClub} · Row{' '}
+              {s.rowIndex}
+            </option>
+          ))}
+        </select>
+      </label>
+      {id && (
+        <p>
+          Premium flat · inspection only. Atmospheric conversion and radial
+          versus downrange distance are unresolved.{' '}
+          {w ? 'Current weather estimate.' : 'No current weather estimate.'}{' '}
+          Bearing is a venue assumption.
+        </p>
+      )}
+      <Scenario
+        key={JSON.stringify([id, fields, session?.revision, w?.requestKey])}
+        initial={fields}
+        imported={!!id}
+      />
+    </section>
+  );
+}
+
+function Scenario({
+  initial,
+  imported,
+}: {
+  initial: Fields;
+  imported: boolean;
+}) {
+  const [manual, setManual] = useState(!imported);
+  const [fields, setFields] = useState(initial);
+  const [useApex, setUseApex] = useState(initial.apex !== null);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<InverseStudyResult | null>(null);
   const [trajectories, setTrajectories] = useState<Traj[]>([]);
-  const [runError, setRunError] = useState('');
-  const [assumptions, setAssumptions] = useState<string[]>([]);
-
-  const selected = shots.find((s) => s.shot.id === shotId);
-
-  function loadSessionWeather() {
-    const session = data.sessions.find((s) => s.id === sessionId);
-    if (!session) return;
-    const snapshot = sessionSnapshot(data, session.id);
-    const venue = findVenue(session.venueId);
-    if (!snapshot) return;
-    const missing: string[] = [];
-    const field = (
-      value: number | null,
-      label: string,
-    ): number | null => {
-      if (value === null) {
-        missing.push(label);
-        return null;
-      }
-      return value;
-    };
-    setAtmo({
-      tempC: field(snapshot.temperatureC, 'temperature'),
-      pressureHpa: field(snapshot.surfacePressureHpa, 'surface pressure'),
-      rhPct: field(snapshot.relativeHumidityPct, 'humidity'),
-      windSpeedMs: field(snapshot.windSpeedMs, 'wind speed'),
-      windFromDeg: field(snapshot.windFromDeg, 'wind direction'),
-      bearingDeg: venue?.defaultBearingDeg ?? atmo.bearingDeg,
-    });
-    setMissingWeather(missing);
+  const [error, setError] = useState('');
+  const active = useRef<Worker | null>(null);
+  useEffect(() => () => active.current?.terminate(), []);
+  function invalidate() {
+    active.current?.terminate();
+    active.current = null;
+    setRunning(false);
+    setResult(null);
+    setTrajectories([]);
+    setError('');
   }
-
   function run() {
-    setRunError('');
-    setAssumptions([]);
-    // Missing atmosphere fields are never silently filled from a previous
-    // session: density needs temperature + pressure (manual completion
-    // required); unknown wind/humidity become explicit disclosed assumptions.
-    if (atmo.tempC === null || atmo.pressureHpa === null) {
-      setRunError(
-        'Temperature and surface pressure are required to compute air density — enter them manually (the session snapshot does not have them).',
+    invalidate();
+    const {
+      speed,
+      angle,
+      direction,
+      carry,
+      apex,
+      temp,
+      pressure,
+      rh,
+      wind,
+      from,
+      bearing,
+      tolerance,
+    } = fields;
+    const c = windComponents({
+      windSpeedMs: wind,
+      windFromDeg: from,
+      shotBearingDeg: bearing,
+    });
+    if (
+      !manual ||
+      !c ||
+      speed === null ||
+      angle === null ||
+      direction === null ||
+      carry === null ||
+      temp === null ||
+      pressure === null ||
+      tolerance === null ||
+      wind === null ||
+      wind < 0 ||
+      temp <= -273.15 ||
+      pressure <= 0 ||
+      (rh !== null && (rh < 0 || rh > 100)) ||
+      (useApex && apex === null)
+    ) {
+      setError(
+        'Enter launch, carry, atmosphere, wind and bearing. Supply apex or disable its constraint.',
       );
       return;
     }
-    const assumptions: string[] = [];
-    if (atmo.rhPct === null)
-      assumptions.push('dry-air density estimate (humidity not recorded)');
+    const obs = {
+      speedMs: speed / 3.6,
+      launchAngleDeg: angle,
+      launchDirectionDeg: direction,
+      carryM: carry,
+      apexM: useApex ? apex : null,
+    };
+    const actual = {
+      densityKgM3: airDensity({
+        tempC: temp,
+        surfacePressureHpa: pressure,
+        relativeHumidityPct: rh,
+      }).densityKgM3,
+      wind: {
+        downrangeMs: -c.headwindMs,
+        crossMs: c.crosswindRightMs,
+        upMs: 0,
+      },
+    };
+    const worker = new Worker(new URL('./inverse.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    active.current = worker;
     setRunning(true);
-    try {
-      void selected;
-      // A missing apex stays missing: the apex constraint is disabled until an
-      // observed or explicitly entered apex is available.
-      const apexObserved = useApex && manual.apexM !== null;
-      const obs = {
-        speedMs: manual.speedKph / 3.6,
-        launchAngleDeg: manual.launchDeg,
-        launchDirectionDeg: manual.directionDeg,
-        carryM: manual.carryM,
-        apexM: apexObserved ? manual.apexM : null,
-      };
-      const density = airDensity({
-        tempC: atmo.tempC,
-        surfacePressureHpa: atmo.pressureHpa,
-        relativeHumidityPct: atmo.rhPct,
-      }).densityKgM3;
-      let wind: WindVector = CALM_WIND;
-      if (atmo.windSpeedMs !== null && atmo.windFromDeg !== null) {
-        const c = windComponents({
-          windSpeedMs: atmo.windSpeedMs,
-          windFromDeg: atmo.windFromDeg,
-          shotBearingDeg: atmo.bearingDeg,
-        });
-        if (c)
-          wind = {
-            downrangeMs: -c.headwindMs,
-            crossMs: c.crosswindRightMs,
-            upMs: 0,
-          };
-      } else {
-        assumptions.push('calm wind assumed (wind not recorded in the snapshot)');
-        wind = CALM_WIND;
+    worker.onerror = () => {
+      if (active.current === worker) {
+        invalidate();
+        setError('Search failed.');
       }
-      setAssumptions(assumptions);
-      const res = runInverseStudy(
-        obs,
-        { densityKgM3: density, wind },
-        { tolCarryM: tolCarry, tolApexM: apexObserved ? 1.5 : null },
-      );
+    };
+    worker.onmessage = ({
+      data,
+    }: {
+      data: { result?: InverseStudyResult; error?: string };
+    }) => {
+      if (active.current !== worker) return;
+      invalidate();
+      const res = data.result;
+      if (!res) {
+        setError(data.error ?? 'Search failed.');
+        return;
+      }
       setResult(res);
-      // Trajectories for the min / median / max correction retained candidates:
-      // each under actual conditions (solid) and reference conditions (dashed).
-      const refDensity = referenceAirDensityKgM3();
-      const sorted = [...res.retained].sort((a, b) => a.correctionM - b.correctionM);
-      const picks = [
+      const sorted = [...res.retained].sort(
+        (a, b) => a.correctionM - b.correctionM,
+      );
+      const picks = new Set([
         sorted[0],
         sorted[Math.floor(sorted.length / 2)],
-        sorted[sorted.length - 1],
-      ].filter((x, i, arr) => x !== undefined && arr.indexOf(x) === i);
-      const trajs: Traj[] = [];
-      for (const [i, pick] of picks.entries()) {
+        sorted.at(-1),
+      ]);
+      const paths: Traj[] = [];
+      for (const pick of picks) {
         if (!pick) continue;
-        const label = ['lowest', 'median', 'highest'][i] ?? `candidate ${i + 1}`;
-        const model = {
-          massKg: 0.04593,
-          radiusM: 0.02135,
-          cd: pick.params.cd,
-          clSlope: pick.params.clSlope,
-          clMax: 0.4,
-          spinDecayTauS: pick.params.spinDecayTauS,
-        };
-        const launch = { ...obs, spinRpm: pick.params.spinRpm };
-        const actualPts = simulateTrajectory(launch, {
-          densityKgM3: density,
-          wind,
-          model,
-          dtS: 0.004,
-        });
-        const refPts = simulateTrajectory(launch, {
-          densityKgM3: refDensity,
-          wind: CALM_WIND,
-          model,
-          dtS: 0.004,
-        });
-        trajs.push({
-          points: actualPts.map((p) => ({ x: p.x, z: p.z })),
-          label: `${label} correction — actual`,
-          dashed: false,
-        });
-        trajs.push({
-          points: refPts.map((p) => ({ x: p.x, z: p.z })),
-          label: `${label} correction — reference`,
-          dashed: true,
-        });
+        for (const dashed of [false, true]) {
+          const atmosphere = dashed
+            ? { densityKgM3: referenceAirDensityKgM3(), wind: CALM_WIND }
+            : actual;
+          const points = simulateTrajectory(
+            { ...obs, spinRpm: pick.params.spinRpm },
+            { ...atmosphere, model: candidateModel(pick.params), dtS: 0.004 },
+          );
+          paths.push({ points, dashed, label: String(pick.correctionM) });
+        }
       }
-      setTrajectories(trajs);
-    } finally {
-      setRunning(false);
-    }
+      setTrajectories(paths);
+    };
+    worker.postMessage([obs, actual, { tolCarryM: tolerance }]);
   }
-
   const spinRange = result ? retainedSpinRange(result) : null;
   const maxX = Math.max(
     result?.observation.carryM ?? 0,
@@ -249,211 +263,73 @@ export function NormalizationLab({ data }: { data: Dataset }) {
   );
 
   return (
-    <section className="ds-card normalization-lab" aria-label="Normalization lab">
-      <h2>
-        Normalization lab (development-only)
-        <HelpPopover label="What this lab is">
-          Experimental constrained inverse-modelling playground (A2.4). It
-          grid-searches plausible (spin, C_D, C_L, spin-decay) models,
-          retains those reproducing the observed carry and apex, and shows
-          the resulting model-difference correction range. Ranges are
-          sensitivity ranges, NOT confidence intervals. Nothing here is
-          used in ratings, goals, classifiers or analytics.
-        </HelpPopover>
-      </h2>
-      <p className="notice">
-        Development-only (not in production builds). Weather is supplemental
-        evidence; raw measurements are never adjusted. Premium-ball basis only —
-        range-ball shots are not modelled here.
-      </p>
-
-      <div className="form-grid">
-        <label>
-          Shot
-          <select
-            value={shotId}
-            onChange={(e) => {
-              setShotId(e.target.value);
-              const s = shots.find((x) => x.shot.id === e.target.value);
-              if (s) {
-                const apex = s.shot.measurements.apexPremium;
-                setManual({
-                  speedKph: s.shot.measurements.speedPremium!,
-                  launchDeg: s.shot.measurements.launchPremium!,
-                  directionDeg: s.shot.measurements.launchDirection ?? 0,
-                  carryM: s.shot.measurements.flatCarryPremium!,
-                  // Preserve a missing apex as missing — do not replace it with 0.
-                  apexM: apex,
+    <div>
+      {manual ? (
+        <p>
+          Manual scenario · assumed unconverted premium ball, longitudinal carry
+          to a level plane. All inputs are assumptions.{' '}
+          {fields.rh === null ? 'Dry air assumed.' : ''}
+        </p>
+      ) : (
+        <Button
+          onClick={() => {
+            setFields({ ...fields, carry: null });
+            setManual(true);
+          }}
+        >
+          Copy into a manual scenario (enter a separate carry)
+        </Button>
+      )}
+      <fieldset disabled={!manual} className="form-grid">
+        {(Object.keys(labels) as (keyof Fields)[]).map((k) => (
+          <label key={k}>
+            {labels[k]}
+            <input
+              type="number"
+              step="any"
+              value={fields[k] ?? ''}
+              onChange={(e) => {
+                invalidate();
+                setFields({
+                  ...fields,
+                  [k]: e.target.value === '' ? null : e.target.valueAsNumber,
                 });
-                if (apex === null) setUseApex(false);
-                setSessionId(s.shot.sessionId);
-              }
-            }}
-          >
-            <option value="">synthetic / manual</option>
-            {shots.map((s) => (
-              <option key={s.shot.id} value={s.shot.id}>
-                {s.sessionLabel} · {s.shot.recordedClub} · carry{' '}
-                {s.shot.measurements.flatCarryPremium} m
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Session weather
-          <select
-            value={sessionId}
-            onChange={(e) => {
-              setSessionId(e.target.value);
-            }}
-          >
-            <option value="">manual atmosphere</option>
-            {data.sessions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.date} {s.time ?? ''} ·{' '}
-                {sessionSnapshot(data, s.id) ? 'has weather' : 'no weather'}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button className="secondary" onClick={loadSessionWeather} disabled={!sessionId}>
-          Load session weather into atmosphere
-        </button>
-      </div>
-
-      <div className="form-grid">
-        <label>
-          Ball speed (kph)
-          <input
-            type="number"
-            value={manual.speedKph}
-            onChange={(e) => setManual({ ...manual, speedKph: Number(e.target.value) })}
-          />
-        </label>
-        <label>
-          Launch angle (°)
-          <input
-            type="number"
-            step="0.1"
-            value={manual.launchDeg}
-            onChange={(e) => setManual({ ...manual, launchDeg: Number(e.target.value) })}
-          />
-        </label>
-        <label>
-          Launch direction (°)
-          <input
-            type="number"
-            step="0.1"
-            value={manual.directionDeg}
-            onChange={(e) => setManual({ ...manual, directionDeg: Number(e.target.value) })}
-          />
-        </label>
-        <label>
-          Measured carry (m)
-          <input
-            type="number"
-            step="0.1"
-            value={manual.carryM}
-            onChange={(e) => setManual({ ...manual, carryM: Number(e.target.value) })}
-          />
-        </label>
-        <label>
-          Apex (m) — empty = not observed
-          <input
-            type="number"
-            step="0.1"
-            value={manual.apexM ?? ''}
-            disabled={!useApex}
-            onChange={(e) =>
-              setManual({
-                ...manual,
-                apexM: e.target.value === '' ? null : Number(e.target.value),
-              })
-            }
-          />
-        </label>
+              }}
+            />
+          </label>
+        ))}
         <label>
           Use apex constraint
           <input
             type="checkbox"
             checked={useApex}
-            onChange={(e) => setUseApex(e.target.checked)}
+            onChange={(e) => {
+              invalidate();
+              setUseApex(e.target.checked);
+            }}
           />
-        </label>
-        <label>
-          Carry tolerance (m)
-          <input
-            type="number"
-            step="0.1"
-            value={tolCarry}
-            onChange={(e) => setTolCarry(Number(e.target.value))}
-          />
-        </label>
-      </div>
-
-      <fieldset className="form-grid">
-        <legend>Actual atmosphere — empty field = not observed</legend>
-        <label>
-          Temp (°C)
-          <input type="number" step="0.1" value={atmo.tempC ?? ''} onChange={(e) => setAtmo({ ...atmo, tempC: e.target.value === '' ? null : Number(e.target.value) })} />
-        </label>
-        <label>
-          Surface pressure (hPa)
-          <input type="number" step="0.1" value={atmo.pressureHpa ?? ''} onChange={(e) => setAtmo({ ...atmo, pressureHpa: e.target.value === '' ? null : Number(e.target.value) })} />
-        </label>
-        <label>
-          RH (%)
-          <input type="number" step="1" value={atmo.rhPct ?? ''} onChange={(e) => setAtmo({ ...atmo, rhPct: e.target.value === '' ? null : Number(e.target.value) })} />
-        </label>
-        <label>
-          Wind (m/s)
-          <input type="number" step="0.1" value={atmo.windSpeedMs ?? ''} onChange={(e) => setAtmo({ ...atmo, windSpeedMs: e.target.value === '' ? null : Number(e.target.value) })} />
-        </label>
-        <label>
-          Wind from (°)
-          <input type="number" step="1" value={atmo.windFromDeg ?? ''} onChange={(e) => setAtmo({ ...atmo, windFromDeg: e.target.value === '' ? null : Number(e.target.value) })} />
-        </label>
-        <label>
-          Shot bearing (°)
-          <input type="number" step="1" value={atmo.bearingDeg} onChange={(e) => setAtmo({ ...atmo, bearingDeg: Number(e.target.value) })} />
         </label>
       </fieldset>
-
-      {missingWeather.length > 0 && (
-        <p className="notice" role="status">
-          Not in this session's weather snapshot (left empty, not carried over
-          from another session): {missingWeather.join(', ')}. Enter them
-          manually or the run will disclose the assumption.
-        </p>
-      )}
-      {assumptions.length > 0 && (
-        <p className="notice" role="status">
-          Assumed, not observed: {assumptions.join('; ')}.
-        </p>
-      )}
-      {runError && (
-        <p className="notice" role="alert">
-          {runError}
-        </p>
-      )}
-
-      <Button onClick={run} disabled={running}>
+      {error && <p role="alert">{error}</p>}
+      <Button onClick={run} disabled={!manual || running}>
         {running ? 'Running grid search…' : 'Run constrained inverse study'}
       </Button>
-
       {result && (
         <div className="normalization-result">
           <h3>Result</h3>
           <dl className="condition-facts">
             <div>
-              <dt>Measured carry</dt>
-              <dd>{result.observation.carryM.toFixed(1)} m (apex {result.observation.apexM?.toFixed(1) ?? '—'} m)</dd>
+              <dt>Scenario carry</dt>
+              <dd>
+                {result.observation.carryM.toFixed(1)} m (apex{' '}
+                {result.observation.apexM?.toFixed(1) ?? '—'} m)
+              </dd>
             </div>
             <div>
               <dt>Candidates</dt>
               <dd>
-                {result.retained.length} of {result.gridSize} grid models reproduce the
-                observation
+                {result.retained.length} of {result.gridSize} grid models
+                reproduce the observation
               </dd>
             </div>
             <div>
@@ -467,8 +343,9 @@ export function NormalizationLab({ data }: { data: Dataset }) {
             <div>
               <dt>Unconditional correction range</dt>
               <dd>
-                {result.unconditional.min.toFixed(1)} … {result.unconditional.max.toFixed(1)} m
-                (sd {result.unconditional.sd.toFixed(1)})
+                {result.unconditional.min.toFixed(1)} …{' '}
+                {result.unconditional.max.toFixed(1)} m (sd{' '}
+                {result.unconditional.sd.toFixed(1)})
               </dd>
             </div>
             <div>
@@ -508,16 +385,27 @@ export function NormalizationLab({ data }: { data: Dataset }) {
                     .join(' ')}
                 />
               ))}
-              <line x1="10" y1="250" x2="590" y2="250" stroke="#888" strokeWidth="1" />
+              <line
+                x1="10"
+                y1="250"
+                x2="590"
+                y2="250"
+                stroke="#888"
+                strokeWidth="1"
+              />
               <text x="10" y="14" className="traj-label">
-                simulated trajectories (x–z) of retained candidates — solid: actual
-                conditions, dashed: reference conditions
+                simulated trajectories (x–z) of retained candidates — solid:
+                actual conditions, dashed: reference conditions
               </text>
             </svg>
           )}
-          {result.retained.length > 0 && <Badge tone="warn" provisional>experimental</Badge>}
+          {result.retained.length > 0 && (
+            <Badge tone="warn" provisional>
+              experimental
+            </Badge>
+          )}
         </div>
       )}
-    </section>
+    </div>
   );
 }

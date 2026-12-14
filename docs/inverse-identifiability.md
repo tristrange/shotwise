@@ -127,3 +127,5 @@ additional constraint.**
 - Range-ball and premium-ball models stay separate; the study models a
   premium ball only. Range-ball shots are the initial research population only
   insofar as the vendor contract confirms what the range-ball fields measure.
+
+See [W4 joint study](joint-inverse-study.md) for conditional environmental fits, misses and the inspection-only imported-shot policy that supersedes the original lab workflow.
