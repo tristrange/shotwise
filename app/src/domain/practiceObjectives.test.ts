@@ -135,6 +135,23 @@ describe('carry objectives', () => {
       )[0]?.club,
     ).toBe('8i');
   });
+  it('keeps both wide follow-ups out of the original baseline', () => {
+    const { visit, read } = dataFor();
+    visit(-5, 40, 10);
+    const checkpoint = visit(-4, 40, 10);
+    visit(-3, 40, 10);
+    const fourth = visit(-2, 30, 12);
+    expect(read()[0]).toMatchObject({
+      checkpoint: checkpoint.date,
+      count: 20,
+      narrower: false,
+      status: 'Pattern still present',
+    });
+    expect(read()[0]?.followup).toHaveLength(2);
+    visit(-1, 20);
+    expect(read()[0]?.checkpoint).toBe(fourth.date);
+    expect(read()[0]?.status).toBe('One visit met the objective');
+  });
   it('gates narrower spread on both sample sizes and magnitude', () => {
     expect(dataFor(40, 40, 32).read()[0]).toMatchObject({
       status: 'Pattern still present',

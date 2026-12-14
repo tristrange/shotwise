@@ -73,13 +73,17 @@ function assess(series: Series) {
   const met = supports.length < 2;
   if (met) supports = completed;
   if (supports.length < 2) return;
-  // Prefer a checkpoint with an observable result. A new wide visit
-  // remains a failed follow-up until another eligible date requires rolling.
-  const prior = supports.at(-2)!;
-  const checkpoint =
-    !met && supports.length > 2 && days.length - days.indexOf(prior) - 1 <= 2
-      ? prior
-      : supports.at(-1)!;
+  // Each checkpoint owns its first two eligible follow-ups. When a third
+  // arrives, roll to the latest wide date in the completed pair. A closed
+  // episode always ends with the two clears after its last wide date.
+  let checkpoint = met ? supports.at(-1)! : supports[1]!;
+  if (!met) {
+    let index = days.indexOf(checkpoint);
+    while (index + 3 < days.length) {
+      index += days[index + 2]!.wide ? 2 : 1;
+    }
+    checkpoint = days[index]!;
+  }
   const baseline = supports
     .filter((d) => d.date <= checkpoint.date)
     .flatMap((d) => d.visits);

@@ -3053,6 +3053,7 @@ test('follows a carry checkpoint through imports and archive without changing th
   await expect(practice.locator('details a')).toHaveCount(4);
   await practice.screenshot({
     path: testInfo.outputPath('practice-followup.png'),
+    style: 'nav { visibility: hidden !important; }',
   });
   const data = await account.repository.load();
   await account.repository.updateSession({
