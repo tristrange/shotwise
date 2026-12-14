@@ -70,6 +70,8 @@ export type ClubProfileView = {
   total: number;
   /** Carry measured/missing within the selected cohort — same population as `total`. */
   carryMeasured: { n: number; missing: number };
+  /** Selected-cohort carry mean (same population as `total`) — pairs with mean-statistic private references only. */
+  carryMean: { mean: number | null; n: number; missing: number };
   /** Carry distribution band from the reliability cohort (agrees with the profile spread). */
   band: DistributionBand;
   direction: {
@@ -205,6 +207,7 @@ export function clubProfileViews(
       apex: metricStats(clubShots, fields.apex),
       total: clubShots.length,
       carryMeasured: { n: selectedCarry.n, missing: selectedCarry.missing },
+      carryMean: { mean: selectedCarry.mean, n: selectedCarry.n, missing: selectedCarry.missing },
       band,
       direction,
       dispersion: dispersion.length ? dispersion : null,

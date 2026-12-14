@@ -2,6 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Wrench } from 'lucide-react';
 import type { ClubProfile } from '../domain/clubProfiles';
 import { validateUserReferenceValue } from '../domain/benchmarks';
+import {
+  type ParsePrivateReferenceFileResult,
+  type PrivateReferenceFile,
+} from '../domain/privateReferences';
+import { PrivateBenchmarkSection, PrivateReferenceImport } from './PrivateBenchmark';
 import type { Repository } from '../data/contracts';
 import { isConventionalWedge, type Equipment, type ReferenceBasis, type ReferenceMetric, type ReferenceSource, type ReferenceStatistic, type ReferenceType, type UserReferenceValueRecord, type UserReferenceValueSaveInput } from '../domain/model';
 import {
@@ -650,6 +655,9 @@ export function ClubProfileCard({
   onDeleteReference,
   referenceError,
   openReferenceEdit = false,
+  privateFile,
+  selectedPopulation,
+  onSelectPopulation,
 }: {
   view: ClubProfileView;
   focus: boolean;
@@ -663,6 +671,11 @@ export function ClubProfileCard({
   referenceError: string;
   /** Open the personal-reference editor (?reference=edit deep link). */
   openReferenceEdit?: boolean;
+  /** In-memory private reference file (B2); undefined = not wired (showcase). */
+  privateFile?: PrivateReferenceFile | null;
+  /** Selected reference population key for this club, if any. */
+  selectedPopulation?: string;
+  onSelectPopulation?: (club: string, population: string) => void;
 }) {
   const { profile, scores, rating, filtered, band } = view;
   const {
@@ -935,6 +948,16 @@ export function ClubProfileCard({
             Add a custom carry reference below to compare measurements on this display basis.
           </p>
         )}
+        <PrivateBenchmarkSection
+          club={club}
+          basis={basis}
+          view={view}
+          file={privateFile}
+          selectedPopulation={selectedPopulation}
+          onSelectPopulation={
+            onSelectPopulation ? (population) => onSelectPopulation(club, population) : undefined
+          }
+        />
         <BenchmarkReferences club={club} basis={basis} />
       </section>
 
@@ -1154,6 +1177,25 @@ export function ClubProfiles({
     : undefined;
   const visibleViews = focused ? [focused] : views;
   const [referenceError, setReferenceError] = useState('');
+  // B2 private reference file: parsed in memory only, never persisted or
+  // uploaded; cleared on unmount/navigation by virtue of living in state.
+  const [privateFile, setPrivateFile] = useState<PrivateReferenceFile | null>(null);
+  const [privateProblems, setPrivateProblems] = useState<string[]>([]);
+  const [populationByClub, setPopulationByClub] = useState<Record<string, string>>({});
+  const importPrivateFile = (result: ParsePrivateReferenceFileResult) => {
+    if (result.ok && result.file) {
+      setPrivateFile(result.file);
+      setPrivateProblems([]);
+      setPopulationByClub({});
+    } else {
+      setPrivateProblems(result.problems);
+    }
+  };
+  const clearPrivateFile = () => {
+    setPrivateFile(null);
+    setPrivateProblems([]);
+    setPopulationByClub({});
+  };
   const saveReference = async (input: UserReferenceValueSaveInput) => {
     try {
       await repository.saveUserReferenceValue(input);
@@ -1220,6 +1262,12 @@ export function ClubProfiles({
         {views.length > 0 && (
           <ClubPicker clubs={views.map((view) => view.profile.club)} active={focusClub} />
         )}
+        <PrivateReferenceImport
+          file={privateFile}
+          problems={privateProblems}
+          onImport={importPrivateFile}
+          onClear={clearPrivateFile}
+        />
         <Disclosure summary="How these profiles are derived">
           <p>
             Profiles are derived from your sessions and never change saved data. Archived
@@ -1254,6 +1302,11 @@ export function ClubProfiles({
             onDeleteReference={deleteReference}
             referenceError={referenceError}
             openReferenceEdit={referenceEdit && focusClub === view.profile.club}
+            privateFile={privateFile}
+            selectedPopulation={populationByClub[view.profile.club]}
+            onSelectPopulation={(club, population) =>
+              setPopulationByClub((m) => ({ ...m, [club]: population }))
+            }
           />
         ))}
       </div>

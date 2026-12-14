@@ -1,0 +1,153 @@
+/* Private benchmark profiles (roadmap §16 track B2) — components/PrivateBenchmark.tsx.
+   Dedicated stylesheet; semantic ds tokens only, bp- prefix to avoid collisions. */
+
+.bp-block {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.bp-label {
+  font: 500 var(--text-xs)/1.3 var(--font-sans);
+  color: var(--text-3);
+}
+
+/* import control */
+.bp-import {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.bp-import-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* visually hidden but present file input, triggered by the Import button */
+.bp-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+
+.bp-import-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font: 400 var(--text-xs)/1.4 var(--font-sans);
+  color: var(--text-2);
+}
+
+.bp-import-problems {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  display: grid;
+  gap: 2px;
+  max-height: 168px;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--neg-text);
+  border-radius: var(--radius-s);
+  font: 400 var(--text-xs)/1.5 var(--font-sans);
+  color: var(--neg-text);
+}
+
+/* paired measured-vs-reference bars on a shared scale */
+.bp-pair {
+  display: grid;
+  gap: 4px;
+}
+
+.bp-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.bp-row-label {
+  font: 500 var(--text-xs)/1.3 var(--font-sans);
+  color: var(--text-2);
+}
+
+.bp-row-ref .bp-row-label {
+  color: var(--text-3);
+}
+
+.bp-row-value {
+  font: 600 var(--text-sm)/1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bp-row-n {
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.bp-track {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--ring-track);
+}
+
+.bp-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 5px;
+  transition: width var(--dur) var(--ease);
+}
+
+.bp-fill-you {
+  background: var(--data);
+}
+
+.bp-fill-ref {
+  background: var(--compare);
+}
+
+.bp-delta {
+  font: 400 var(--text-xs)/1.4 var(--font-sans);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.bp-delta .pos {
+  color: var(--pos-text);
+}
+
+.bp-delta .neg {
+  color: var(--neg-text);
+}
+
+.bp-reasons {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: grid;
+  gap: 2px;
+}
+
+/* compact always-visible attribution line above the provenance disclosure */
+.bp-attribution {
+  margin: 0;
+}
+
+.bp-provenance ul {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: grid;
+  gap: var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bp-fill {
+    transition: none;
+  }
+}
