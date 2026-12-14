@@ -1,0 +1,213 @@
+import { metricStats } from './analytics';
+import { resolveShots } from './assessment';
+import { equipmentByCohort } from './equipment';
+import {
+  BASES,
+  clubOrder,
+  isConventionalWedge,
+  isUnknownClub,
+  shiftDate,
+  venueKey,
+  type Basis,
+  type Dataset,
+  type Session,
+} from './model';
+import { clubShotGroups, recapCohorts, HIGHLIGHT_RULES } from './recap';
+import { quantile } from './statistics';
+
+export const spreadTarget = 0.25;
+type Visit = {
+  session: Session;
+  shotIds: string[];
+  missing: number;
+  median: number;
+  iqr: number;
+  ratio: number;
+};
+type Day = { date: string; visits: Visit[]; wide: boolean };
+type Series = {
+  club: string;
+  equipment: string | null;
+  target: number | null;
+  key: string;
+  dates: Map<string, Visit[]>;
+};
+
+function comparableDays(series: Series) {
+  const days: Day[] = [];
+  let unassessed = '';
+  for (const [date, visits] of [...series.dates].sort(([a], [b]) =>
+    a.localeCompare(b),
+  )) {
+    const eligible = visits.filter((v) => v.shotIds.length >= 10);
+    const wide = eligible.filter((v) => v.ratio > spreadTarget);
+    if (!eligible.length || (wide.length && wide.length !== eligible.length)) {
+      unassessed = date;
+      continue;
+    }
+    eligible.sort(
+      (a, b) =>
+        (a.session.time ?? '').localeCompare(b.session.time ?? '') ||
+        a.session.id.localeCompare(b.session.id),
+    );
+    days.push({ date, visits: eligible, wide: wide.length > 0 });
+  }
+  return { days, unassessed };
+}
+
+function assess(series: Series) {
+  const { days, unassessed } = comparableDays(series);
+  // Two clear dates close an episode. Only new recurrence can reactivate it.
+  let supports: Day[] = [];
+  let cleared = 0;
+  let completed: Day[] = [];
+  for (const day of days) {
+    if (day.wide) {
+      supports.push(day);
+      cleared = 0;
+    } else if (++cleared === 2) {
+      if (supports.length >= 2) completed = supports;
+      supports = [];
+    }
+  }
+  const met = supports.length < 2;
+  if (met) supports = completed;
+  if (supports.length < 2) return;
+  // Each checkpoint owns its first two eligible follow-ups. When a third
+  // arrives, roll to the latest wide date in the completed pair. A closed
+  // episode always ends with the two clears after its last wide date.
+  let checkpoint = met ? supports.at(-1)! : supports[1]!;
+  if (!met) {
+    let index = days.indexOf(checkpoint);
+    while (index + 3 < days.length) {
+      index += days[index + 2]!.wide ? 2 : 1;
+    }
+    checkpoint = days[index]!;
+  }
+  const baseline = supports
+    .filter((d) => d.date <= checkpoint.date)
+    .flatMap((d) => d.visits);
+  const later = days.filter((d) => d.date > checkpoint.date).slice(0, 2);
+  const last = later.at(-1);
+  const followup = later.flatMap((d) => d.visits);
+  const status =
+    later.length === 2 && later.every((d) => !d.wide)
+      ? 'Met on two visits'
+      : last?.wide
+        ? 'Pattern still present'
+        : last
+          ? 'One visit met the objective'
+          : unassessed > checkpoint.date
+            ? 'Insufficient evidence'
+            : 'Awaiting a comparable visit';
+  const rule = HIGHLIGHT_RULES.spread;
+  const reference = quantile(
+    baseline.map((v) => v.iqr),
+    0.5,
+  )!;
+  const count = baseline.reduce((n, v) => n + v.shotIds.length, 0);
+  const narrower =
+    !!last?.wide &&
+    count >= rule.prior &&
+    last.visits.every(
+      (v) =>
+        v.shotIds.length >= rule.current &&
+        reference - v.iqr >= Math.max(rule.metres, rule.fraction * reference) &&
+        baseline.every((b) => v.iqr < b.iqr),
+    );
+  return {
+    club: series.club,
+    key: series.key,
+    equipment: series.equipment,
+    target: series.target,
+    checkpoint: checkpoint.date,
+    latest: supports.at(-1)!.date,
+    dates: supports.length,
+    count,
+    baseline,
+    followup,
+    status,
+    narrower,
+    met,
+  };
+}
+
+export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
+  const start = shiftDate(today, -59);
+  const resolved = resolveShots(data.shots, data.sessions, basis);
+  const groups = clubShotGroups(data);
+  const equipment = equipmentByCohort(data);
+  const assigned = new Set(data.equipmentAssignments.map((a) => a.shotId));
+  const series = new Map<string, Series>();
+  const key = BASES[basis].carry;
+  for (const session of data.sessions) {
+    if (session.archived || session.date < start || session.date > today)
+      continue;
+    for (const [club, shots] of groups.get(session.id) ?? []) {
+      if (isUnknownClub(club)) continue;
+      const cohort = shots.filter((s) => {
+        const r = resolved.get(s.id);
+        return (
+          r &&
+          r.club.kind !== 'inferred' &&
+          recapCohorts.reliability(r) &&
+          (!isConventionalWedge(club) || s.review.intent === 'full')
+        );
+      });
+      if (!cohort.length) continue;
+      const bag = equipment(cohort);
+      const physical = bag.equipment[0];
+      if (
+        cohort.filter((s) => assigned.has(s.id)).length !== bag.assigned ||
+        bag.needsReview ||
+        bag.equipment.length > 1 ||
+        (physical && (bag.unassigned || physical.status === 'retired'))
+      )
+        continue;
+      const targets = new Set(cohort.map((s) => s.measurements.target));
+      if (targets.size !== 1) continue;
+      const id = JSON.stringify([
+        club,
+        physical?.id ?? null,
+        session.venueId ? 'id:' + session.venueId : 'text:' + venueKey(session),
+        ...targets,
+      ]);
+      const group: Series = series.get(id) ?? {
+        club,
+        key: id,
+        equipment: physical?.name ?? null,
+        target: cohort[0]!.measurements.target,
+        dates: new Map(),
+      };
+      const visits = group.dates.get(session.date) ?? [];
+      const measured = cohort.filter((s) => (s.measurements[key] ?? 0) > 0);
+      const stats = metricStats(measured, key);
+      if (stats.iqr !== null && stats.median !== null)
+        visits.push({
+          session,
+          shotIds: measured.map((s) => s.id),
+          missing: cohort.length - measured.length,
+          median: stats.median,
+          iqr: stats.iqr,
+          ratio: stats.iqr / stats.median,
+        });
+      group.dates.set(session.date, visits);
+      series.set(id, group);
+    }
+  }
+  const ranked = [...series.values()]
+    .map(assess)
+    .filter((x) => x !== undefined)
+    .sort(
+      (a, b) =>
+        Number(a.met) - Number(b.met) ||
+        b.latest.localeCompare(a.latest) ||
+        b.dates - a.dates ||
+        b.count - a.count ||
+        clubOrder(a.club) - clubOrder(b.club) ||
+        a.key.localeCompare(b.key),
+    );
+  return ranked
+    .filter((v, i) => ranked.findIndex((x) => x.club === v.club) === i)
+    .slice(0, 2);
+}

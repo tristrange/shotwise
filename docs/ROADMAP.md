@@ -1662,7 +1662,7 @@ benchmarks stay link-only/private, imported strokes gained stays descriptive.
 | C · Practice Intelligence planning | Proposal updated for Weather/Benchmark Intelligence: personal deficit vs external reference vs environmental context vs evidence strength vs strategic relevance; no causal weather claims; lateral-error focus preserved; first-slice plan. Not implemented this cycle. | PR #135 (`docs/practice-intelligence-weather-benchmarks`) |
 | D · Caddie follow-up | Risk-optimizer fallback now disclosed (`constraints.violated`, `role="alert"` in StrategyPanel) when severe and unknown-terrain limits conflict; Danish open-geodata research + QGIS desktop workflow for City Golf Copenhagen's missing 9-hole routing (CC BY 4.0 ortofoto/DHM, ODbL OSM; proprietary maps reference-only). Multi-shot optimization, expected-strokes strategy and weather-adjusted Caddie predictions deferred. | PR #138 (`fix/caddie-risk-disclosure`) |
 
-## Owner-side verification still open
+## Verification items at the end of the prior cycle
 
 - Hosted migration check (`supabase migration list --remote`) for `20261211093000`,
   `20261211120000`, `20261205162126` and (after approval) `20261212090000`; hosted
@@ -1673,3 +1673,18 @@ benchmarks stay link-only/private, imported strokes gained stays descriptive.
   contract; the large `verify:import-restore` run needs a disposable local stack).
 - A2.5 real-data readiness audit and B3.0 aggregate audit against private exports
   (read-only).
+
+## Practice Intelligence — first carry objective
+
+[ADR 0011](adr/0011-practice-carry-objectives.md) implements the Home carry-spread slice and two-date follow-up. This supersedes the proposed three-action Home and weather-weighted ranking. Finishing position, strategic priority, persistent recommendation history and benchmark overlays for carry IQR remain deferred.
+
+### Parallel work and verification
+
+The baseline at b825f17 included PRs #132–#139. The 691 unit tests, typecheck, lint, both production bases, local database suite and all 120 Chromium/WebKit cases passed, including the two opt-in local course cases rerun with the pilot file. The linked production migration history matched all 15 local versions through 20261212090000. This checks versions only. No hosted writes.
+
+| Track | Review | Decision |
+|---|---|---|
+| W4 | [#141](https://github.com/tristrange/shotwise/pull/141) | Manual lab and joint synthetic study only. Misspecification can make corrections worse. Keep range-ball calibration and temporal validation separate. |
+| City Golf | [#142](https://github.com/tristrange/shotwise/pull/142) | One unassociated feature group. Imagery requires authentication. Synthetic candidates cannot supply hole geometry. |
+| B2 | [#143](https://github.com/tristrange/shotwise/pull/143) | In-memory private references with matching export semantics. No numerical data bundled. |
+| B3.1 | [#144](https://github.com/tristrange/shotwise/pull/144) | Local coverage audit completed. Mixed target availability leaves scoring contexts unresolved. Withhold performance comparisons. |

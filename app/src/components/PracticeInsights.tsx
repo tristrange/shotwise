@@ -1,3 +1,6 @@
+import { useMemo } from 'react';
+import { currentSnapshotForSession } from '../data/weatherService';
+import { practiceObjectives, spreadTarget } from '../domain/practiceObjectives';
 import { z } from 'zod';
 import {
   practiceInsights,
@@ -48,6 +51,23 @@ export function resolvePracticeEvidence(
   const parsed = linkSettings.safeParse(Object.fromEntries(params));
   if (!parsed.success) return;
   const { basis, hide, ...filters } = parsed.data;
+  if (params.get('practice') === 'carry-objective') {
+    const club = params.get('club');
+    const objective = practiceObjectives(data, basis, localToday()).find(
+      (o) => o.club === club,
+    );
+    if (!objective) return;
+    const sample = [...objective.baseline, ...objective.followup].find(
+      (v) => v.session.id === sessionId,
+    );
+    if (!sample) return;
+    return {
+      sessionId,
+      shotIds: sample.shotIds,
+      key: BASES[basis].carry,
+      context: objective.club + ' · Full swings · ' + BASES[basis].label,
+    };
+  }
   const insight = practiceInsights(data, basis, {
     ...filters,
     hideLikelyMishits: hide === 'true',
@@ -160,6 +180,138 @@ function PracticeAction({
   );
 }
 
+type Props = { data: Dataset; settings: AnalysisSettings };
+
+function CarryObjective({
+  objective: o,
+  settings,
+  data,
+}: Props & { objective: ReturnType<typeof practiceObjectives>[number] }) {
+  const evidence = [...o.baseline, ...o.followup];
+  const latest = evidence.at(-1)!;
+  const weather = evidence.map((v) =>
+    currentSnapshotForSession(data, v.session),
+  );
+  function range(key: 'temperatureC' | 'windSpeedMs') {
+    const values = weather.map((w) => w?.[key]).filter((x) => x != null);
+    return Math.max(...values) - Math.min(...values);
+  }
+  const differs = range('temperatureC') > 8 || range('windSpeedMs') > 3;
+  const target = spreadTarget * 100;
+  const percent = (ratio: number) =>
+    ratio > spreadTarget && ratio * 100 < target + 0.05
+      ? '>25'
+      : number.format(ratio * 100);
+  return (
+    <li className="insight">
+      <h3>{o.club} · Carry spread</h3>
+      <p>
+        <strong>{percent(latest.ratio)}% of median</strong> · Aim for ≤{target}%
+      </p>
+      <p>
+        {o.met
+          ? 'Keep this spread on your next set.'
+          : 'Hit 12 full swings at one target.'}
+      </p>
+      <p>
+        <strong>{o.status}</strong>
+        {o.narrower ? ' · Narrower spread' : ''}
+      </p>
+      {differs && <p>Conditions differed · context only</p>}
+      <details>
+        <summary>
+          {evidence.length} visits · {BASES[settings.basis].label}
+        </summary>
+        <p>
+          Middle 50% of carries (IQR) ÷ median. Provisional practice target,
+          including mishits.
+        </p>
+        <p className="insight-context">
+          Derived checkpoint {o.checkpoint} ·{' '}
+          {o.equipment ?? 'Equipment unverified'} ·{' '}
+          {latest.session.venue || 'Venue unverified'} ·{' '}
+          {o.target === null ? 'Aim unverified' : o.target + ' m target'}
+        </p>
+        <ul>
+          {evidence.map((v, i) => {
+            const w = weather[i];
+            const params = new URLSearchParams({ club: o.club });
+            const link =
+              practiceHref('carry-objective', v.session.id, settings) +
+              '&' +
+              params;
+            return (
+              <li key={v.session.id}>
+                <a href={link}>
+                  {v.session.date}
+                  {v.session.time
+                    ? ' · ' + v.session.time.slice(0, 5)
+                    : ''} · {v.shotIds.length} shots
+                </a>
+                {v.missing > 0 && ' · ' + v.missing + ' unavailable'}
+                <div>
+                  {number.format(v.iqr)} m / {number.format(v.median)} m ·{' '}
+                  {percent(v.ratio)}%
+                </div>
+                {differs && w && (
+                  <div>
+                    {[
+                      w.temperatureC != null
+                        ? number.format(w.temperatureC) + ' °C'
+                        : null,
+                      w.windSpeedMs != null
+                        ? number.format(w.windSpeedMs) + ' m/s wind'
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
+function NextPractice({ data, settings }: Props) {
+  const today = localToday();
+  const objectives = useMemo(
+    () => practiceObjectives(data, settings.basis, today),
+    [data, settings.basis, today],
+  );
+  return (
+    <section
+      className="panel practice-insights"
+      aria-labelledby="practice-insights"
+    >
+      <div className="panel-heading">
+        <h2 id="practice-insights">Next practice</h2>
+        <a href="#gapping">Gapping insights</a>
+      </div>
+      {objectives.length ? (
+        <ol className="insight-list">
+          {objectives.map((o) => (
+            <CarryObjective
+              key={o.key}
+              objective={o}
+              settings={settings}
+              data={data}
+            />
+          ))}
+        </ol>
+      ) : (
+        <p>
+          No recurring practice patterns yet. Carry spread needs 10 full swings
+          on each of two comparable dates in 60 days.
+        </p>
+      )}
+    </section>
+  );
+}
+
 export function PracticeInsights({
   data,
   settings,
@@ -169,12 +321,13 @@ export function PracticeInsights({
   settings: AnalysisSettings;
   overview?: boolean;
 }) {
+  if (overview) return <NextPractice data={data} settings={settings} />;
   const { basis, ...filters } = settings;
   const insights = practiceInsights(data, basis, {
     ...filters,
     today: localToday(),
   });
-  const shown = overview ? insights.slice(0, 3) : insights;
+  const shown = insights;
   return (
     <section
       className="panel practice-insights"
@@ -182,15 +335,10 @@ export function PracticeInsights({
     >
       <div className="panel-heading">
         <div>
-          <h2 id="practice-insights">
-            {overview ? 'Next practice' : 'Practice insights'}
-          </h2>
+          <h2 id="practice-insights">Practice insights</h2>
           {/* Window, basis and filters are already shown by the controls above
               this panel — the active population is not restated here. */}
         </div>
-        {overview && insights.length > shown.length && (
-          <a href="#gapping">See all in Gapping</a>
-        )}
       </div>
       {shown.length ? (
         <ol className="insight-list">

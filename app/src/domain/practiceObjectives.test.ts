@@ -1,0 +1,182 @@
+import { describe, it, expect } from 'vitest';
+import { makeShot, makeSession, makeEquipment } from './fixtures';
+import { emptyDataset, shiftDate, type Dataset } from './model';
+import { practiceObjectives } from './practiceObjectives';
+
+const today = '2026-12-14';
+function dataFor(...spreads: number[]) {
+  const data: Dataset = structuredClone(emptyDataset);
+  function visit(day: number, spread: number, n = 12, club = '7i') {
+    const session = makeSession({
+      date: shiftDate(today, day),
+      venue: 'Range',
+    });
+    data.sessions.push(session);
+    for (let i = 0; i < n; i++)
+      data.shots.push(
+        makeShot({
+          sessionId: session.id,
+          rowIndex: i + 1,
+          recordedClub: club,
+          measurements: {
+            flatCarryPremium: 100 + ((i % 2 ? 1 : -1) * spread) / 2,
+          },
+          review: { intent: 'full', contact: 'mishit' },
+        }),
+      );
+    return session;
+  }
+  spreads.forEach((s, i) => visit(i - 6, s));
+  return {
+    data,
+    visit,
+    read: () => practiceObjectives(data, 'premium-flat', today),
+  };
+}
+describe('carry objectives', () => {
+  it('requires two wide dates within 60 days and retains full mishits', () => {
+    const { visit, read, data } = dataFor(25, 26);
+    visit(-60, 40);
+    visit(-4, 40, 9);
+    visit(1, 40);
+    expect(read()).toEqual([]);
+    visit(-59, 40, 10);
+    expect(read()[0]?.count).toBe(22);
+    expect(practiceObjectives(data, 'range', today)).toEqual([]);
+  });
+  it('withholds partial, missing, excluded and archived evidence', () => {
+    const { data, read } = dataFor(40, 40);
+    data.shots[0]!.review.intent = 'partial';
+    data.shots[1]!.measurements.flatCarryPremium = 0;
+    data.shots[2]!.measurements.flatCarryPremium = null;
+    expect(read()).toEqual([]);
+    data.shots[2]!.measurements.flatCarryPremium = 100;
+    expect(read()[0]?.baseline[0]?.missing).toBe(1);
+    data.shots[3]!.review.exclusion = { kind: 'excluded', reason: 'duplicate' };
+    expect(read()).toEqual([]);
+    data.shots[3]!.review.exclusion = { kind: 'included' };
+    data.sessions[0]!.archived = true;
+    expect(read()).toEqual([]);
+  });
+  it('keeps protocols, equipment, venues and clubs separate', () => {
+    const { data, read } = dataFor(40, 40);
+    data.sessions[0]!.venue = 'Other';
+    expect(read()).toEqual([]);
+    data.sessions[0]!.venue = 'Range';
+    data.shots[0]!.measurements.target = 120;
+    expect(read()).toEqual([]);
+    data.shots[0]!.measurements.target = null;
+    data.equipment = [makeEquipment(), makeEquipment()];
+    data.equipmentAssignments = data.shots.map((s, i) => ({
+      shotId: s.id,
+      clubLabel: '7i',
+      equipmentId: data.equipment[i < 12 ? 0 : 1]!.id,
+    }));
+    expect(read()).toEqual([]);
+  });
+  it('ignores conflicting dates both before and after the checkpoint', () => {
+    const { visit, read } = dataFor(40, 40);
+    visit(-5, 20);
+    expect(read()).toEqual([]);
+    visit(-4, 40);
+    const first = read();
+    expect(first[0]?.status).toBe('Awaiting a comparable visit');
+    visit(-3, 40, 12, '9i');
+    expect(read()).toEqual(first);
+    visit(-2, 20, 9);
+    expect(read()[0]?.status).toBe('Insufficient evidence');
+    visit(-1, 20);
+    visit(-1, 40);
+    visit(0, 25);
+    expect(read()[0]?.status).toBe('One visit met the objective');
+    expect(read()[0]?.followup).toHaveLength(1);
+  });
+  it('demotes after two clears and requires fresh recurrence', () => {
+    const { visit, read } = dataFor(40, 40, 20, 25);
+    expect(read()[0]?.status).toBe('Met on two visits');
+    visit(-2, 40);
+    expect(read()[0]?.met).toBe(true);
+    visit(-1, 40);
+    expect(read()[0]?.met).toBe(false);
+    expect(read()[0]?.count).toBe(24);
+  });
+  it('uses the next two eligible dates, then rolls or closes the checkpoint', () => {
+    const mixed = dataFor(40, 40, 25, 40).read()[0]!;
+    expect(mixed.status).toBe('Pattern still present');
+    expect(mixed.followup.map((v) => v.ratio)).toEqual([0.25, 0.4]);
+    const complete = dataFor(40, 40, 40, 20, 20).read()[0]!;
+    expect(complete.status).toBe('Met on two visits');
+    expect(
+      complete.followup.every(
+        (v) => v.session.date > complete.checkpoint && v.ratio <= 0.25,
+      ),
+    ).toBe(true);
+  });
+  it('uses corrections, requires explicit conventional wedge intent and demotes cleared clubs', () => {
+    const { visit, read, data } = dataFor(40, 40, 20, 20);
+    visit(-2, 40, 12, 'SW');
+    visit(-1, 40, 12, 'SW');
+    expect(read().map((o) => o.club)).toEqual(['SW', '7i']);
+    for (const shot of data.shots.slice(-12)) shot.review.intent = 'unknown';
+    expect(
+      practiceObjectives(
+        { ...data, shots: [...data.shots] },
+        'premium-flat',
+        today,
+      ).map((o) => o.club),
+    ).toEqual(['7i']);
+    for (const shot of data.shots.slice(0, 24))
+      shot.review.club = { kind: 'corrected', club: '8i' };
+    expect(
+      practiceObjectives(
+        { ...data, shots: [...data.shots] },
+        'premium-flat',
+        today,
+      )[0]?.club,
+    ).toBe('8i');
+  });
+  it('keeps both wide follow-ups out of the original baseline', () => {
+    const { visit, read } = dataFor();
+    visit(-5, 40, 10);
+    const checkpoint = visit(-4, 40, 10);
+    visit(-3, 40, 10);
+    const fourth = visit(-2, 30, 12);
+    expect(read()[0]).toMatchObject({
+      checkpoint: checkpoint.date,
+      count: 20,
+      narrower: false,
+      status: 'Pattern still present',
+    });
+    expect(read()[0]?.followup).toHaveLength(2);
+    visit(-1, 20);
+    expect(read()[0]?.checkpoint).toBe(fourth.date);
+    expect(read()[0]?.status).toBe('One visit met the objective');
+  });
+  it('gates narrower spread on both sample sizes and magnitude', () => {
+    expect(dataFor(40, 40, 32).read()[0]).toMatchObject({
+      status: 'Pattern still present',
+      narrower: true,
+    });
+    expect(dataFor(40, 40, 33).read()[0]?.narrower).toBe(false);
+    const { visit, read } = dataFor(40, 40);
+    visit(-1, 30, 10);
+    expect(read()[0]?.narrower).toBe(false);
+    const small = dataFor();
+    small.visit(-4, 40, 10);
+    small.visit(-2, 40, 10);
+    small.visit(-1, 30);
+    expect(small.read()[0]?.narrower).toBe(false);
+  });
+  it('ranks at most two distinct clubs independently of input order', () => {
+    const { visit, read, data } = dataFor(40, 40);
+    for (const club of ['6i', '5i', '8i']) {
+      visit(-4, 40, 12, club);
+      visit(-2, 40, 12, club);
+    }
+    const result = read();
+    expect(result.map((r) => r.club)).toEqual(['5i', '6i']);
+    data.shots.reverse();
+    data.sessions.reverse();
+    expect(read()).toEqual(result);
+  });
+});

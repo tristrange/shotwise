@@ -3007,7 +3007,67 @@ test('opens saved recaps and supporting shots from imports and the logbook', asy
   await expect(recap).toContainText('16 recorded · 16 included shots');
 });
 
-test('caps next practice at three distinct actions and opens the measured shots for each visit', async ({
+test('follows a carry checkpoint through imports and archive without changing the saved reviews', async ({
+  page,
+  account,
+}, testInfo) => {
+  async function add(offset: number, spread: number, club = '7i') {
+    const date = shiftDate(localToday(), offset);
+    return account.repository.importCsv({
+      filename: 'follow-' + date + '.csv',
+      date,
+      time: '11:00',
+      venue: 'Test range',
+      notes: '',
+      confirmedFull: true,
+      allowSameDay: false,
+      preview: await parseCsv(
+        new TextEncoder().encode(
+          csvFixture(
+            Array.from({ length: 12 }, (_, i) => ({
+              Club: club,
+              'Flat Carry Dist. Premium (m)': String(
+                100 + ((i % 2 ? 1 : -1) * spread) / 2,
+              ),
+            })),
+          ),
+        ),
+      ),
+    });
+  }
+  await add(-4, 40);
+  await add(-3, 42);
+  await login(page, account);
+  const practice = page.getByRole('region', { name: 'Next practice' });
+  await expect(practice).toContainText('Awaiting a comparable visit');
+  await add(-2, 4, '5i');
+  await page.reload();
+  await expect(practice).toContainText('Awaiting a comparable visit');
+  await add(-1, 20);
+  await page.reload();
+  await expect(practice).toContainText('One visit met the objective');
+  const final = await add(0, 22);
+  await page.reload();
+  await expect(practice).toContainText('Met on two visits');
+  await practice.locator('summary').click();
+  await expect(practice.locator('details a')).toHaveCount(4);
+  await practice.screenshot({
+    path: testInfo.outputPath('practice-followup.png'),
+    style: 'nav { visibility: hidden !important; }',
+  });
+  const data = await account.repository.load();
+  await account.repository.updateSession({
+    ...data.sessions.find((s) => s.id === final.sessionId)!,
+    archived: true,
+  });
+  await page.reload();
+  await expect(practice).toContainText('One visit met the objective');
+  expect((await account.repository.load()).shots.map((s) => s.review)).toEqual(
+    data.shots.map((s) => s.review),
+  );
+});
+
+test('shows a carry objective and opens measured shots from Home and Gapping', async ({
   page,
   account,
 }, testInfo) => {
@@ -3045,14 +3105,27 @@ test('caps next practice at three distinct actions and opens the measured shots 
   await login(page, account);
   const practice = page.getByRole('region', { name: 'Next practice' });
   const actions = practice.locator('ol > li');
-  await expect(actions).toHaveCount(3);
-  const titles = await actions.getByRole('heading').allTextContents();
-  expect(new Set(titles).size).toBe(3);
-  expect(titles[0]).toBe('5i and 6i · Small median gap');
-  await expect(actions.first()).toContainText('2 dates · 40 measured shots');
-  await expect(actions.first()).toContainText(
-    'Alternate 5i and 6i at the same aim line',
-  );
+  await expect(actions).toHaveCount(1);
+  await expect(actions.first()).toContainText('7i · Carry spread');
+  await expect(actions.first()).toContainText('Awaiting a comparable visit');
+  await expect(actions.first()).toContainText('36% of median');
+  await expect(actions.first()).toContainText('Aim for ≤25%');
+  if (testInfo.project.name === 'phone-webkit') {
+    for (const width of [320, 375, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await practice.scrollIntoViewIfNeeded();
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+      await practice.screenshot({
+        path: testInfo.outputPath('practice-' + width + '.png'),
+      });
+    }
+  }
   await expect
     .poll(() =>
       page.evaluate(
@@ -3067,7 +3140,24 @@ test('caps next practice at three distinct actions and opens the measured shots 
 
   const evidence = page.getByRole('region', { name: 'Supporting shots' });
   const heading = evidence.getByRole('heading', { name: 'Supporting shots' });
-  await actions
+  const summary = actions.locator('summary');
+  if (testInfo.project.name === 'phone-webkit') await summary.tap();
+  else await summary.click();
+  await expect(actions.getByRole('link')).toHaveCount(2);
+  await actions.getByRole('link').last().click();
+  await expect(heading).toBeFocused();
+  await expect(evidence.getByRole('checkbox')).toHaveCount(12);
+  await expect(evidence).toContainText('7i · Full swings');
+  await page.goBack();
+
+  await practice.getByRole('link', { name: 'Gapping insights' }).click();
+  await expect(
+    page.getByRole('heading', { name: 'Club gapping' }),
+  ).toBeFocused();
+  const gapping = page.getByRole('region', { name: 'Practice insights' });
+  await expect(gapping.locator('ol > li')).toHaveCount(4);
+  await gapping
+    .locator('ol > li')
     .filter({ hasText: '3w · Repeated right curve' })
     .getByRole('link', { name: 'View latest supporting shots' })
     .click();
@@ -3076,12 +3166,6 @@ test('caps next practice at three distinct actions and opens the measured shots 
   await expect(evidence.getByText('3w → 3w', { exact: true })).toHaveCount(10);
   await page.goBack();
 
-  await practice.getByRole('link', { name: 'See all in Gapping' }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Club gapping' }),
-  ).toBeFocused();
-  const gapping = page.getByRole('region', { name: 'Practice insights' });
-  await expect(gapping.locator('ol > li')).toHaveCount(4);
   await page.getByTitle('Change measurement basis').click();
   const gap = gapping.locator('ol > li').first();
   await expect(gap).toContainText(

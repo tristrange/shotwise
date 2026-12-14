@@ -194,7 +194,7 @@ function mixedVenues(comparison: NumberComparison) {
   );
 }
 
-const HIGHLIGHT_RULES = {
+export const HIGHLIGHT_RULES = {
   carry: { current: 10, prior: 20, metres: 5, fraction: 0.05 },
   spread: { current: 12, prior: 24, metres: 3, fraction: 0.2 },
 };
