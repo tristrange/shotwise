@@ -119,14 +119,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.bp-delta .pos {
-  color: var(--pos-text);
-}
-
-.bp-delta .neg {
-  color: var(--neg-text);
-}
-
 .bp-reasons {
   margin: 0;
   padding-left: var(--space-4);
@@ -150,4 +142,16 @@
   .bp-fill {
     transition: none;
   }
+}
+
+.bp-block,
+.bp-import,
+.bp-pair,
+.bp-row,
+.bp-row-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bp-row {
+  flex-wrap: wrap;
 }

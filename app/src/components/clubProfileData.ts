@@ -71,6 +71,7 @@ export type ClubProfileView = {
   /** Carry measured/missing within the selected cohort — same population as `total`. */
   carryMeasured: { n: number; missing: number };
   /** Selected-cohort carry mean (same population as `total`) — pairs with mean-statistic private references only. */
+  referenceEquipment?: {name:string;loftDeg?:number};
   carryMean: { mean: number | null; n: number; missing: number };
   /** Carry distribution band from the reliability cohort (agrees with the profile spread). */
   band: DistributionBand;
@@ -149,6 +150,9 @@ export function clubProfileViews(
     // metrics must come from the selected cohort itself, so the coverage
     // popover never pairs a broad numerator with a narrow denominator.
     const band = carryBandOf(reliability, fields.carry);
+    const bag=profile.equipment
+    const single=bag.equipment.length===1 && bag.current===bag.shots ? data.equipment.find(e=>e.id===bag.equipment[0]?.id):undefined
+    const loft=single?.loft?.trim().match(/^(\d+(?:[.,]\d+)?)\s*°?$/)
     const selectedCarry = metricStats(clubShots, fields.carry);
 
     const lateral = directionStats(reliability, 'fromCentre');
@@ -207,6 +211,7 @@ export function clubProfileViews(
       apex: metricStats(clubShots, fields.apex),
       total: clubShots.length,
       carryMeasured: { n: selectedCarry.n, missing: selectedCarry.missing },
+      referenceEquipment: single ? {name:single.name,loftDeg:loft ? Number(loft[1]?.replace(',','.')):undefined}:undefined,
       carryMean: { mean: selectedCarry.mean, n: selectedCarry.n, missing: selectedCarry.missing },
       band,
       direction,

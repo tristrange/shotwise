@@ -1,5 +1,6 @@
 import { useRef, type ChangeEvent } from 'react';
 import {
+  PRIVATE_REFERENCE_FILE_MAX_BYTES,
   isProfileComparableStatistic,
   parsePrivateReferenceFileText,
   populationKey,
@@ -7,7 +8,6 @@ import {
   populationOptions,
   privateCompatibilityForClub,
   type ParsePrivateReferenceFileResult,
-  type PrivateCompatibility,
   type PrivateReferenceFile,
   type PrivateReferenceRecord,
 } from '../domain/privateReferences';
@@ -48,26 +48,30 @@ const BASIS_LABEL: Record<ReferenceBasis, string> = {
   unknown: 'unknown basis',
 };
 
-const VENUE_LABEL = { range: 'range', course: 'on-course', mixed: 'mixed venues' } as const;
+const VENUE_LABEL = {
+  range: 'range',
+  course: 'on-course',
+  mixed: 'mixed venues',
+} as const;
 
 function normalizationLabel(n: string): string {
+  if (n === 'inrange-export')
+    return 'Inrange as exported (atmospheric conversion unresolved)';
   if (n === 'actual') return 'actual conditions';
   if (n === 'unknown') return 'normalization unknown — never compared';
   return n;
 }
 
-function uncertaintyText(
-  record: PrivateReferenceRecord,
-): string {
+function uncertaintyText(record: PrivateReferenceRecord): string {
   const u = record.uncertainty;
   if (!u) return 'uncertainty not stated';
   if (u.kind === 'unknown')
     return `uncertainty not stated${u.note ? ` (${u.note})` : ''}`;
-  return `± ${u.value!.toFixed(1)} ${record.unit} (${u.kind})${u.note ? ` — ${u.note}` : ''}`;
+  return `${u.value!.toFixed(1)} ${record.unit} (${u.kind})${u.note ? ` — ${u.note}` : ''}`;
 }
 
 function recordKey(r: PrivateReferenceRecord): string {
-  return [r.club, r.metric, r.statistic, populationKey(r.population), r.publisher.name, r.recordedAt].join('|');
+  return JSON.stringify(r);
 }
 
 /**
@@ -85,12 +89,28 @@ export function PrivateReferenceImport({
   onImport: (result: ParsePrivateReferenceFileResult) => void;
   onClear: () => void;
 }) {
+  const revision = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const handleFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const selected = e.target.files?.[0];
     e.target.value = ''; // allow re-importing the same file after fixing it
     if (!selected) return;
-    onImport(parsePrivateReferenceFileText(await selected.text()));
+    const ticket = ++revision.current;
+    if (selected.size > PRIVATE_REFERENCE_FILE_MAX_BYTES) {
+      onImport({ ok: false, problems: ['File exceeds 512 KiB.'] });
+      return;
+    }
+    try {
+      const text = await selected.text();
+      if (revision.current === ticket)
+        onImport(parsePrivateReferenceFileText(text));
+    } catch {
+      if (revision.current === ticket)
+        onImport({
+          ok: false,
+          problems: ['Unable to read the selected file.'],
+        });
+    }
   };
   return (
     <div className="bp-import">
@@ -98,28 +118,40 @@ export function PrivateReferenceImport({
         <input
           ref={inputRef}
           type="file"
+          tabIndex={-1}
           accept="application/json,.json"
           className="bp-file-input"
           aria-label="Import a private reference file (JSON)"
           onChange={(e) => void handleFile(e)}
         />
-        <Button variant="secondary" small onClick={() => inputRef.current?.click()}>
+        <Button
+          variant="secondary"
+          small
+          onClick={() => inputRef.current?.click()}
+        >
           Import private references…
         </Button>
         {file && (
           <span className="bp-import-status">
-            {file.records.length} {file.records.length === 1 ? 'record' : 'records'} loaded ·
-            permission “{file.permission.status}” · in memory for this session only
-            <Button variant="secondary" small onClick={onClear}>
+            {file.records.length}{' '}
+            {file.records.length === 1 ? 'record' : 'records'} loaded ·
+            permission “{file.permission.status}” · in memory for this session
+            only
+            <Button
+              variant="secondary"
+              small
+              onClick={() => {
+                revision.current++;
+                onClear();
+              }}
+            >
               Clear
             </Button>
           </span>
         )}
       </div>
       <p className="context">
-        Private reference file (format v2 JSON, docs/benchmark-private.md) — parsed in memory
-        only: never stored, never uploaded, never used as a goal. The file must carry an
-        explicit provenance permission.
+        Permitted v2 JSON · parsed in memory, never stored, never uploaded.
       </p>
       {problems.length > 0 && (
         <ul className="bp-import-problems" role="alert">
@@ -152,7 +184,9 @@ function PairedBars({
   const delta = youValue !== null ? youValue - refValue : null;
   const pct = delta !== null && refValue > 0 ? delta / refValue : null;
   const fmtDelta =
-    delta === null ? null : `${delta >= 0 ? '+' : ''}${delta.toFixed(0)} ${unit}`;
+    delta === null
+      ? null
+      : `${delta >= 0 ? '+' : ''}${delta.toFixed(0)} ${unit}`;
   const bar = (value: number | null, kind: 'you' | 'ref', label: string) => (
     <div
       className="bp-track"
@@ -186,12 +220,18 @@ function PairedBars({
       {bar(refValue, 'ref', refLabel)}
       <div className="bp-delta">
         {delta === null ? (
-          <span>no measured value on this basis — reference shown, not compared</span>
+          <span>
+            no measured value on this basis — reference shown, not compared
+          </span>
         ) : (
           <>
             you vs reference{' '}
-            <span className={delta >= 0 ? 'pos' : 'neg'}>
-              {fmtDelta} ({pct === null ? '—' : `${pct >= 0 ? '+' : ''}${(pct * 100).toFixed(0)}%`})
+            <span>
+              {fmtDelta} (
+              {pct === null
+                ? '—'
+                : `${pct >= 0 ? '+' : ''}${(pct * 100).toFixed(0)}%`}
+              )
             </span>
           </>
         )}
@@ -227,8 +267,9 @@ export function PrivateProvenance({
             · URL checked {r.publisher.accessedOn} · recorded {r.recordedAt}
             <p className="context">
               Methodology: {r.methodology} · Sample: {r.sampleSize}
-              {r.sampleN ? ` (n = ${r.sampleN})` : ''} · basis {BASIS_LABEL[r.basis]} · venue{' '}
-              {VENUE_LABEL[r.venue]} · {normalizationLabel(r.normalization)} · club {r.club}
+              {r.sampleN ? ` (n = ${r.sampleN})` : ''} · basis{' '}
+              {BASIS_LABEL[r.basis]} · venue {VENUE_LABEL[r.venue]} ·{' '}
+              {normalizationLabel(r.normalization)} · club {r.club}
               {r.loftDeg !== undefined ? `, ${r.loftDeg}° loft` : ''}
               {r.equipment ? `, ${r.equipment}` : ''} · {uncertaintyText(r)}
               {r.original
@@ -254,9 +295,9 @@ export function PrivateProvenance({
         . Held in memory for this session only — never stored or uploaded.
       </p>
       <p className="context">
-        Descriptive comparison only: a private population reference is never a goal, never
-        enters ratings, goals or analytics, and matching a population never estimates a
-        handicap.
+        Descriptive comparison only: a private population reference is never a
+        goal, never enters ratings, goals or analytics, and matching a
+        population never estimates a handicap.
       </p>
     </>
   );
@@ -282,31 +323,49 @@ export function PrivateBenchmarkSection({
   selectedPopulation?: string;
   onSelectPopulation?: (population: string) => void;
 }) {
-  if (file === undefined) return null;
+  if (!file) return null;
   const basisLabel = BASES[basis].label;
   // Inrange imports are range sessions.
-  const measurementBase = { metric: 'carry' as const, basis, venue: 'range' as const, club };
-  const verdicts = file
-    ? privateCompatibilityForClub(file, club, measurementBase)
-    : { compatible: [] as PrivateCompatibility[], incompatible: [] as PrivateCompatibility[] };
+  const verdicts = privateCompatibilityForClub(file, club, {
+    metric: 'carry',
+    basis,
+    venue: 'range',
+    club,
+    loftDeg: view.referenceEquipment?.loftDeg,
+    equipment: view.referenceEquipment?.name,
+    normalization: 'inrange-export',
+  });
+  if (!verdicts.compatible.length && !verdicts.incompatible.length) return null;
   // Paired bars exist only for carry records whose statistic this profile can
   // measure (median / mean / P80) — everything else stays un-compared.
   const comparable = verdicts.compatible.filter(
-    (c) => c.record.metric === 'carry' && isProfileComparableStatistic(c.record.statistic),
+    (c) =>
+      c.record.metric === 'carry' &&
+      isProfileComparableStatistic(c.record.statistic),
   );
   const notShownHere = [
     ...verdicts.compatible.filter(
-      (c) => c.record.metric !== 'carry' || !isProfileComparableStatistic(c.record.statistic),
+      (c) =>
+        c.record.metric !== 'carry' ||
+        !isProfileComparableStatistic(c.record.statistic),
     ),
     ...verdicts.incompatible,
   ];
 
-  const measuredFor = (statistic: string): { value: number | null; n: number } => {
+  const measuredFor = (
+    statistic: string,
+  ): { value: number | null; n: number } => {
     switch (statistic) {
       case 'median':
-        return { value: view.profile.recent.typical.median, n: view.profile.recent.typical.n };
+        return {
+          value: view.profile.recent.typical.median,
+          n: view.profile.recent.typical.n,
+        };
       case 'p80':
-        return { value: view.profile.recent.potential.value, n: view.profile.recent.potential.n };
+        return {
+          value: view.profile.recent.potential.value,
+          n: view.profile.recent.potential.n,
+        };
       case 'mean':
         return { value: view.carryMean.mean, n: view.carryMean.n };
       default:
@@ -332,34 +391,27 @@ export function PrivateBenchmarkSection({
 
   return (
     <div className="bp-block">
-      <span className="bp-label">Private reference — imported file, session-only</span>
-      {file === null && (
-        <p className="context">
-          No private reference file loaded for this session — import one above, or use the
-          linked external references below. Imported references are compared strictly (metric,
-          statistic, ball basis incl. flat/unadjusted, venue, normalization and club/loft must
-          all match) and are never goals.
-        </p>
-      )}
-      {file !== null && verdicts.compatible.length === 0 && verdicts.incompatible.length === 0 && (
-        <p className="context">The loaded file has no records for {club}.</p>
-      )}
-      {file !== null && comparable.length === 0 && notShownHere.length > 0 && (
+      <span className="bp-label">Private reference · Inrange as exported</span>
+      {comparable.length === 0 && notShownHere.length > 0 && (
         <div className="context">
           <p>
-            Not compared — no compatible private reference for {club} on the {basisLabel} basis.
-            Strict comparison only; reasons:
+            Not compared — no compatible private reference for {club} on the{' '}
+            {basisLabel} basis. Strict comparison only; reasons:
           </p>
           <ul className="bp-reasons">
             {notShownHere.slice(0, 4).map((c) => (
               <li key={recordKey(c.record)}>
-                {STATISTIC_LABEL[c.record.statistic]} {c.record.metric} {c.record.club}
-                {c.record.metric !== 'carry' || !isProfileComparableStatistic(c.record.statistic)
+                {STATISTIC_LABEL[c.record.statistic]} {c.record.metric}{' '}
+                {c.record.club}
+                {c.record.metric !== 'carry' ||
+                !isProfileComparableStatistic(c.record.statistic)
                   ? ' — this profile compares carry median / mean / P80 only'
                   : ` — ${c.verdict.reasons.join('; ')}`}
               </li>
             ))}
-            {notShownHere.length > 4 && <li>… and {notShownHere.length - 4} more</li>}
+            {notShownHere.length > 4 && (
+              <li>… and {notShownHere.length - 4} more</li>
+            )}
           </ul>
         </div>
       )}
@@ -389,9 +441,16 @@ export function PrivateBenchmarkSection({
       {chosen.length > 0 && file && (
         <>
           {chosen.map((c) => (
-            <p className="context bp-attribution" key={`attr-${recordKey(c.record)}`}>
+            <p
+              className="context bp-attribution"
+              key={`attr-${recordKey(c.record)}`}
+            >
               Reference:{' '}
-              <a href={c.record.publisher.url} target="_blank" rel="noopener noreferrer">
+              <a
+                href={c.record.publisher.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
                 {c.record.publisher.name}
               </a>
               {c.record.publisher.publicationDate
@@ -401,7 +460,10 @@ export function PrivateBenchmarkSection({
               {file.permission.status}” · in-memory, session-only
             </p>
           ))}
-          <Disclosure summary="Private reference provenance & methodology" className="bp-provenance">
+          <Disclosure
+            summary="Private reference provenance & methodology"
+            className="bp-provenance"
+          >
             <PrivateProvenance
               records={chosen.map((c) => c.record)}
               permission={file.permission}

@@ -1188,6 +1188,7 @@ export function ClubProfiles({
       setPrivateProblems([]);
       setPopulationByClub({});
     } else {
+      setPrivateFile(null);
       setPrivateProblems(result.problems);
     }
   };

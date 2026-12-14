@@ -3629,6 +3629,88 @@ test('exact undo conflicts and restores zero shots after an intervening edit', a
   expect(await account.repository.load()).toEqual(afterEdit);
 });
 
+test('compares in-memory private populations and clears them on reload', async ({
+  page,
+  account,
+}, testInfo) => {
+  await account.repository.importCsv({
+    filename: 'profile.csv',
+    date: localToday(),
+    time: '10:00',
+    venue: 'Test',
+    notes: '',
+    confirmedFull: true,
+    allowSameDay: false,
+    preview: await parseCsv(
+      new TextEncoder().encode(
+        csvFixture(
+          Array.from({ length: 12 }, () => ({
+            'Flat Carry Dist. Premium (m)': '150',
+          })),
+        ),
+      ),
+    ),
+  });
+  await login(page, account);
+  await page.goto('/#clubs/7i');
+  const input = page.getByLabel('Import a private reference file (JSON)');
+  const file = {
+    kind: 'shotwise-private-references',
+    formatVersion: 2,
+    permission: { status: 'own-measurement', evidence: 'Synthetic test only' },
+    records: ['Synthetic A', 'Synthetic B'].map((label, i) => ({
+      club: '7i',
+      metric: 'carry',
+      statistic: 'mean',
+      value: 145 + 10 * i,
+      unit: 'm',
+      population: { label },
+      normalization: 'inrange-export',
+      venue: 'range',
+      basis: 'premium-flat',
+      methodology: 'Synthetic',
+      sampleSize: '12 synthetic shots',
+      publisher: {
+        name: 'Synthetic lab',
+        url: 'https://example.org/',
+        publicationDate: null,
+        accessedOn: localToday(),
+      },
+      source: 'local-import',
+      recordedAt: localToday(),
+    })),
+  };
+  await input.setInputFiles({
+    name: 'synthetic.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  const panel = page.locator('.bp-block');
+  await expect(panel).toContainText('145 m');
+  await page
+    .getByLabel('Reference population')
+    .selectOption({ label: 'Synthetic B' });
+  await expect(panel).toContainText('155 m');
+  if (testInfo.project.name === 'phone-webkit') {
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => document.documentElement.scrollWidth - window.innerWidth,
+          ),
+        )
+        .toBeLessThanOrEqual(1);
+      await panel.screenshot({
+        path: testInfo.outputPath('benchmark-' + width + '.png'),
+      });
+    }
+  }
+  await page.reload();
+  await expect(input).toHaveCount(1);
+  await expect(panel).toHaveCount(0);
+});
+
 test('shows derived read-only club profiles that agree with the recap and fit a phone', async ({
   page,
   account,

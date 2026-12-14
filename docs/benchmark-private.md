@@ -1,17 +1,12 @@
 # Private benchmark profiles (track B2, roadmap §16)
 
-**Status:** implemented on `feat/private-benchmark-profiles` (B2 slice). Parent
-thread owns final integration/review. Research basis: `docs/external-benchmark-sources.md`
-(B0 evidence: no researched source publishes an open license over performance numbers —
-everything external stays link-only; private, owner-permitted references are the functional
-alternative, as already allowed by the B1 architecture).
+Use only values you have permission to process. No compatible public data is bundled. See [source research](external-benchmark-sources.md).
 
 ## What this is
 
 An opt-in, **local-only, in-memory** way to compare the golfer's own measured club
 statistics against a *private* reference file the owner is explicitly permitted to use
-(e.g. numbers from a written license, their own fitting session, or personal non-commercial
-use of a source they may view). The file is picked through a file input in **Club profiles**,
+(e.g. numbers from a written license, their own fitting session, or a licence explicitly allowing private analysis). The file is picked through a file input in **Club profiles**,
 parsed in the browser, and held **only in React state for the session**: it is never
 persisted to Supabase/localStorage, never uploaded, never committed, never bundled into the
 app, and never mixed into analytics cohorts, ratings, classifiers or goals.
@@ -41,12 +36,9 @@ compatible (or no file is loaded), the section says so with reasons and the exis
 Implemented in `app/src/domain/privateReferences.ts`
 (`parsePrivateReferenceFile` / `parsePrivateReferenceFileText`, size-capped at 512 KiB,
 returns problems instead of throwing). B1's `formatVersion: 1` remains readable through the
-unchanged `parseLocalReferenceFile` in `app/src/domain/benchmarks.ts`.
+legacy `parseLocalReferenceFile` in `app/src/domain/benchmarks.ts`.
 
-v2 extends v1 by making **every metadata field explicit — guessed metadata is a parse
-error, not a default** (v1 silently defaulted `venue` to `'range'` and hardcoded
-`normalization: 'actual'`; v2 requires both, and `null`/`'unknown'` are explicit "not
-stated" values, never guesses):
+Version 1 lacks permission, population and atmospheric metadata, so its values remain ineligible. Version 2 uses the same file kind and adds provenance. For a profile comparison set `normalization` to `inrange-export` only when the reference uses the same Inrange export field, without subsequent atmospheric correction. An estimate of premium carry has unresolved environmental semantics. Actual, normalized and unknown references do not establish this match. The source must state the selection method. Users should inspect whether the populations are relevant before interpreting a gap. Software cannot verify the declarations.
 
 | Field | Requirement |
 | --- | --- |
@@ -68,7 +60,7 @@ Per record:
 | `uncertainty?` | `{ kind: 'sd' \| 'sem' \| 'iqr' \| 'ci95' \| 'range' \| 'unknown', value?, note? }` — a width kind requires `value`; absent means "not stated" and is shown as such |
 | `basis` | exact measurement basis: `range \| range-flat \| premium \| premium-flat \| unknown` (range/premium **and** flat/unadjusted preserved; `unknown` never compared) |
 | `venue` | required: `range \| course \| mixed` (no more v1 default) |
-| `normalization` | required: `actual \| unknown \| 'normalized:<convention>'` — anything but `actual` is never compared with actual-condition measurements |
+| `normalization` | required: `inrange-export \| actual \| unknown \| 'normalized:<convention>'` — anything but `actual` is never compared with actual-condition measurements |
 | `population` | `{ label, skill?, note? }` — population and skill; `skill` omitted renders as "not stated" in labels |
 | `methodology` | required: how the reference was produced |
 | `sampleSize` (+ `sampleN?`) | required human-readable sample description (+ optional numeric n) |
@@ -78,9 +70,9 @@ Per record:
 ## Compatibility — strict only
 
 Records are converted to B1 `BenchmarkReferenceRecord`s (`privateRecordToBenchmarkRecord`)
-and checked with the unchanged B1 `referenceRecordCompatibility`, per record with its own
+and checked with the tightened B1 `referenceRecordCompatibility`, per record with its own
 statistic (like-for-like): **metric, statistic, ball basis incl. flat/unadjusted, venue,
-normalization, canonical unit and club/loft (±0.5° when both known) must all match.**
+normalization, canonical unit and club/loft (a stated reference loft requires a known measured loft within 0.5° and a stated equipment name requires a single matching assignment) must all match.**
 Incompatible records are never silently compared — the UI lists the reasons. On the profile
 only carry records with statistic `median` / `mean` / `p80` get paired bars (paired with the
 profile's typical median / selected-cohort mean / strong-strike P80 respectively); other
@@ -121,15 +113,25 @@ link-only list.
 - Comparisons are descriptive; never goal denominators; no handicap inference (stated in UI).
 - Missing/unknown metadata is displayed as such, never guessed.
 
-## Verification
+## Example
 
-From `app/`: `npm test` (56 files, 721 tests — incl. `src/domain/privateReferences.test.ts`
-(17) and `src/components/privateBenchmark.test.ts` (13), all synthetic), `npm run typecheck`,
-`npm run lint`, `npm run build` and `npm run build -- --base=/shotwise/` (dedicated CSS
-bundled; showcase still absent from `dist/`). Not run here: `npm run test:db` (no database
-changes; local Supabase stack not required for this slice) and `npm run test:e2e` (browser
-suite runs in the parent thread; the change is additive and keeps all existing accessible
-names).
+The following data is synthetic and only illustrates the format.
+
+```json
+{
+  "kind": "shotwise-private-references",
+  "formatVersion": 2,
+  "permission": {"status": "own-measurement", "evidence": "Synthetic example only"},
+  "records": [{
+    "club": "7i", "metric": "carry", "statistic": "mean", "unit": "m", "value": 145,
+    "basis": "premium-flat", "venue": "range", "normalization": "inrange-export",
+    "population": {"label": "Synthetic example"}, "methodology": "Synthetic full swings",
+    "uncertainty": {"kind": "unknown"}, "sampleSize": "12 synthetic shots",
+    "publisher": {"name": "Example", "url": "https://example.org/", "publicationDate": null, "accessedOn": "2026-12-14"},
+    "recordedAt": "2026-12-14", "source": "local-import"
+  }]
+}
+```
 
 ## Limitations
 

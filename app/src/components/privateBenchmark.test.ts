@@ -69,7 +69,7 @@ function record(overrides: Record<string, unknown> = {}) {
     uncertainty: { kind: 'sd', value: 4 },
     basis: 'premium-flat',
     venue: 'range',
-    normalization: 'actual',
+    normalization: 'inrange-export',
     population: { label: 'synthetic cohort A', skill: '10-14.9 handicap' },
     methodology: 'synthetic launch-monitor range test',
     sampleSize: 'synthetic n = 40 players',
@@ -105,7 +105,7 @@ const renderSection = (
     h(PrivateBenchmarkSection, {
       club: '7i',
       basis: 'premium-flat',
-      view: view7i(),
+      view: { ...view7i(), referenceEquipment: { name: 'Test', loftDeg: 32 } },
       file,
       selectedPopulation,
       onSelectPopulation: () => {},
@@ -117,18 +117,16 @@ describe('PrivateBenchmarkSection', () => {
     expect(renderSection(undefined)).toBe('');
   });
 
-  it('shows the session-only hint and points at the link-only fallback when no file is loaded', () => {
-    const html = renderSection(null);
-    expect(html).toContain('No private reference file loaded');
-    expect(html).toContain('linked external references below');
-    expect(html).toContain('never goals');
+  it('leaves the existing link-only state alone without a file', () => {
+    expect(renderSection(null)).toBe('');
   });
-
   it('renders paired bars: measured median vs the selected reference population', () => {
     const html = renderSection(fileOf([record()]));
     // measured typical median 150 m (148..152) vs reference 155 m
     expect(html).toContain('Your typical carry (median)');
-    expect(html).toContain('Reference · synthetic cohort A — 10-14.9 handicap (median)');
+    expect(html).toContain(
+      'Reference · synthetic cohort A — 10-14.9 handicap (median)',
+    );
     expect(html).toContain('150 m');
     expect(html).toContain('155 m');
     expect(html).toContain('you vs reference');
@@ -138,14 +136,18 @@ describe('PrivateBenchmarkSection', () => {
   });
 
   it('labels strong-strike potential distinctly when the reference statistic is P80', () => {
-    const html = renderSection(fileOf([record({ statistic: 'p80', value: 162 })]));
+    const html = renderSection(
+      fileOf([record({ statistic: 'p80', value: 162 })]),
+    );
     expect(html).toContain('Strong-strike potential (P80)');
     expect(html).toContain('not an overall score');
     expect(html).toContain('(P80)');
   });
 
   it('pairs a mean reference with the selected-cohort mean', () => {
-    const html = renderSection(fileOf([record({ statistic: 'mean', value: 156 })]));
+    const html = renderSection(
+      fileOf([record({ statistic: 'mean', value: 156 })]),
+    );
     expect(html).toContain('Your mean carry (selected cohort)');
     expect(html).toContain('156 m');
   });
@@ -165,7 +167,10 @@ describe('PrivateBenchmarkSection', () => {
     // default selection is the first population
     expect(html).toContain('155 m');
     // selecting the other population renders its value instead
-    const htmlB = renderSection(file, 'synthetic cohort B :: 0-4.9 handicap');
+    const htmlB = renderSection(
+      file,
+      '["synthetic cohort B","0-4.9 handicap",null]',
+    );
     expect(htmlB).toContain('168 m');
     expect(htmlB).not.toContain('Reference · synthetic cohort A');
   });
@@ -195,14 +200,17 @@ describe('PrivateBenchmarkSection', () => {
   it('PrivateProvenance carries methodology, sample, basis, loft, uncertainty, permission and the no-handicap/no-goal disclaimer', () => {
     const file = fileOf([record()]);
     const html = renderToStaticMarkup(
-      h(PrivateProvenance, { records: file.records, permission: file.permission }),
+      h(PrivateProvenance, {
+        records: file.records,
+        permission: file.permission,
+      }),
     );
     expect(html).toContain('synthetic launch-monitor range test');
     expect(html).toContain('n = 40');
-    expect(html).toContain('± 4.0 m (sd)');
+    expect(html).toContain('4.0 m (sd)');
     expect(html).toContain('premium ball · flat');
     expect(html).toContain('32° loft');
-    expect(html).toContain('actual conditions');
+    expect(html).toContain('Inrange as exported');
     expect(html).toContain('written-permission');
     expect(html).toContain('never stored or uploaded');
     expect(html).toContain('never a goal');
@@ -210,12 +218,19 @@ describe('PrivateBenchmarkSection', () => {
   });
 
   it('marks an unknown normalization as never compared and a missing uncertainty as not stated', () => {
-    const html = renderSection(fileOf([record({ normalization: 'unknown', uncertainty: undefined })]));
+    const html = renderSection(
+      fileOf([record({ normalization: 'unknown', uncertainty: undefined })]),
+    );
     expect(html).toContain('Not compared');
     expect(html).toContain('normalization mismatch');
-    const file2 = fileOf([record({ uncertainty: { kind: 'unknown', note: 'not published' } })]);
+    const file2 = fileOf([
+      record({ uncertainty: { kind: 'unknown', note: 'not published' } }),
+    ]);
     const html2 = renderToStaticMarkup(
-      h(PrivateProvenance, { records: file2.records, permission: file2.permission }),
+      h(PrivateProvenance, {
+        records: file2.records,
+        permission: file2.permission,
+      }),
     );
     expect(html2).toContain('uncertainty not stated (not published)');
   });

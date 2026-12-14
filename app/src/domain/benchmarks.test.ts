@@ -531,7 +531,7 @@ describe('benchmark-2 reference records and compatibility (B1)', () => {
     expect(benchmarkCoverageForClub('driver', records)).toEqual(['carry']);
     expect(benchmarkCoverageForClub('7i', records)).toEqual([]); // club-specific record does not cover 7i
     const clubLess: BenchmarkReferenceRecord = { ...driverMeanCarryCourse, club: undefined };
-    expect(benchmarkCoverageForClub('7i', [clubLess])).toEqual(['carry']); // club-less record covers all clubs
+    expect(benchmarkCoverageForClub('7i', [clubLess])).toEqual([]); // missing identity cannot establish numerical coverage
     expect(benchmarkCoverageForClub('?', records)).toEqual([]);
   });
 
@@ -563,7 +563,8 @@ describe('benchmark-2 reference records and compatibility (B1)', () => {
     expect(asRecord.source).toBe('private-user');
     expect(asRecord.ballBasis).toBe('premium-ball');
     expect(asRecord.metric).toBe('carry');
-    // compatibility of a private premium-flat carry mean vs a premium-flat measurement
+    // Legacy files lack permission, population and atmospheric metadata.
+    expect(asRecord.normalization).toBe('unknown');
     expect(asRecord.basis).toBe('premium-flat');
     expect(
       referenceRecordCompatibility(asRecord, {
@@ -573,7 +574,7 @@ describe('benchmark-2 reference records and compatibility (B1)', () => {
         venue: 'range',
         club: '7i',
       }).compatible,
-    ).toBe(true);
+    ).toBe(false);
     // …but never against the unadjusted premium basis
     expect(
       referenceRecordCompatibility(asRecord, {

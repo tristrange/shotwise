@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import {
+  localReferenceFileSchema,
   benchmarkMetricKindSchema,
   benchmarkStatisticSchema,
   canonicalUnitForMetric,
-  normalizeBenchmarkClub,
+  numericClubKey,
   referenceRecordCompatibility,
   type BenchmarkMetricKind,
   type BenchmarkReferenceRecord,
@@ -16,7 +17,7 @@ import { dateSchema, referenceBasisSchema, type ReferenceBasis } from './model';
  * Private benchmark profiles (roadmap §16, track B2) — extended local
  * reference-file format, `formatVersion: 2` of the B1
  * `shotwise-private-references` kind (B1's v1 stays readable through
- * `parseLocalReferenceFile` in benchmarks.ts and is unchanged).
+ * `parseLocalReferenceFile` in benchmarks.ts, with missing metadata left unknown).
  *
  * B2 rules (docs/benchmark-private.md):
  *  - The file must carry an EXPLICIT provenance permission; without an
@@ -38,7 +39,8 @@ import { dateSchema, referenceBasisSchema, type ReferenceBasis } from './model';
  */
 
 export const PRIVATE_REFERENCE_FORMAT_VERSION = 2;
-export const PRIVATE_REFERENCE_FILE_KIND = 'shotwise-private-references';
+export const PRIVATE_REFERENCE_FILE_KIND =
+  localReferenceFileSchema.shape.kind.value;
 
 /** Maximum accepted file size — compact by design; bigger files are rejected. */
 export const PRIVATE_REFERENCE_FILE_MAX_BYTES = 512 * 1024;
@@ -94,13 +96,18 @@ export function convertToCanonical(
  *                             (e.g. a fitting session).
  */
 export const provenancePermissionSchema = z.object({
-  status: z.enum(['owner-personal-use', 'written-permission', 'own-measurement']),
+  status: z.enum([
+    'owner-personal-use',
+    'written-permission',
+    'own-measurement',
+  ]),
   /** Human-readable evidence, e.g. the license reference or "my fitting session 2026-11". */
   evidence: z.string().trim().min(1).max(300),
   /** Optional https URL of the written permission / license. */
   url: z
     .string()
     .trim()
+    .url()
     .regex(/^https:\/\/.+/, 'permission url must be https')
     .max(500)
     .optional(),
@@ -114,6 +121,7 @@ export const publisherSchema = z.object({
   url: z
     .string()
     .trim()
+    .url()
     .regex(/^https:\/\/.+/, 'publisher url must be https')
     .max(500),
   publicationDate: dateSchema.nullable(),
@@ -126,7 +134,12 @@ export type Publisher = z.infer<typeof publisherSchema>;
  *  `skill` is optional but when present explicit — the UI renders
  *  "skill not stated" rather than inventing one. */
 export const populationSchema = z.object({
-  label: z.string().trim().min(1).max(200),
+  label: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .refine((x) => !/^(unknown|unspecified|n\/a)$/i.test(x)),
   skill: z.string().trim().min(1).max(120).optional(),
   note: z.string().trim().max(200).optional(),
 });
@@ -149,6 +162,7 @@ export type Uncertainty = z.infer<typeof uncertaintySchema>;
 /** 'actual' | 'unknown' | 'normalized:<convention>' — same contract as B1. */
 export const normalizationSchema = z.union([
   z.literal('actual'),
+  z.literal('inrange-export'),
   z.literal('unknown'),
   z.templateLiteral([z.literal('normalized:'), z.string().min(1)]),
 ]);
@@ -173,7 +187,10 @@ export const privateReferenceRecordSchema = z
      *  `value` is computed and must agree (within 0.5 %) — disagreements are
      *  rejected so no unit is ever guessed. */
     original: z
-      .object({ value: z.number().positive().max(100000), unit: originalUnitSchema })
+      .object({
+        value: z.number().positive().max(100000),
+        unit: originalUnitSchema,
+      })
       .optional(),
     uncertainty: uncertaintySchema.optional(),
     /** Exact measurement basis incl. flat vs unadjusted ('unknown' is allowed
@@ -200,8 +217,13 @@ export const privateReferenceRecordSchema = z
   .refine(
     (r) => {
       if (!r.original) return true;
-      if (!convertibleUnitsForMetric(r.metric).includes(r.original.unit)) return false;
-      const converted = convertToCanonical(r.original.value, r.original.unit, r.metric);
+      if (!convertibleUnitsForMetric(r.metric).includes(r.original.unit))
+        return false;
+      const converted = convertToCanonical(
+        r.original.value,
+        r.original.unit,
+        r.metric,
+      );
       if (converted === null) return false;
       return Math.abs(converted - r.value) <= Math.max(0.005 * r.value, 1e-9);
     },
@@ -212,21 +234,36 @@ export const privateReferenceRecordSchema = z
     },
   );
 
-export type PrivateReferenceRecordInput = z.infer<typeof privateReferenceRecordSchema>;
+export type PrivateReferenceRecordInput = z.infer<
+  typeof privateReferenceRecordSchema
+>;
 
 /** A parsed record with its normalized club key attached. */
-export type PrivateReferenceRecord = PrivateReferenceRecordInput & { clubKey: string };
+export type PrivateReferenceRecord = PrivateReferenceRecordInput & {
+  clubKey: string;
+};
 
-export const privateReferenceFileSchema = z.object({
+export const privateReferenceFileSchema = localReferenceFileSchema.extend({
   formatVersion: z.literal(PRIVATE_REFERENCE_FORMAT_VERSION),
   kind: z.literal(PRIVATE_REFERENCE_FILE_KIND),
   note: z.string().trim().max(500).optional(),
   /** Explicit provenance permission — without it the file is rejected. */
   permission: provenancePermissionSchema,
-  records: z.array(privateReferenceRecordSchema).min(1).max(500),
+  records: z
+    .array(privateReferenceRecordSchema)
+    .min(1)
+    .max(500)
+    .refine(
+      (rows) =>
+        new Set(rows.map((r) => JSON.stringify(r))).size === rows.length,
+      'Duplicate reference',
+    ),
 });
 
-export type PrivateReferenceFile = Omit<z.infer<typeof privateReferenceFileSchema>, 'records'> & {
+export type PrivateReferenceFile = Omit<
+  z.infer<typeof privateReferenceFileSchema>,
+  'records'
+> & {
   records: PrivateReferenceRecord[];
 };
 
@@ -237,7 +274,9 @@ export type ParsePrivateReferenceFileResult = {
 };
 
 /** Parse a private reference file (format v2); returns problems, never throws. */
-export function parsePrivateReferenceFile(json: unknown): ParsePrivateReferenceFileResult {
+export function parsePrivateReferenceFile(
+  json: unknown,
+): ParsePrivateReferenceFileResult {
   const parsed = privateReferenceFileSchema.safeParse(json);
   if (!parsed.success)
     return {
@@ -252,7 +291,7 @@ export function parsePrivateReferenceFile(json: unknown): ParsePrivateReferenceF
       ...parsed.data,
       records: parsed.data.records.map((r) => ({
         ...r,
-        clubKey: normalizeBenchmarkClub(r.club),
+        clubKey: numericClubKey(r.club),
       })),
     },
     problems: [],
@@ -260,19 +299,28 @@ export function parsePrivateReferenceFile(json: unknown): ParsePrivateReferenceF
 }
 
 /** Parse file text (JSON) with a size cap; returns problems, never throws. */
-export function parsePrivateReferenceFileText(text: string): ParsePrivateReferenceFileResult {
-  if (text.length > PRIVATE_REFERENCE_FILE_MAX_BYTES)
+export function parsePrivateReferenceFileText(
+  text: string,
+): ParsePrivateReferenceFileResult {
+  if (
+    new TextEncoder().encode(text).byteLength > PRIVATE_REFERENCE_FILE_MAX_BYTES
+  )
     return {
       ok: false,
       problems: [
-        `file too large (${text.length} bytes > ${PRIVATE_REFERENCE_FILE_MAX_BYTES}) — private reference files are meant to be compact`,
+        `file too large (limit ${PRIVATE_REFERENCE_FILE_MAX_BYTES} bytes) — private reference files are meant to be compact`,
       ],
     };
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch (e) {
-    return { ok: false, problems: [`not valid JSON: ${e instanceof Error ? e.message : String(e)}`] };
+    return {
+      ok: false,
+      problems: [
+        `not valid JSON: ${e instanceof Error ? e.message : String(e)}`,
+      ],
+    };
   }
   return parsePrivateReferenceFile(json);
 }
@@ -282,7 +330,9 @@ export function parsePrivateReferenceFileText(text: string): ParsePrivateReferen
 // ---------------------------------------------------------------------
 
 /** Ball basis implied by an exact reference basis (flat variants included). */
-export function ballBasisForBasis(basis: ReferenceBasis): 'range-ball' | 'premium-ball' | 'unknown' {
+export function ballBasisForBasis(
+  basis: ReferenceBasis,
+): 'range-ball' | 'premium-ball' | 'unknown' {
   if (basis === 'range' || basis === 'range-flat') return 'range-ball';
   if (basis === 'premium' || basis === 'premium-flat') return 'premium-ball';
   return 'unknown';
@@ -295,7 +345,7 @@ export function populationLabel(p: Population): string {
 
 /** Stable key for grouping/selecting populations. */
 export function populationKey(p: Population): string {
-  return `${p.label}${p.skill ? ` :: ${p.skill}` : ''}`;
+  return JSON.stringify([p.label, p.skill ?? null, p.note ?? null]);
 }
 
 /**
@@ -323,7 +373,9 @@ export function privateRecordToBenchmarkRecord(
     venue: record.venue,
     ballBasis: ballBasisForBasis(record.basis),
     normalization: record.normalization,
-    sampleSize: record.sampleN ? `${record.sampleSize} (n = ${record.sampleN})` : record.sampleSize,
+    sampleSize: record.sampleN
+      ? `${record.sampleSize} (n = ${record.sampleN})`
+      : record.sampleSize,
     retrievedAt: record.publisher.accessedOn,
   };
 }
@@ -333,7 +385,7 @@ export function privateRecordsForClub(
   file: PrivateReferenceFile,
   club: string,
 ): PrivateReferenceRecord[] {
-  const key = normalizeBenchmarkClub(club);
+  const key = numericClubKey(club);
   return file.records.filter((r) => r.clubKey === key);
 }
 
@@ -354,16 +406,30 @@ export function privateCompatibilityForClub(
   file: PrivateReferenceFile,
   club: string,
   measurement: Omit<MeasurementSummary, 'statistic'>,
-): { compatible: PrivateCompatibility[]; incompatible: PrivateCompatibility[] } {
+): {
+  compatible: PrivateCompatibility[];
+  incompatible: PrivateCompatibility[];
+} {
   const compatible: PrivateCompatibility[] = [];
   const incompatible: PrivateCompatibility[] = [];
   for (const record of privateRecordsForClub(file, club)) {
-    const benchmarkRecord = privateRecordToBenchmarkRecord(record, file.permission);
+    const benchmarkRecord = privateRecordToBenchmarkRecord(
+      record,
+      file.permission,
+    );
     const verdict = referenceRecordCompatibility(benchmarkRecord, {
       ...measurement,
       statistic: record.statistic,
     });
-    (verdict.compatible ? compatible : incompatible).push({ record, benchmarkRecord, verdict });
+    if (record.equipment && record.equipment !== measurement.equipment) {
+      verdict.compatible = false;
+      verdict.reasons.push('equipment mismatch or unknown equipment');
+    }
+    (verdict.compatible ? compatible : incompatible).push({
+      record,
+      benchmarkRecord,
+      verdict,
+    });
   }
   return { compatible, incompatible };
 }
@@ -390,10 +456,13 @@ export function recordsForPopulation(
 
 /** Statistics this feature can pair with a measured value on a club profile. */
 export const PROFILE_COMPARABLE_STATISTICS = ['median', 'mean', 'p80'] as const;
-export type ProfileComparableStatistic = (typeof PROFILE_COMPARABLE_STATISTICS)[number];
+export type ProfileComparableStatistic =
+  (typeof PROFILE_COMPARABLE_STATISTICS)[number];
 
 export function isProfileComparableStatistic(
   statistic: string,
 ): statistic is ProfileComparableStatistic {
-  return (PROFILE_COMPARABLE_STATISTICS as readonly string[]).includes(statistic);
+  return (PROFILE_COMPARABLE_STATISTICS as readonly string[]).includes(
+    statistic,
+  );
 }
