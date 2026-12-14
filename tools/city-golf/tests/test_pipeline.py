@@ -131,7 +131,8 @@ class PipelineFilesTest(unittest.TestCase):
             out = Path(tmp) / "out"
             stats = det.detect_files(str(scene / "synthetic_rgb.png"), str(scene / "synthetic_nir.png"),
                                      tuple(meta["bbox"]), meta["crs"],
-                                     out / "candidates.geojson", out / "overlay.png")
+                                     out / "candidates.geojson", out / "review" / "overlay.png")
+            self.assertTrue((out / "review" / "overlay.png").is_file())
             gj = out / "candidates.geojson"
             self.assertTrue(gj.exists())
             self.assertEqual(stats["outputs"]["geojson"]["sha256"],

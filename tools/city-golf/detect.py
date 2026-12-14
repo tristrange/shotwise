@@ -420,6 +420,7 @@ def detect_files(rgb_path: str, nir_path: str | None, bbox, crs: str, out_geojso
     out_geojson = paths.ensure_outside_repo(out_geojson)
     if out_overlay is not None:
         out_overlay = paths.ensure_outside_repo(out_overlay)
+        out_overlay.parent.mkdir(parents=True, exist_ok=True)
     if crs != cfg.PILOT_CRS or not np.isfinite(bbox).all() or bbox[0]>=bbox[2] or bbox[1]>=bbox[3]:
         raise SystemExit("Expected positive EPSG:25832 extent")
     params = params or cfg.DETECT_PARAMS
