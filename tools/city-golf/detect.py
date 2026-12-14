@@ -1,0 +1,478 @@
+# /// script
+# requires-python = ">=3.13"
+# dependencies = ["numpy>=2.0", "pillow>=10.0", "pyproj>=3.6"]
+# ///
+"""Classical-CV candidate identification of green / fairway / bunker / water.
+
+Semi-automatic, deterministic, dependency-light pipeline for the City Golf
+Copenhagen pilot area. It runs on any georeferenced RGB(A) raster (optionally
+with a NIR band) and emits *candidate* polygons only: every feature carries
+status="candidate" and verification="unverified". Nothing here is
+authoritative geometry and no hole routing is produced; a human reviews the
+overlay and confirms/rejects candidates (see docs/city-golf-aerial.md and
+ADR-0009: unmapped/unknown areas stay unknown, never fabricated).
+
+Method: HSV / NDWI thresholding -> binary morphology -> connected components
+-> size filters -> Moore boundary tracing -> Douglas-Peucker simplification ->
+GeoJSON (WGS84) + overlay PNG.
+
+Usage:
+    uv run --python 3.13 tools/city-golf/detect.py detect \
+        --rgb tile.png [--nir nir.png] \
+        --bbox 724373.92,6170892.10,725592.20,6172618.68 --crs EPSG:25832 \
+        --out candidates.geojson --overlay overlay.png
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pilot_config as cfg  # noqa: E402
+
+CLASS_COLORS = {  # RGB overlay colors
+    "green": (255, 0, 255), "fairway": (0, 255, 0),
+    "bunker": (255, 200, 0), "water": (0, 120, 255),
+}
+
+
+# ---------------------------------------------------------------- color ----
+def load_rgb(path: str | Path) -> np.ndarray:
+    img = Image.open(path)
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGB")
+    arr = np.asarray(img)
+    return arr[..., :3].copy()
+
+
+def load_band(path: str | Path) -> np.ndarray:
+    img = Image.open(path)
+    return np.asarray(img.convert("L")).copy()
+
+
+def rgb_to_hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Vectorized RGB->HSV. Returns h in [0,360), s,v in [0,1] (float32)."""
+    a = rgb.astype(np.float32) / 255.0
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    mx = a.max(axis=2)
+    mn = a.min(axis=2)
+    diff = mx - mn
+    v = mx
+    s = np.where(mx > 0, diff / np.maximum(mx, 1e-9), 0.0)
+    h = np.zeros_like(mx)
+    mask = diff > 1e-9
+    rc = np.where(mask, (mx - r) / np.where(mask, diff, 1), 0)
+    gc = np.where(mask, (mx - g) / np.where(mask, diff, 1), 0)
+    bc = np.where(mask, (mx - b) / np.where(mask, diff, 1), 0)
+    h = np.where(mask & (mx == r), bc - gc, h)
+    h = np.where(mask & (mx == g), 2.0 + rc - bc, h)
+    h = np.where(mask & (mx == b), 4.0 + gc - rc, h)
+    h = (h * 60.0) % 360.0
+    h = np.where(mask, h, 0.0)
+    return h.astype(np.float32), s.astype(np.float32), v.astype(np.float32)
+
+
+def class_masks(rgb: np.ndarray, nir: np.ndarray | None, p: dict) -> dict[str, np.ndarray]:
+    h, s, v = rgb_to_hsv(rgb)
+    r = rgb[..., 0].astype(np.int16)
+    g = rgb[..., 1].astype(np.int16)
+    b = rgb[..., 2].astype(np.int16)
+    veg = (s >= p["veg"]["s_min"]) & (v >= p["veg"]["v_min"]) & \
+          (h >= p["veg"]["h_min"]) & (h <= p["veg"]["h_max"])
+    green = veg & (s >= p["green"]["s_min"]) & (v <= p["green"]["v_max"])
+    fairway = veg & ~green & (v >= p["fairway"]["v_min"])
+    bunker = (v >= p["bunker"]["v_min"]) & (s <= p["bunker"]["s_max"]) & \
+             (h >= p["bunker"]["h_min"]) & (h <= p["bunker"]["h_max"]) & (r >= b)
+    if nir is not None:
+        nir_f = nir.astype(np.float32)
+        g_f = g.astype(np.float32)
+        ndwi = (g_f - nir_f) / np.maximum(g_f + nir_f, 1e-6)
+        water = (ndwi >= p["water"]["ndwi_min"]) & (v <= p["water"]["v_max"]) & (b >= r)
+    else:
+        w = p["water"]
+        water = (b >= r + w["fallback_b_r_margin"]) & (b >= g) & (v <= w["fallback_v_max"])
+    return {"green": green, "fairway": fairway, "bunker": bunker, "water": water}
+
+
+# ------------------------------------------------------------ morphology ----
+def _shift_min_max(mask: np.ndarray, k: int, fn) -> np.ndarray:
+    """Min/max filter with a k x k square kernel via shifted comparisons."""
+    pad = k // 2
+    padded = np.pad(mask, pad, mode="constant", constant_values=False)
+    out = padded[: mask.shape[0], : mask.shape[1]].copy()
+    for dr in range(k):
+        for dc in range(k):
+            out = fn(out, padded[dr : dr + mask.shape[0], dc : dc + mask.shape[1]])
+    return out
+
+
+def erode(mask: np.ndarray, k: int) -> np.ndarray:
+    return _shift_min_max(mask, k, np.minimum)
+
+
+def dilate(mask: np.ndarray, k: int) -> np.ndarray:
+    return _shift_min_max(mask, k, np.maximum)
+
+
+def open_(mask: np.ndarray, k: int) -> np.ndarray:
+    return dilate(erode(mask, k), k)
+
+
+def close_(mask: np.ndarray, k: int) -> np.ndarray:
+    return erode(dilate(mask, k), k)
+
+
+def clean_mask(mask: np.ndarray, p: dict, cls: str) -> np.ndarray:
+    m = p["morph"]
+    if cls == "bunker":
+        return close_(open_(mask, m["bunker_open_k"]), m["bunker_open_k"])
+    if cls == "water":
+        return close_(open_(mask, m["open_k"]), m["water_close_k"])
+    return close_(open_(mask, m["open_k"]), m["close_k"])
+
+
+# --------------------------------------------------------- components -------
+def block_reduce_any(mask: np.ndarray, factor: int) -> np.ndarray:
+    if factor <= 1:
+        return mask
+    h, w = mask.shape
+    ph = (-h) % factor
+    pw = (-w) % factor
+    m = np.pad(mask, ((0, ph), (0, pw)))
+    h2, w2 = m.shape
+    return m.reshape(h2 // factor, factor, w2 // factor, factor).any(axis=(1, 3))
+
+
+def label_components(mask: np.ndarray) -> tuple[np.ndarray, int]:
+    """Run-based two-pass union-find labeling. Returns (labels int32, count)."""
+    h, w = mask.shape
+    labels = np.zeros((h, w), dtype=np.int32)
+    parent: list[int] = []
+
+    def find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+
+    prev: list[tuple[int, int, int]] = []  # (start, end, run_id) of previous row
+    run_id = 0
+    for r in range(h):
+        row = mask[r]
+        if not row.any():
+            prev = []
+            continue
+        d = np.diff(np.concatenate(([0], row.view(np.int8), [0])))
+        starts = np.flatnonzero(d == 1)
+        ends = np.flatnonzero(d == -1)
+        curr: list[tuple[int, int, int]] = []
+        for s, e in zip(starts.tolist(), ends.tolist()):
+            overlapping = [pr for pr in prev if pr[0] < e and s < pr[1]]
+            if not overlapping:
+                parent.append(run_id)
+                rid = run_id
+                run_id += 1
+            else:
+                rid = find(overlapping[0][2])
+                for pr in overlapping[1:]:
+                    union(rid, pr[2])
+            labels[r, s:e] = rid + 1  # 1-based; 0 = background
+            curr.append((s, e, rid))
+        prev = curr
+    if run_id == 0:
+        return labels, 0
+    roots = np.array([find(i) for i in range(run_id)], dtype=np.int32)
+    uniq, compact = np.unique(roots, return_inverse=True)
+    labels = np.where(labels > 0, compact[roots[np.maximum(labels - 1, 0)]] + 1, 0).astype(np.int32)
+    return labels, len(uniq)
+
+
+# ------------------------------------------------------------ contours ------
+# clockwise 8-neighborhood (dr, dc)
+_NB = [(-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1)]
+
+
+def moore_trace(mask: np.ndarray, start: tuple[int, int]) -> list[tuple[int, int]]:
+    """Moore-neighbor boundary tracing with Jacob's stopping criterion."""
+    h, w = mask.shape
+    boundary: list[tuple[int, int]] = [start]
+    # initial backtrack: pixel before start in raster order
+    sr, sc = start
+    if sc > 0 and mask[sr, sc - 1]:
+        b = (sr, sc - 1)
+    else:
+        b = (sr - 1, sc - 1) if sr > 0 and sc > 0 else (sr, sc - 1) if sc > 0 else (sr - 1, sc)
+    p = start
+    second: tuple[int, int] | None = None
+    max_iter = 8 * h * w + 16
+    for _ in range(max_iter):
+        pr, pc = p
+        br, bc = b
+        # index of backtrack direction relative to p
+        try:
+            bi = _NB.index((br - pr, bc - pc))
+        except ValueError:
+            bi = 0
+        found = None
+        for step in range(1, 9):
+            dr, dc = _NB[(bi + step) % 8]
+            nr, nc = pr + dr, pc + dc
+            if 0 <= nr < h and 0 <= nc < w and mask[nr, nc]:
+                found = (nr, nc)
+                b = (pr + _NB[(bi + step - 1) % 8][0], pc + _NB[(bi + step - 1) % 8][1])
+                break
+        if found is None:
+            break  # isolated pixel
+        if second is None:
+            second = found
+        elif found == start and p == boundary[-1] and len(boundary) > 2 and found == second:
+            break
+        if found == start and len(boundary) > 2:
+            # stop when we revisit the start pixel after having moved
+            boundary.append(found)
+            break
+        boundary.append(found)
+        p = found
+    return boundary
+
+
+def douglas_peucker(points: list[tuple[float, float]], eps: float) -> list[tuple[float, float]]:
+    if len(points) < 3:
+        return points
+    keep = [False] * len(points)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(points) - 1)]
+    while stack:
+        i0, i1 = stack.pop()
+        if i1 <= i0 + 1:
+            continue
+        x0, y0 = points[i0]
+        x1, y1 = points[i1]
+        dx, dy = x1 - x0, y1 - y0
+        norm = (dx * dx + dy * dy) ** 0.5
+        best, best_d = -1, -1.0
+        for i in range(i0 + 1, i1):
+            x, y = points[i]
+            if norm == 0:
+                d = ((x - x0) ** 2 + (y - y0) ** 2) ** 0.5
+            else:
+                d = abs(dy * x - dx * y + x1 * y0 - y1 * x0) / norm
+            if d > best_d:
+                best, best_d = i, d
+        if best_d > eps:
+            keep[best] = True
+            stack.append((i0, best))
+            stack.append((best, i1))
+    return [pt for pt, k in zip(points, keep) if k]
+
+
+# ------------------------------------------------------------- detect -------
+def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
+                      params: dict, source: dict) -> tuple[list[dict], dict]:
+    """Run detection. bbox = (minx, miny, maxx, maxy) in *crs*.
+
+    Returns (features, stats). Features are dicts with pixel-space geometry
+    plus geo coordinates in *crs*; conversion to WGS84 happens in to_geojson.
+    """
+    p = params
+    h, w = rgb.shape[:2]
+    minx, miny, maxx, maxy = bbox
+    px_e = (maxx - minx) / w
+    px_n = (maxy - miny) / h
+    px_area = px_e * px_n
+
+    masks = class_masks(rgb, nir, p)
+    stats: dict = {"image": [w, h], "px_m": [px_e, px_n], "counts": {}}
+    features: list[dict] = []
+    for cls in cfg.CLASSES:
+        cleaned = clean_mask(masks[cls], p, cls)
+        factor = max(1, int(np.ceil(max(cleaned.shape) / p["max_work_dim"])))
+        work = block_reduce_any(cleaned, factor)
+        labels, n = label_components(work)
+        amin, amax = p["area_m2"][cls]
+        for lab in range(1, n + 1):
+            comp = labels == lab
+            n_work = int(comp.sum())
+            n_full = n_work * factor * factor
+            area_m2 = n_full * px_area
+            if area_m2 < amin or area_m2 > amax:
+                continue
+            rs, cs = np.nonzero(comp)
+            fill = n_work / max(1, (rs.max() - rs.min() + 1) * (cs.max() - cs.min() + 1))
+            if fill < p["min_fill"]:
+                continue
+            # boundary trace on the working-resolution component
+            sub = comp
+            start = (int(rs[0]), int(cs[0]))
+            trace = moore_trace(sub, start)
+            if len(trace) < 3:
+                r0, r1, c0, c1 = rs.min(), rs.max(), cs.min(), cs.max()
+                ring_work = [(r0, c0), (r0, c1), (r1, c1), (r1, c0)]
+            else:
+                ring_work = trace
+            pts = [(c, r) for r, c in ring_work]  # (x=col, y=row)
+            simplified = douglas_peucker([(float(x), float(y)) for x, y in pts], p["simplify_eps_px"])
+            if len(simplified) < 3:
+                simplified = [(float(x), float(y)) for x, y in pts]
+            # scale working coords back to full-res pixel coords, then to CRS
+            ring = []
+            for x, y in simplified:
+                fx = (x * factor + factor / 2.0)
+                fy = (y * factor + factor / 2.0)
+                ring.append((minx + fx * px_e, maxy - fy * px_n))
+            if ring[0] != ring[-1]:
+                ring.append(ring[0])
+            # confidence: fill ratio + component compactness proxy, clipped
+            conf = float(np.clip(0.6 * fill + 0.4 * min(1.0, n_work / 50.0), 0.0, 1.0))
+            features.append({
+                "class": cls,
+                "ring_crs": ring,
+                "crs": crs,
+                "area_m2": round(area_m2, 1),
+                "n_pixels": n_full,
+                "confidence": round(conf, 3),
+                "bbox_crs": [minx + cs.min() * factor * px_e, maxy - rs.max() * factor * px_n,
+                             minx + (cs.max() + 1) * factor * px_e, maxy - (rs.min()) * factor * px_n],
+            })
+    # kept candidates per class
+    stats["counts"] = {cls: sum(1 for f in features if f["class"] == cls) for cls in cfg.CLASSES}
+    features.sort(key=lambda f: (f["class"], -f["area_m2"]))
+    for i, f in enumerate(features):
+        f["id"] = f"{f['class']}-{i + 1:03d}"
+    stats["source"] = source
+    return features, stats
+
+
+def to_geojson(features: list[dict], source: dict, params: dict) -> dict:
+    """Build a WGS84 (RFC 7946) FeatureCollection; candidates only."""
+    from pyproj import Transformer
+    fc: dict = {
+        "type": "FeatureCollection",
+        "generator": "shotwise tools/city-golf/detect.py (classical CV, deterministic)",
+        "status_note": ("Semi-automatic CANDIDATES only - not authoritative geometry, "
+                        "no hole routing; human review required before any use."),
+        "license": cfg.LICENSE,
+        "attribution": cfg.ATTRIBUTION_ORTHO,
+        "source": source,
+        "params": params,
+        "features": [],
+    }
+    for f in features:
+        tr = Transformer.from_crs(f["crs"], "EPSG:4326", always_xy=True)
+        ring = [list(tr.transform(x, y)) for x, y in f["ring_crs"]]
+        fc["features"].append({
+            "type": "Feature",
+            "id": f["id"],
+            "geometry": {"type": "Polygon", "coordinates": [ring]},
+            "properties": {
+                "class": f["class"],
+                "status": "candidate",
+                "verification": "unverified",
+                "confidence": f["confidence"],
+                "area_m2": f["area_m2"],
+                "n_pixels": f["n_pixels"],
+                "source_crs": f["crs"],
+                "bbox_source_crs": [round(v, 2) for v in f["bbox_crs"]],
+                "method": "classical-cv (HSV/NDWI thresholds + morphology + connected components)",
+            },
+        })
+    return fc
+
+
+def make_overlay(rgb: np.ndarray, features: list[dict], bbox, alpha: float = 0.45) -> np.ndarray:
+    """RGBA overlay with translucent fills + solid boundaries per class."""
+    from PIL import ImageDraw
+    minx, miny, maxx, maxy = bbox
+    h, w = rgb.shape[:2]
+    px_e = (maxx - minx) / w
+    px_n = (maxy - miny) / h
+    base = Image.fromarray(rgb).convert("RGBA")
+    layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(layer)
+    for f in features:
+        col = CLASS_COLORS[f["class"]]
+        ring = [((x - minx) / px_e, (maxy - y) / px_n) for x, y in f["ring_crs"]]
+        draw.polygon(ring, fill=col + (int(255 * alpha),), outline=col + (255,), width=2)
+    out = Image.alpha_composite(base, layer)
+    return np.asarray(out.convert("RGB"))
+
+
+def sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def detect_files(rgb_path: str, nir_path: str | None, bbox, crs: str, out_geojson: str | Path,
+                 out_overlay: str | Path | None, params: dict | None = None) -> dict:
+    params = params or cfg.DETECT_PARAMS
+    rgb = load_rgb(rgb_path)
+    nir = load_band(nir_path) if nir_path else None
+    if nir is not None and nir.shape != rgb.shape[:2]:
+        raise SystemExit(f"NIR shape {nir.shape} != RGB shape {rgb.shape[:2]}")
+    source = {
+        "rgb": {"file": str(rgb_path), "sha256": sha256_bytes(Path(rgb_path).read_bytes())},
+        "nir": ({"file": str(nir_path), "sha256": sha256_bytes(Path(nir_path).read_bytes())}
+                if nir_path else None),
+        "bbox": list(bbox), "crs": crs,
+        "imagery_license": cfg.LICENSE, "imagery_attribution": cfg.ATTRIBUTION_ORTHO,
+        "note": "Raw imagery is kept outside the git checkout; only candidate metadata may be committed, and only after human review.",
+    }
+    features, stats = detect_candidates(rgb, nir, bbox, crs, params, source)
+    fc = to_geojson(features, source, params)
+    out_geojson = Path(out_geojson)
+    out_geojson.parent.mkdir(parents=True, exist_ok=True)
+    gj_bytes = (json.dumps(fc, indent=2, ensure_ascii=False) + "\n").encode()
+    out_geojson.write_bytes(gj_bytes)
+    overlay_sha = None
+    if out_overlay is not None:
+        ov = make_overlay(rgb, features, bbox)
+        Image.fromarray(ov).save(out_overlay)
+        overlay_sha = sha256_bytes(Path(out_overlay).read_bytes())
+    stats["outputs"] = {
+        "geojson": {"file": str(out_geojson), "sha256": sha256_bytes(gj_bytes)},
+        "overlay": ({"file": str(out_overlay), "sha256": overlay_sha} if out_overlay else None),
+    }
+    stats["n_features"] = len(features)
+    return stats
+
+
+def parse_bbox(s: str):
+    parts = [float(x) for x in s.split(",")]
+    if len(parts) != 4:
+        raise SystemExit("--bbox must be minx,miny,maxx,maxy")
+    return tuple(parts)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("detect")
+    d.add_argument("--rgb", required=True)
+    d.add_argument("--nir", default=None)
+    d.add_argument("--bbox", required=True, help="minx,miny,maxx,maxy in --crs")
+    d.add_argument("--crs", default=cfg.PILOT_CRS)
+    d.add_argument("--out", required=True, help="candidates GeoJSON path (outside the repo)")
+    d.add_argument("--overlay", default=None, help="overlay PNG path (outside the repo)")
+    args = ap.parse_args(argv)
+
+    import paths
+    out = paths.ensure_outside_repo(args.out)
+    overlay = paths.ensure_outside_repo(args.overlay) if args.overlay else None
+    stats = detect_files(args.rgb, args.nir, parse_bbox(args.bbox), args.crs, out, overlay)
+    print(json.dumps({k: v for k, v in stats.items() if k != "source"}, indent=2, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
