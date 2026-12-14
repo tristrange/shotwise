@@ -9,7 +9,7 @@ import {
 } from './PrivateBenchmark';
 import { clubProfileViews } from './clubProfileData';
 import { emptyDataset, type Dataset } from '../domain/model';
-import { makeSession, makeShot } from '../domain/fixtures';
+import { makeEquipment, makeSession, makeShot } from '../domain/fixtures';
 import {
   parsePrivateReferenceFile,
   type PrivateReferenceFile,
@@ -42,6 +42,13 @@ function dataset(): Dataset {
       }),
     );
   }
+  const club = makeEquipment({ name: 'Test', loft: '32°' });
+  data.equipment = [club];
+  data.equipmentAssignments = data.shots.map((s) => ({
+    shotId: s.id,
+    equipmentId: club.id,
+    clubLabel: '7i',
+  }));
   return data;
 }
 
@@ -105,7 +112,7 @@ const renderSection = (
     h(PrivateBenchmarkSection, {
       club: '7i',
       basis: 'premium-flat',
-      view: { ...view7i(), referenceEquipment: { name: 'Test', loftDeg: 32 } },
+      view: view7i(),
       file,
       selectedPopulation,
       onSelectPopulation: () => {},
@@ -120,6 +127,30 @@ describe('PrivateBenchmarkSection', () => {
   it('leaves the existing link-only state alone without a file', () => {
     expect(renderSection(null)).toBe('');
   });
+  it('withholds equipment-specific P80 when only the filtered upper tail uses that equipment', () => {
+    const data = dataset();
+    const other = makeEquipment({ name: 'Other', loft: '34°' });
+    data.equipment.push(other);
+    data.equipmentAssignments[0]!.equipmentId = other.id;
+    const view = clubProfileViews(data, 'premium-flat', {
+      ...settings,
+      contact: 'strong',
+    })[0]!;
+    expect(view.referenceEquipment?.mean?.loftDeg).toBe(32);
+    expect(view.referenceEquipment?.p80).toBeUndefined();
+    const file = fileOf([record({ statistic: 'p80' })]);
+    const html = renderToStaticMarkup(
+      h(PrivateBenchmarkSection, {
+        club: '7i',
+        basis: 'premium-flat',
+        view,
+        file,
+      }),
+    );
+    expect(html).toContain('loft mismatch');
+    expect(html).not.toContain('bp-fill-ref');
+  });
+
   it('renders paired bars: measured median vs the selected reference population', () => {
     const html = renderSection(fileOf([record()]));
     // measured typical median 150 m (148..152) vs reference 155 m

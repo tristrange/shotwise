@@ -405,7 +405,11 @@ export type PrivateCompatibility = {
 export function privateCompatibilityForClub(
   file: PrivateReferenceFile,
   club: string,
-  measurement: Omit<MeasurementSummary, 'statistic'>,
+  summary:
+    | Omit<MeasurementSummary, 'statistic'>
+    | ((
+        statistic: PrivateReferenceRecord['statistic'],
+      ) => Omit<MeasurementSummary, 'statistic'>),
 ): {
   compatible: PrivateCompatibility[];
   incompatible: PrivateCompatibility[];
@@ -417,6 +421,8 @@ export function privateCompatibilityForClub(
       record,
       file.permission,
     );
+    const measurement =
+      typeof summary === 'function' ? summary(record.statistic) : summary;
     const verdict = referenceRecordCompatibility(benchmarkRecord, {
       ...measurement,
       statistic: record.statistic,

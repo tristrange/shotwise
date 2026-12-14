@@ -326,14 +326,19 @@ export function PrivateBenchmarkSection({
   if (!file) return null;
   const basisLabel = BASES[basis].label;
   // Inrange imports are range sessions.
-  const verdicts = privateCompatibilityForClub(file, club, {
-    metric: 'carry',
-    basis,
-    venue: 'range',
-    club,
-    loftDeg: view.referenceEquipment?.loftDeg,
-    equipment: view.referenceEquipment?.name,
-    normalization: 'inrange-export',
+  const verdicts = privateCompatibilityForClub(file, club, (statistic) => {
+    const equipment = isProfileComparableStatistic(statistic)
+      ? view.referenceEquipment?.[statistic]
+      : undefined;
+    return {
+      metric: 'carry',
+      basis,
+      venue: 'range',
+      club,
+      loftDeg: equipment?.loftDeg,
+      equipment: equipment?.name,
+      normalization: 'inrange-export',
+    };
   });
   if (!verdicts.compatible.length && !verdicts.incompatible.length) return null;
   // Paired bars exist only for carry records whose statistic this profile can

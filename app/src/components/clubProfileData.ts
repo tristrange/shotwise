@@ -1,3 +1,4 @@
+import { equipmentByCohort } from '../domain/equipment';
 import {
   benchmarkClubGroups,
   directionStats,
@@ -17,7 +18,10 @@ import {
   type ClubRating,
   type FilteredClubRating,
 } from '../domain/ratings';
-import { compareWithReference, type ReferenceComparison } from '../domain/benchmarks';
+import {
+  compareWithReference,
+  type ReferenceComparison,
+} from '../domain/benchmarks';
 import { filterCohort } from '../domain/recap';
 import {
   BASES,
@@ -70,8 +74,9 @@ export type ClubProfileView = {
   total: number;
   /** Carry measured/missing within the selected cohort — same population as `total`. */
   carryMeasured: { n: number; missing: number };
-  /** Selected-cohort carry mean (same population as `total`) — pairs with mean-statistic private references only. */
-  referenceEquipment?: {name:string;loftDeg?:number};
+  referenceEquipment?: Partial<
+    Record<'mean' | 'median' | 'p80', { name: string; loftDeg?: number }>
+  >;
   carryMean: { mean: number | null; n: number; missing: number };
   /** Carry distribution band from the reliability cohort (agrees with the profile spread). */
   band: DistributionBand;
@@ -94,7 +99,10 @@ export type ClubProfileView = {
 };
 
 /** Carry distribution band (P10–P90 + IQR + median) of a shot set, missing-safe. Shared by profile and wedge-practice views. */
-export function carryBandOf(shots: Shot[], carryKey: MetricKey): DistributionBand {
+export function carryBandOf(
+  shots: Shot[],
+  carryKey: MetricKey,
+): DistributionBand {
   const stats = metricStats(shots, carryKey);
   const values = shots.flatMap((s) =>
     s.measurements[carryKey] === null ? [] : [s.measurements[carryKey]],
@@ -111,7 +119,10 @@ export function carryBandOf(shots: Shot[], carryKey: MetricKey): DistributionBan
 export function clubProfileViews(
   data: Dataset,
   basis: Basis,
-  settings: Pick<AnalysisSettings, 'mode' | 'intent' | 'contact' | 'hideLikelyMishits'>,
+  settings: Pick<
+    AnalysisSettings,
+    'mode' | 'intent' | 'contact' | 'hideLikelyMishits'
+  >,
 ): ClubProfileView[] {
   const query = { ...settings, today: localToday() } as const;
   const profiles = clubProfiles(data, basis, query);
@@ -126,11 +137,31 @@ export function clubProfileViews(
     data.userReferenceValues,
     ratingsByClub,
   );
+  const equipmentFor = equipmentByCohort(data);
+  const byId = new Map(data.shots.map((s) => [s.id, s]));
+  function verifiedEquipment(shots: Shot[]) {
+    const bag = equipmentFor(
+      shots.filter((s) => s.measurements[fields.carry] !== null),
+    );
+    if (bag.equipment.length !== 1 || bag.current !== bag.shots) return;
+    const single = data.equipment.find((e) => e.id === bag.equipment[0]?.id);
+    if (!single) return;
+    const loft = single.loft?.trim().match(/^(\d+(?:[.,]\d+)?)\s*°?$/);
+    return {
+      name: single.name,
+      loftDeg: loft ? Number(loft[1]?.replace(',', '.')) : undefined,
+    };
+  }
   return profiles.map((profile) => {
     const club = profile.club;
     // Launch-monitor metrics: the same benchmark-eligible selected cohort the
     // Overview ClubCard uses, so both screens show identical numbers.
-    const selected = selectCohort(data.shots, data.sessions, { ...query, club }, basis);
+    const selected = selectCohort(
+      data.shots,
+      data.sessions,
+      { ...query, club },
+      basis,
+    );
     const clubShots = benchmarkClubGroups(selected, resolved).get(club) ?? [];
     // Distribution band: the profile's reliability cohort (all resolved full
     // swings, mishits and flagged shots included) — the same population as
@@ -150,9 +181,6 @@ export function clubProfileViews(
     // metrics must come from the selected cohort itself, so the coverage
     // popover never pairs a broad numerator with a narrow denominator.
     const band = carryBandOf(reliability, fields.carry);
-    const bag=profile.equipment
-    const single=bag.equipment.length===1 && bag.current===bag.shots ? data.equipment.find(e=>e.id===bag.equipment[0]?.id):undefined
-    const loft=single?.loft?.trim().match(/^(\d+(?:[.,]\d+)?)\s*°?$/)
     const selectedCarry = metricStats(clubShots, fields.carry);
 
     const lateral = directionStats(reliability, 'fromCentre');
@@ -164,14 +192,24 @@ export function clubProfileViews(
         ? {
             label: 'Lateral from centre',
             detail: `${lateral.n} of ${reliability.length} measured`,
-            counts: { n: lateral.n, left: lateral.left, straight: lateral.straight, right: lateral.right },
+            counts: {
+              n: lateral.n,
+              left: lateral.left,
+              straight: lateral.straight,
+              right: lateral.right,
+            },
             launchOnly: false,
           }
         : launchDir.n > 0
           ? {
               label: 'Launch direction',
               detail: `${launchDir.n} of ${reliability.length} measured`,
-              counts: { n: launchDir.n, left: launchDir.left, straight: launchDir.straight, right: launchDir.right },
+              counts: {
+                n: launchDir.n,
+                left: launchDir.left,
+                straight: launchDir.straight,
+                right: launchDir.right,
+              },
               launchOnly: true,
             }
           : null;
@@ -204,15 +242,33 @@ export function clubProfileViews(
       scores: categoryScores(data, basis, query, club, profile),
       rating: ratingsByClub.get(club) ?? null,
       filtered: filteredByClub.get(club) ?? null,
-      historicalAttainment: historicalAutomaticAttainment(data, club, query.today),
-      goalHistory: data.automaticGoalHistory.filter(event => event.club === club),
+      historicalAttainment: historicalAutomaticAttainment(
+        data,
+        club,
+        query.today,
+      ),
+      goalHistory: data.automaticGoalHistory.filter(
+        (event) => event.club === club,
+      ),
       speed: metricStats(clubShots, fields.speed),
       launch: metricStats(clubShots, fields.launch),
       apex: metricStats(clubShots, fields.apex),
       total: clubShots.length,
       carryMeasured: { n: selectedCarry.n, missing: selectedCarry.missing },
-      referenceEquipment: single ? {name:single.name,loftDeg:loft ? Number(loft[1]?.replace(',','.')):undefined}:undefined,
-      carryMean: { mean: selectedCarry.mean, n: selectedCarry.n, missing: selectedCarry.missing },
+      referenceEquipment: {
+        mean: verifiedEquipment(clubShots),
+        median: verifiedEquipment(
+          filterCohort(selected, resolved, profile.recent.typical.cohort),
+        ),
+        p80: verifiedEquipment(
+          profile.recent.potential.shotIds.map((id) => byId.get(id)!),
+        ),
+      },
+      carryMean: {
+        mean: selectedCarry.mean,
+        n: selectedCarry.n,
+        missing: selectedCarry.missing,
+      },
       band,
       direction,
       dispersion: dispersion.length ? dispersion : null,
