@@ -5386,3 +5386,49 @@ test('Explorer keeps large plots on one tab stop and pages the full shot table',
   await explorer.getByRole('button', { name: 'Previous shot page' }).click();
   await expect(inspect).toHaveCount(50);
 });
+
+test('normalization lab isolates manual assumptions and invalidates worker results', async ({
+  page,
+  account,
+}) => {
+  await account.repository.importCsv({
+    filename: 'lab.csv',
+    date: localToday(),
+    time: '10:00',
+    venue: 'Test',
+    notes: '',
+    confirmedFull: false,
+    allowSameDay: false,
+    preview: await parseCsv(
+      new TextEncoder().encode(csvFixture([{}, { 'Apex (m) Premium': '21' }])),
+    ),
+  });
+  await login(page, account);
+  await page.goto('/#normalization-lab');
+  const shot = page.getByRole('combobox', { name: 'Shot', exact: true });
+  await expect(shot.locator('option')).toHaveCount(3);
+  await shot.selectOption({ label: localToday() + ' · 7i · Row 1' });
+  const apex = page.getByLabel('Use apex constraint');
+  await expect(apex).not.toBeChecked();
+  const run = page.getByRole('button', {
+    name: 'Run constrained inverse study',
+  });
+  await expect(run).toBeDisabled();
+  await expect(page.getByLabel('Launch direction (°)')).toHaveValue('');
+  await page.getByText('Copy into a manual scenario').click();
+  await page.getByLabel('Temperature (°C)').fill('20');
+  await run.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await shot.selectOption({ label: localToday() + ' · 7i · Row 2' });
+  await expect(apex).toBeChecked();
+  await expect(page.getByLabel('Temperature (°C)')).toHaveValue('');
+  await expect(page.getByLabel('Wind speed (m/s)')).toHaveValue('');
+  await shot.selectOption({ index: 0 });
+  await run.click();
+  const result = page.getByRole('heading', { name: 'Result' });
+  await expect(result).toBeVisible({ timeout: 45000 });
+  await page.getByLabel('Wind speed (m/s)').fill('');
+  await expect(result).toHaveCount(0);
+  await run.click();
+  await expect(page.getByRole('alert')).toBeVisible();
+});

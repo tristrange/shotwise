@@ -223,3 +223,31 @@ describe('model-difference correction', () => {
     );
   });
 });
+
+it('samples W4 wind at intermediate RK stages and keeps axis tilt signed', () => {
+  const launch = {
+    speedMs: 64,
+    launchAngleDeg: 13,
+    launchDirectionDeg: 0,
+    spinRpm: 2800,
+  };
+  const times: number[] = [];
+  const run = (axisTiltDeg: number) =>
+    simulateFlight(launch, {
+      densityKgM3: 1.2,
+      dtS: 0.01,
+      variation: {
+        axisTiltDeg,
+        windAt: (_z, t, w) => {
+          if (times.length < 4) times.push(t);
+          return w;
+        },
+      },
+    });
+  const left = run(-15),
+    right = run(15);
+  expect(times).toEqual([0, 0.005, 0.005, 0.01]);
+  expect(left.lateralM).toBeLessThan(0);
+  expect(right.lateralM).toBeCloseTo(-left.lateralM);
+  expect(left.carryM).toBeCloseTo(right.carryM);
+});
