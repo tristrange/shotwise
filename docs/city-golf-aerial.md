@@ -1,17 +1,6 @@
 # City Golf Copenhagen — aerial imagery research and local candidate tool (Track D)
 
-Research and implementation date: **2026-12-14** (all URLs below retrieved and
-verified against primary sources that day). Scope owned by this change: new
-`tools/city-golf/` and this document only. Context:
-[caddie-geodata-dk.md](caddie-geodata-dk.md),
-[caddie-city-golf.md](caddie-city-golf.md),
-[ADR-0009](adr/0009-caddie-prediction-and-geometry.md). No hosted DB, no PR, no
-push; raw imagery and tool outputs are kept **outside the git checkout**
-(default private dir: sibling of the repo root, `city-golf-private/`, override
-with `CITY_GOLF_PRIVATE_DIR`); `tools/city-golf/paths.py` refuses any output
-path inside the repo. No paid services were used and no vendor or course
-operator was contacted. No credentials exist in this environment, so no
-account was created; the exact remaining free setup is in §5.
+Checked 2026-12-14. See the [earlier investigation](caddie-city-golf.md) and [ADR 0009](adr/0009-caddie-prediction-and-geometry.md). Keep all inputs and outputs outside git. The default 128 m test square (724700,6171600,724828,6171728 in EPSG:25832) covers an unassociated green in the local context extract, [way 518692711](https://www.openstreetmap.org/way/518692711) © OpenStreetMap contributors. This locates a feature group only. Ownership, hole and routing are unknown.
 
 Pilot area: City Golf Copenhagen, Center Boulevard 4, DK-2300 København S
 (≈ 55.6394, 12.5748); search bbox WGS84 12.566–12.584 E, 55.632–55.647 N =
@@ -66,7 +55,7 @@ This repo never stores the key: `fetch_wms.py` reads only the
 On 2026-12-14, from this environment, one feature group was probed **without
 any credentials** (plain anonymous GETs; no auth bypass, no key guessing, no
 imagery downloaded): the **GeoDanmarkOrto ortofoto-forår** group plus the
-other catalogued endpoints. Recorded by `tools/city-golf/services.py probe`
+other catalogued endpoints. Capability checks recorded by `tools/city-golf/services.py probe`
 (report: `city-golf-private/probe-report.json`, outside git):
 
 | Request (no apikey/token) | HTTP |
@@ -78,9 +67,8 @@ other catalogued endpoints. Recorded by `tools/city-golf/services.py probe`
 | `api.dataforsyningen.dk/rest/skraafoto_api/v1.0` (STAC root, no token) | **401** "Unauthorized" |
 | `wms.datafordeler.dk/` root | **401** |
 
-Conclusion: **no official Danish imagery feature group is anonymously
-accessible anymore**; a free key/token (§2) is mandatory. Therefore the
-detection pipeline is tested on **synthetic imagery** (§4), and real-imagery
+Conclusion: **the tested endpoints rejected anonymous access**; a free key/token (§2) is mandatory. Therefore the
+detection pipeline is tested on **synthetic imagery** (§7), and real-imagery
 runs remain a documented, reproducible next step once a key exists.
 
 ## 4. Attribution and derivative permission (verified)
@@ -98,11 +86,7 @@ runs remain a documented, reproducible next step once a key exists.
   and the PDF "Vilkår for brug af frie geografiske data (GeoDanmark grunddata)"
   at dataforsyningen.dk/asset/PDF/rettigheder_vilkaar/) grant a "verdenomspændende,
   gratis, ikke-eksklusiv, og i øvrigt ubegrænset brugsret" under CC BY 4.0.
-- Attribution string used by the tool (`pilot_config.ATTRIBUTION_ORTHO`):
-  "Indeholder data fra GeoDanmark Ortofoto og Danmarks Højdemodel,
-  Klimadatastyrelsen (Dataforsyningen/Datafordeleren), licens CC BY 4.0 -
-  https://dataforsyningen.dk/terms - https://datafordeler.dk".
-  Skråfoto variant in `pilot_config.ATTRIBUTION_SKRAAFOTO`.
+- Use [@geodanmark](https://www.geodanmark.dk/home/vejledninger/vilkaar-for-data-anvendelse/), credit GeoDanmark Ortofoto and Klimadatastyrelsen, link CC BY 4.0, identify Shotwise image classification and retain the acquisition manifest. Restrict real inputs to this source. Synthetic output has no imagery licence claim.
 - Consequence respected here: derived candidate geometry may be produced and
   kept under CC BY 4.0 with attribution, but **raw imagery stays private
   outside git** (repo hygiene, not a licence requirement), and candidate
@@ -116,10 +100,10 @@ runs remain a documented, reproducible next step once a key exists.
    Free for the CC BY 4.0 services; no application/approval needed for these.
 3. `export DATAFORDELER_APIKEY=<key>` (session-local; never commit).
 4. Fetch the pilot area, either tiled WMS:
-   `uv run --python 3.13 tools/city-golf/pipeline.py fetch --bbox 724373.92,6170892.10,725592.20,6172618.68 --res 0.125 --out-dir /path/to/city-golf-private/run`
+   `uv run --python 3.13 tools/city-golf/pipeline.py fetch --bbox 724700,6171600,724828,6171728 --res 0.125 --out-dir /path/to/city-golf-private/run`
    or — preferred for CV, because it delivers the NIR band — the 1×1 km
-   GeoTIFF fildownload tiles (`GeoDKO12,5cm`) covering EPSG:25832 km squares
-   724000/6171000 and 725000/6172000 via the Datafordeler REST API with the
+   GeoTIFF fildownload tiles (`GeoDKO12,5cm`) covering EPSG:25832 km square
+   724000/6171000 via the Datafordeler REST API with the
    same API key.
 5. Run detection: `uv run --python 3.13 tools/city-golf/pipeline.py detect --rgb <tile> [--nir <band>] --bbox <tile bbox> --crs EPSG:25832 --out-dir <private run dir>`.
 6. For oblique context: obtain a token via dataforsyningen.dk registration and
@@ -141,39 +125,11 @@ authoritative geometry**; per ADR-0009 unknowns stay unknown. Commands:
 `uv run --python 3.13 tools/city-golf/tests/test_pipeline.py`.
 All outputs go through `paths.ensure_outside_repo()` (refuses writes inside the
 checkout — verified live: `detect --out tools/city-golf/candidates.geojson`
-raises ValueError). Tool SHA-256 (2026-12-14, files as committed):
-
-| File | SHA-256 |
-|---|---|
-| tools/city-golf/README.md | 57fb529a35637d8d75727679dd62c09ceda06e2b82f4aa9dffff43a284957c78 |
-| tools/city-golf/pilot_config.py | e01c2de262e4813be7d4e5f8ad24e90f89ea5132d27cbd036b521145d7961432 |
-| tools/city-golf/paths.py | b0d984da93ad93a6791299a063f96050a8fe60ce7a9815979233155d3efaca22 |
-| tools/city-golf/services.py | fb2b3039e6c1fe380eec1a05687e12bad1b338ec92e9a608361abf36d2e3151c |
-| tools/city-golf/fetch_wms.py | 593fda7eb7e59177b4d370a6584175558395c626a4f79a18a1ad9b6af4e640e8 |
-| tools/city-golf/detect.py | e1319bda0c56fea2b218b697ff24426ef430a9662c41700ab91846b9353b7f3d |
-| tools/city-golf/pipeline.py | 99cab3834103de6f0a4b52b73c49f1dd1b91a5c371cb814c218a0eb3767f4b6c |
-| tools/city-golf/tests/make_synthetic.py | 1a906c2b1f0857090748798acd2d19a9e4e67451c4724c256b8c855217501ea2 |
-| tools/city-golf/tests/test_pipeline.py | df57f23d44bea13fc480db26824152d64240bcdd217865dd1dd82e24c0970135 |
+raises ValueError).
 
 ## 7. Results and verification (2026-12-14)
 
-- Unit tests on synthetic imagery (known ground truth): **13/13 pass**
-  (`uv run --python 3.13 tools/city-golf/tests/test_pipeline.py`). Detected on
-  the synthetic scene: 2 greens, 1 fairway, 2 bunkers, 1 water pond with
-  IoU ≥ 0.4–0.5+ against ground truth; plain-rough control image yields **zero**
-  candidates (false-positive guard); output is deterministic (identical
-  GeoJSON bytes across runs); every feature carries `status: "candidate"` /
-  `verification: "unverified"` and WGS84 coordinates in Denmark; the privacy
-  guard raises on in-repo outputs; the fetcher refuses to run without
-  `DATAFORDELER_APIKEY` and redacts keys in manifests.
-- End-to-end demo run (`pipeline.py demo`, synthetic scene, outputs in
-  `/tmp/city-golf-private/demo/`, outside git): counts
-  `{green: 2, fairway: 1, bunker: 2, water: 1}`; report SHA-256 checks —
-  `candidates.geojson` `c7834d67c5accfe4dfbf164bca32780ba3a82be77aa5ae915f45d036ca88c1a0`,
-  `overlay.png` `e34705187656198e21d8fad780e46bbc42b29f272d011507699b6002c051a7b3`,
-  `report.json` `18b211f80e532ea78175309fd253029b221a3d64050ca72301cc1aa618ca9ab8`;
-  live probe report (`city-golf-private/probe-report.json`): all catalogued
-  endpoints **401** without credentials (§3).
+- All 14 synthetic tests passed. The demo located two greens, a fairway, two bunkers and water. Plain rough produced no candidates. The shape score is a heuristic, with no calibrated probability. Outputs include source hashes and are for manual review only. The tool does not verify polygon topology for course use.
 - No real imagery was fetched (no credentials available; §3), so **no
   detection result on the actual pilot area exists yet**.
 
@@ -195,6 +151,3 @@ raises ValueError). Tool SHA-256 (2026-12-14, files as committed):
 - Skråfoto accuracy (~5 m direct / ~0.5 m aerotriangulated) is context only.
 - DHM hillshade can later disambiguate bunkers/greens by local relief; not yet
   wired in (endpoint verified, key required).
-- No account was created and no credentials were handled in this environment;
-  the exact remaining setup is §5. No hosted DB, no PR, no push; this change
-  touches only `tools/city-golf/` and this document.

@@ -50,11 +50,11 @@ uv run --python 3.13 tools/city-golf/pipeline.py demo --out-dir /tmp/city-golf-d
 # real imagery, after free key setup (see docs/city-golf-aerial.md):
 export DATAFORDELER_APIKEY=...        # never commit this
 uv run --python 3.13 tools/city-golf/pipeline.py fetch \
-    --bbox 724373.92,6170892.10,725592.20,6172618.68 --res 0.125 \
+    --bbox 724700,6171600,724828,6171728 --res 0.125 \
     --out-dir /path/to/private/dir
 uv run --python 3.13 tools/city-golf/pipeline.py detect \
     --rgb /path/to/private/dir/imagery/ortofoto_foraar_wms/tile_00_00.png \
-    --bbox <tile bbox> --crs EPSG:25832 --out-dir /path/to/private/run
+    --bbox 724700,6171600,724828,6171728 --crs EPSG:25832 --out-dir /path/to/private/run
 ```
 
 Imagery licence: GeoDanmark Ortofoto / DHM / Skråfoto via

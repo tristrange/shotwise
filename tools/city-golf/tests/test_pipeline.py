@@ -141,6 +141,15 @@ class PipelineFilesTest(unittest.TestCase):
             self.assertGreater(len(fc["features"]), 0)
             self.assertEqual(fc["license"], cfg.LICENSE)
 
+    def test_fetch_rejects_error_documents_before_writing(self):
+        import fetch_wms
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetch_wms, "http_get_bytes", return_value=(200, b"<xml>secret</xml>", "text/xml")):
+            with self.assertRaises(SystemExit) as exc:
+                fetch_wms.fetch_tiles("ortofoto_foraar_wms", cfg.FEATURE_BBOX, CRS, 0.125, Path(tmp), "secret")
+            self.assertNotIn("secret", str(exc.exception))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_privacy_guard(self):
         root = paths.repo_root()
         with self.assertRaises(ValueError):
@@ -164,7 +173,7 @@ class PipelineFilesTest(unittest.TestCase):
         self.assertEqual(report["services"]["ortofoto_foraar_wms"]["probe"]["status"], 401)
         for name, svc in cfg.SERVICES.items():
             if svc.get("probe_url"):
-                self.assertIn("apikey", svc["probe_url"]) if False else None
+                self.assertNotIn("apikey", svc["probe_url"])
                 self.assertTrue(svc["probe_url"].startswith("https://"))
 
     def test_fetch_refuses_without_key(self):

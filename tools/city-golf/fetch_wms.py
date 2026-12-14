@@ -14,11 +14,11 @@ for the anonymous capability probe instead.
 
 Free key setup (see docs/city-golf-aerial.md): portal.datafordeler.dk ->
 create user (e-mail or MitID) -> Datafordeler Administration -> IT-system ->
-API key. Then:  export DATAFORDELER_APIKEY=... 
+API key. Then:  export DATAFORDELER_APIKEY=...
 
 Usage:
     uv run --python 3.13 tools/city-golf/fetch_wms.py fetch \
-        --bbox 724373.92,6170892.10,725592.20,6172618.68 --res 0.125 \
+        --bbox 724700,6171600,724828,6171728 --res 0.125 \
         --out-dir /path/to/private/dir
 """
 
@@ -62,7 +62,7 @@ def redact(url: str) -> str:
 
 def getmap_url(base_template: str, apikey: str, bbox, crs: str, width: int, height: int,
                layer: str, fmt: str) -> str:
-    base = base_template.format(apikey=apikey)
+    base = base_template.format(apikey=urllib.parse.quote(apikey, safe=""))
     minx, miny, maxx, maxy = bbox
     params = {
         "SERVICE": "WMS", "VERSION": "1.3.0", "REQUEST": "GetMap",
@@ -90,9 +90,13 @@ def fetch_tiles(service_name: str, bbox, crs: str, res: float, out_dir: Path,
     minx, miny, maxx, maxy = bbox
     width_m = maxx - minx
     height_m = maxy - miny
+    if crs != cfg.PILOT_CRS or not (0.1 <= res <= 10 and 1 <= max_tile_px <= MAX_TILE_PX and width_m > 0 and height_m > 0):
+        raise SystemExit("Expected positive EPSG:25832 extent and valid resolution")
     tile_m = max_tile_px * res
     nx = max(1, int(-(-width_m // tile_m)))
     ny = max(1, int(-(-height_m // tile_m)))
+    if nx * ny > 64:
+        raise SystemExit("Limit requests to 64 tiles")
     fmt = svc["formats"][0]
     layer = svc["layers"][0]
     manifest = {
@@ -115,7 +119,9 @@ def fetch_tiles(service_name: str, bbox, crs: str, res: float, out_dir: Path,
                              crs, w, h, layer, fmt)
             status, body, ctype = http_get_bytes(url)
             name = f"tile_{iy:02d}_{ix:02d}.{'png' if fmt == 'image/png' else 'jpg'}"
-            tpath = out_dir / name
+            if status != 200 or ctype.split(";")[0] != fmt or not body.startswith(b"\x89PNG\r\n\x1a\n"):
+                raise SystemExit(f"WMS returned no PNG (HTTP {status}). Check key, extent and layer.")
+            tpath = paths.ensure_outside_repo(out_dir / name)
             tpath.write_bytes(body)
             manifest["tiles"].append({
                 "file": name, "url_redacted": redact(url), "http_status": status,
@@ -123,13 +129,7 @@ def fetch_tiles(service_name: str, bbox, crs: str, res: float, out_dir: Path,
                 "bbox": [t_minx, t_miny, t_maxx, t_maxy], "width_px": w, "height_px": h,
             })
             print(f"tile {name}: HTTP {status}, {len(body)} bytes, {ctype}")
-            if status != 200:
-                raise SystemExit(
-                    f"WMS GetMap failed with HTTP {status}: {body[:200]!r}. "
-                    "Check that DATAFORDELER_APIKEY is valid and that the service "
-                    "is enabled for your IT-system."
-                )
-    manifest_path = out_dir / "fetch-manifest.json"
+    manifest_path = paths.ensure_outside_repo(out_dir / "fetch-manifest.json")
     manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
     print(f"manifest written to {manifest_path}")
     return manifest
@@ -146,8 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
     f = sub.add_parser("fetch", help="fetch WMS GetMap tiles (requires DATAFORDELER_APIKEY)")
-    f.add_argument("--service", default="ortofoto_foraar_wms", choices=[k for k, v in cfg.SERVICES.items() if v.get("url_template")])
-    f.add_argument("--bbox", default=",".join(f"{v:g}" for v in cfg.PILOT_EPSG25832_BBOX))
+    f.add_argument("--service", default="ortofoto_foraar_wms", choices=[k for k, v in cfg.SERVICES.items() if k == "ortofoto_foraar_wms"])
+    f.add_argument("--bbox", default=",".join(str(v) for v in cfg.FEATURE_BBOX))
     f.add_argument("--crs", default=cfg.PILOT_CRS)
     f.add_argument("--res", type=float, default=0.125, help="metres per pixel (12.5 cm ortho)")
     f.add_argument("--max-tile-px", type=int, default=MAX_TILE_PX)

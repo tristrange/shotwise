@@ -302,13 +302,14 @@ def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
         work = block_reduce_any(cleaned, factor)
         labels, n = label_components(work)
         amin, amax = p["area_m2"][cls]
+        sizes = np.bincount(labels.ravel())
         for lab in range(1, n + 1):
-            comp = labels == lab
-            n_work = int(comp.sum())
+            n_work = int(sizes[lab])
             n_full = n_work * factor * factor
             area_m2 = n_full * px_area
             if area_m2 < amin or area_m2 > amax:
                 continue
+            comp = labels == lab
             rs, cs = np.nonzero(comp)
             fill = n_work / max(1, (rs.max() - rs.min() + 1) * (cs.max() - cs.min() + 1))
             if fill < p["min_fill"]:
@@ -334,7 +335,7 @@ def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
                 ring.append((minx + fx * px_e, maxy - fy * px_n))
             if ring[0] != ring[-1]:
                 ring.append(ring[0])
-            # confidence: fill ratio + component compactness proxy, clipped
+            # shape_score: fill ratio + component compactness proxy, clipped
             conf = float(np.clip(0.6 * fill + 0.4 * min(1.0, n_work / 50.0), 0.0, 1.0))
             features.append({
                 "class": cls,
@@ -342,8 +343,8 @@ def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
                 "crs": crs,
                 "area_m2": round(area_m2, 1),
                 "n_pixels": n_full,
-                "confidence": round(conf, 3),
-                "bbox_crs": [minx + cs.min() * factor * px_e, maxy - rs.max() * factor * px_n,
+                "shape_score": round(conf, 3),
+                "bbox_crs": [minx + cs.min() * factor * px_e, maxy - (rs.max()+1) * factor * px_n,
                              minx + (cs.max() + 1) * factor * px_e, maxy - (rs.min()) * factor * px_n],
             })
     # kept candidates per class
@@ -363,8 +364,8 @@ def to_geojson(features: list[dict], source: dict, params: dict) -> dict:
         "generator": "shotwise tools/city-golf/detect.py (classical CV, deterministic)",
         "status_note": ("Semi-automatic CANDIDATES only - not authoritative geometry, "
                         "no hole routing; human review required before any use."),
-        "license": cfg.LICENSE,
-        "attribution": cfg.ATTRIBUTION_ORTHO,
+        "license": source.get("imagery_license"),
+        "attribution": source.get("imagery_attribution"),
         "source": source,
         "params": params,
         "features": [],
@@ -380,7 +381,7 @@ def to_geojson(features: list[dict], source: dict, params: dict) -> dict:
                 "class": f["class"],
                 "status": "candidate",
                 "verification": "unverified",
-                "confidence": f["confidence"],
+                "shape_score": f["shape_score"],
                 "area_m2": f["area_m2"],
                 "n_pixels": f["n_pixels"],
                 "source_crs": f["crs"],
@@ -414,7 +415,13 @@ def sha256_bytes(b: bytes) -> str:
 
 
 def detect_files(rgb_path: str, nir_path: str | None, bbox, crs: str, out_geojson: str | Path,
-                 out_overlay: str | Path | None, params: dict | None = None) -> dict:
+                 out_overlay: str | Path | None, params: dict | None = None, *, synthetic=False) -> dict:
+    import paths
+    out_geojson = paths.ensure_outside_repo(out_geojson)
+    if out_overlay is not None:
+        out_overlay = paths.ensure_outside_repo(out_overlay)
+    if crs != cfg.PILOT_CRS or not np.isfinite(bbox).all() or bbox[0]>=bbox[2] or bbox[1]>=bbox[3]:
+        raise SystemExit("Expected positive EPSG:25832 extent")
     params = params or cfg.DETECT_PARAMS
     rgb = load_rgb(rgb_path)
     nir = load_band(nir_path) if nir_path else None
@@ -425,7 +432,9 @@ def detect_files(rgb_path: str, nir_path: str | None, bbox, crs: str, out_geojso
         "nir": ({"file": str(nir_path), "sha256": sha256_bytes(Path(nir_path).read_bytes())}
                 if nir_path else None),
         "bbox": list(bbox), "crs": crs,
-        "imagery_license": cfg.LICENSE, "imagery_attribution": cfg.ATTRIBUTION_ORTHO,
+        "synthetic": synthetic,
+        "imagery_license": None if synthetic else cfg.LICENSE,
+        "imagery_attribution": "Synthetic test scene" if synthetic else cfg.ATTRIBUTION_ORTHO,
         "note": "Raw imagery is kept outside the git checkout; only candidate metadata may be committed, and only after human review.",
     }
     features, stats = detect_candidates(rgb, nir, bbox, crs, params, source)

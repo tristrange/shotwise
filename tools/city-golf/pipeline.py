@@ -20,7 +20,7 @@ Examples (from the repo root):
     uv run --python 3.13 tools/city-golf/pipeline.py probe
     uv run --python 3.13 tools/city-golf/pipeline.py detect \
         --rgb /path/to/private/imagery/tile.png \
-        --bbox 724373.92,6170892.10,725592.20,6172618.68 --crs EPSG:25832 \
+        --bbox 724700,6171600,724828,6171728 --crs EPSG:25832 \
         --out-dir /path/to/private/run1
     uv run --python 3.13 tools/city-golf/pipeline.py demo --out-dir /tmp/city-golf-demo
 """
@@ -67,13 +67,12 @@ def _report(out_dir: Path, command: str, payload: dict) -> Path:
             "epsg25832_bbox": list(cfg.PILOT_EPSG25832_BBOX),
             "crs": cfg.PILOT_CRS,
         },
-        "license": cfg.LICENSE,
-        "attribution": cfg.ATTRIBUTION_ORTHO,
+        "synthetic_run": command == "demo",
         "privacy": "all outputs written outside the git checkout; imagery never committed",
         **payload,
     }
     p = out_dir / "report.json"
-    p.write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str) + "\n")
+    paths.ensure_outside_repo(p).write_text(json.dumps(report, indent=2, ensure_ascii=False, default=str) + "\n")
     return p
 
 
@@ -81,7 +80,7 @@ def cmd_probe(args) -> int:
     out_dir = paths.private_out_dir(args.out_dir)
     report = services.probe_all()
     p = out_dir / "probe-report.json"
-    p.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    paths.ensure_outside_repo(p).write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     for name, entry in report["services"].items():
         pr = entry.get("probe", {})
         print(f"{name:30s} HTTP {pr.get('status')} {pr.get('error', '')}")
@@ -122,7 +121,7 @@ def cmd_demo(args) -> int:
     nir_path = str(scene_dir / "synthetic_nir.png")
     bbox = meta["bbox"]
     stats = det.detect_files(rgb_path, nir_path, bbox, meta["crs"],
-                             out_dir / "candidates.geojson", out_dir / "overlay.png")
+                             out_dir / "candidates.geojson", out_dir / "overlay.png", synthetic=True)
     rp = _report(out_dir, "demo", {
         "synthetic": {"dir": str(scene_dir), "meta": meta,
                       "rgb_sha256": _sha256_file(Path(rgb_path)),
@@ -152,12 +151,12 @@ def main(argv: list[str] | None = None) -> int:
     de = sub.add_parser("detect", help="run classical-CV detection on a local raster")
     de.add_argument("--rgb", required=True)
     de.add_argument("--nir", default=None)
-    de.add_argument("--bbox", default=",".join(f"{v:g}" for v in cfg.PILOT_EPSG25832_BBOX))
+    de.add_argument("--bbox", required=True)
     de.add_argument("--crs", default=cfg.PILOT_CRS)
     de.add_argument("--out-dir", default=None)
     fe = sub.add_parser("fetch", help="WMS GetMap tiles (needs DATAFORDELER_APIKEY)")
     fe.add_argument("--service", default="ortofoto_foraar_wms")
-    fe.add_argument("--bbox", default=",".join(f"{v:g}" for v in cfg.PILOT_EPSG25832_BBOX))
+    fe.add_argument("--bbox", default=",".join(str(v) for v in cfg.FEATURE_BBOX))
     fe.add_argument("--crs", default=cfg.PILOT_CRS)
     fe.add_argument("--res", type=float, default=0.125)
     fe.add_argument("--out-dir", required=True)

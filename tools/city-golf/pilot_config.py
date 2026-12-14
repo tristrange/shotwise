@@ -17,6 +17,7 @@ PILOT_WGS84_BBOX = (12.566, 55.632, 12.584, 55.647)  # minlon, minlat, maxlon, m
 PILOT_EPSG25832_BBOX = (724373.92, 6170892.10, 725592.20, 6172618.68)  # minx, miny, maxx, maxy
 COURSE_POINT_WGS84 = (12.5748, 55.6394)
 COURSE_POINT_EPSG25832 = (724970.95, 6171743.59)
+FEATURE_BBOX = (724700, 6171600, 724828, 6171728)
 PILOT_CRS = "EPSG:25832"  # UTM32 ETRS89 / DVR90, native CRS of the ortho services
 
 # --- Official services (primary sources verified 2026-12-14) ---------------
@@ -111,9 +112,9 @@ TERMS_URL = "https://dataforsyningen.dk/terms"
 TERMS_PDF = "https://dataforsyningen.dk/asset/PDF/rettigheder_vilkaar/Vilk%C3%A5r%20for%20frie%20geografiske%20data%20og%20CC%20BY%204_0%20licens.pdf"
 GEODANMARK_TERMS = "https://www.geodanmark.dk/home/vejledninger/vilkaar-for-data-anvendelse/"
 ATTRIBUTION_ORTHO = (
-    "Indeholder data fra GeoDanmark Ortofoto og Danmarks Hoejdemodel, "
+    "@geodanmark https://www.geodanmark.dk/home/vejledninger/vilkaar-for-data-anvendelse/ - GeoDanmark Ortofoto, "
     "Klimadatastyrelsen (Dataforsyningen/Datafordeleren), licens CC BY 4.0 - "
-    "https://dataforsyningen.dk/terms - https://datafordeler.dk"
+    "https://creativecommons.org/licenses/by/4.0/ - image classification by Shotwise"
 )
 ATTRIBUTION_SKRAAFOTO = (
     "Indeholder data fra Skraafoto, Klimadatastyrelsen (Dataforsyningen), "
