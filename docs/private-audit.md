@@ -31,7 +31,7 @@ npx tsx scripts/audit-private.ts [--json] [--now <ISO-8601>] <input> [input...]
 ```
 
 - `<input>`: a directory of CSV exports, a single `.csv` file, or a Shotwise
-  backup `.json`. Mix freely, e.g.
+  backup `.json`. Inputs are counted independently. Avoid overlapping backups and CSV directories when counting unique visits. Example invocation with disjoint inputs
   `npx tsx scripts/audit-private.ts ~/exports/inrange ~/shotwise-backup.json`.
 - `--json`: print the full report object as JSON.
 - `--now`: override "now" for weather-snapshot currency checks (deterministic
@@ -41,78 +41,13 @@ Unit tests (synthetic fixtures only):
 
 ```
 cd app
-npx vitest run --config scripts/audit-private.vitest.config.ts
+npm test -- audit-private
 ```
 
-(The app-wide vitest config only includes `src/**/*.test.ts`; the dedicated
-config runs the script's tests, which live next to it.)
+## Interpretation
 
-## What the report contains
+Each file or backup session gets its own report, including archived and excluded rows for raw coverage. Directory parse failures appear separately. The output contains aggregate data, dates, venue information and club labels. Keep it private. Filename dates are suggestions. CSVs give no reviewed intent or contact, registry venue, time or bound weather. A recorded time gives no indication of accuracy. Registry orientation is a prior and cannot establish the player's aim.
 
-### B3.0 — imported strokes gained, per session only
+Count blank, zero, positive and negative imported strokes gained separately. Report field presence by club, manual review dimensions where available, exact recorded target and proximity bands. Band edges at 10 and 25 m are descriptive bins. A zero is a value with unresolved semantics. Mixed availability can flag a session for inspection. Neither sign nor presence establishes a scoring mode. Even a single session may mix categories and handicap references. No pooled means or rankings are computed.
 
-- **Null / zero / nonzero distribution** per session (counts and fractions;
-  nonzero split into positive/negative). Null and zero are counted separately
-  — blank-vs-zero semantics for unscored shots are unverified, so they are
-  never treated as equivalent.
-- **Scoring context** per session: `all-missing`, `all-zero`, `all-scored`,
-  `possibly-mixed` (more than one SG class in one export — a flag to inspect
-  for mixed scored/unscored modes, never an assertion about the practice
-  mode), `empty`.
-- **Within-session descriptive statistics** over nonzero SG values only
-  (n, mean, median, min, max), labelled as same-reference descriptive values.
-- **Target/proximity associations**: joint counts of
-  `target × proximity × SG class`, counts of target-present vs SG class (a
-  scored tee shot may have no target; target present does not prove scoring —
-  reported as counts, not assumptions), and within-session Spearman
-  correlations of SG vs proximity and SG vs target (only with ≥3 pairs and
-  variance; otherwise `insufficient`).
-- **Club / intent / contact coverage**: SG class counts per effective club
-  (manual correction when present, else the recorded label), and — for
-  backup sources only — per review intent and contact. CSV sources have no
-  reviews, so intent/contact are reported as `unknown`.
-
-### W4 — measurement-context coverage (range vs premium)
-
-- Per basis (`range`, `premium`, from `BASES` in `app/src/domain/model.ts`):
-  among shots with **strictly positive launch speed and launch angle** on that
-  basis, the coverage of **carry**, **apex**, **direction** (`launchDirection`,
-  shared across bases) and the **joint** coverage of all three; plus the
-  both-bases joint subset (positive launch on range and premium, and carry +
-  apex + direction complete on both).
-- Per session context: **time precision** (`minute` vs `date-only-unknown`),
-  **venue orientation** (registry venue default bearing ± uncertainty and
-  verification status, or `unknown` — free-text venue or no registry venue
-  stays unknown), and the **current bound weather snapshot** status
-  (`current-final` / `current-preliminary` / `stale` / `none`, via the existing
-  `snapshotInputsMatchSession` binding predicate, with method, instant flag,
-  completeness and quality-flag count).
-
-## Guardrails (enforced by construction)
-
-- **No score assumptions**: SG values are never interpreted as on-course
-  strokes gained or a handicap benchmark; no expected-strokes model is fit.
-- **No pooling of incompatible scores**: SG is reported per session only.
-  Sessions are relative to different Inrange Handicap references
-  (best-10-of-last-20), so no cross-session SG aggregate exists in the report
-  at all — the report's `totals` are counts only.
-- **Unknown stays unknown**: missing time, venue, venueId, reviews or weather
-  are reported as `unknown`/`none` and never inferred.
-- **Bases stay separate**: range and premium are reported side by side and
-  never merged into one population.
-- **Privacy**: the report never prints file paths, filenames or record IDs
-  (sessions are labelled `S1…` with date/time/venue and a source ordinal), so
-  output can be pasted into chats or issues safely. Nothing is written to the
-  repo: no private exports, paths, identifiers, outputs or secrets are ever
-  committed — only this doc, the script and its synthetic tests.
-
-## Files
-
-- `app/scripts/audit-private.ts` — library + CLI.
-- `app/scripts/audit-private.test.ts` — synthetic unit tests (CSV parsing,
-  backup round-trip through `parseBackup`, SG distribution/context,
-  associations, coverage, W4 context incl. stale/preliminary snapshots,
-  no-pooling invariant, output privacy).
-- `app/scripts/audit-private.vitest.config.ts` — test runner config (see
-  invocation above).
-- `docs/private-audit.md` — this document.
+Flight coverage requires positive speed and launch angle, then positive unadjusted carry and apex on each ball basis. Zero apex is preserved in the source but fails this screen. Report joint availability with and without direction. Direction, from-centre and curve coverage also count all non-null readings, including zero. These are field checks only. The endpoint, atmospheric conversion and range-specific physics remain unresolved. Backup snapshots are checked against the session inputs. No weather is fetched.

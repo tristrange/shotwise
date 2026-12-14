@@ -72,27 +72,15 @@ export async function loadCsvDirectory(
   for (const [index, name] of names.entries()) {
     const origin = `${originPrefix}, file ${index + 1} of ${names.length}`;
     try {
-      const bytes = new Uint8Array(readFileSync(join(dir, name)));
-      const preview = await parseCsv(bytes);
-      sessions.push({
-        origin,
-        source: 'csv',
-        date: suggestDate(name) || null,
-        time: null,
-        venue: '',
-        venueId: null,
-        shots: preview.shots.map((s) => ({
-          measurements: s.measurements,
-          recordedClub: s.recordedClub,
-          review: null,
-        })),
-        weather: [],
-        warnings: preview.warnings.length,
-      });
+      sessions.push(await loadCsvFile(join(dir, name), origin));
     } catch (error) {
       errors.push({
         origin,
-        message: error instanceof Error ? error.message : String(error),
+        message:
+          error instanceof Error &&
+          error.message.includes('Missing required headers')
+            ? 'Missing required headers'
+            : 'Unreadable or invalid CSV',
       });
     }
   }
@@ -159,7 +147,7 @@ export async function loadInput(
   try {
     stat = statSync(input);
   } catch {
-    throw new Error(`cannot read input: ${input}`);
+    throw new Error(`cannot read input`);
   }
   if (stat.isDirectory()) {
     const result = await loadCsvDirectory(input, originPrefix);
@@ -180,7 +168,7 @@ export async function loadInput(
     };
   }
   throw new Error(
-    `unsupported input (need a CSV directory, a .csv file or a backup .json): ${input}`,
+    `unsupported input (need a CSV directory, a .csv file or a backup .json)`,
   );
 }
 
@@ -221,110 +209,26 @@ export function sgDistribution(shots: AuditShot[]): SgDistribution {
 }
 
 export type ScoringContextKind =
-  'empty' | 'all-missing' | 'all-zero' | 'all-scored' | 'possibly-mixed';
+  'empty' | 'all-missing' | 'all-zero' | 'all-nonzero' | 'possibly-mixed';
 
 export type ScoringContext = {
   kind: ScoringContextKind;
   classesPresent: SgClass[];
 };
 
-/**
- * Descriptive scoring-context label. "possibly-mixed" means the session
- * contains more than one strokes-gained class (e.g. scored and unscored
- * modes in one export); it is a flag to inspect, never an assertion about
- * the practice mode. Blank-vs-zero semantics are unverified, so zero is its
- * own class.
- */
+/** Field presence alone cannot establish scoring context. */
 export function scoringContextOf(d: SgDistribution): ScoringContext {
   const classesPresent = (
     ['null', 'zero', 'positive', 'negative'] as const
   ).filter((c) => d[c] > 0);
   let kind: ScoringContextKind;
   if (d.n === 0) kind = 'empty';
-  else if (classesPresent.length === 1) {
-    kind =
-      classesPresent[0] === 'null'
-        ? 'all-missing'
-        : classesPresent[0] === 'zero'
-          ? 'all-zero'
-          : 'all-scored';
-  } else kind = 'possibly-mixed';
+  else if (d.null === d.n) kind = 'all-missing';
+  else if (d.zero === d.n) kind = 'all-zero';
+  else if (d.nonzero === d.n) kind = 'all-nonzero';
+  else kind = 'possibly-mixed';
   return { kind, classesPresent };
 }
-
-/** Within-session descriptive stats over nonzero SG values only. */
-export type WithinSessionSg = {
-  n: number;
-  mean: number;
-  median: number;
-  min: number;
-  max: number;
-};
-
-export function withinSessionSg(shots: AuditShot[]): WithinSessionSg | null {
-  const values = shots
-    .map((s) => s.measurements.strokesGained)
-    .filter((v): v is number => v !== null && v !== 0)
-    .sort((a, b) => a - b);
-  if (!values.length) return null;
-  const mean = values.reduce((a, b) => a + b, 0) / values.length;
-  const mid = Math.floor(values.length / 2);
-  const median =
-    values.length % 2 ? values[mid]! : (values[mid - 1]! + values[mid]!) / 2;
-  return {
-    n: values.length,
-    mean,
-    median,
-    min: values[0]!,
-    max: values[values.length - 1]!,
-  };
-}
-
-function mean(xs: number[]): number {
-  return xs.reduce((a, b) => a + b, 0) / xs.length;
-}
-
-function ranks(xs: number[]): number[] {
-  const order = xs
-    .map((value, index) => ({ value, index }))
-    .sort((a, b) => a.value - b.value || a.index - b.index);
-  const out = new Array<number>(xs.length);
-  let i = 0;
-  while (i < order.length) {
-    let j = i;
-    while (j + 1 < order.length && order[j + 1]!.value === order[i]!.value) j++;
-    const averageRank = (i + j) / 2 + 1;
-    for (let k = i; k <= j; k++) out[order[k]!.index] = averageRank;
-    i = j + 1;
-  }
-  return out;
-}
-
-function pearson(xs: number[], ys: number[]): number | null {
-  if (xs.length !== ys.length || xs.length < 2) return null;
-  const mx = mean(xs);
-  const my = mean(ys);
-  let sxy = 0;
-  let sxx = 0;
-  let syy = 0;
-  for (let i = 0; i < xs.length; i++) {
-    const dx = xs[i]! - mx;
-    const dy = ys[i]! - my;
-    sxy += dx * dy;
-    sxx += dx * dx;
-    syy += dy * dy;
-  }
-  if (sxx === 0 || syy === 0) return null;
-  return sxy / Math.sqrt(sxx * syy);
-}
-
-/** Spearman rank correlation; null when fewer than 3 pairs or no variance. */
-export function spearman(xs: number[], ys: number[]): number | null {
-  if (xs.length !== ys.length || xs.length < 3) return null;
-  return pearson(ranks(xs), ranks(ys));
-}
-
-export type Association = { n: number; rho: number | null };
 
 export type TargetProximity = {
   /** Joint counts keyed `<target>|<proximity>|<sg class>`. */
@@ -333,8 +237,7 @@ export type TargetProximity = {
   targetPresentSgZero: number;
   targetPresentSgNull: number;
   targetAbsentSgNonzero: number;
-  sgVsProximity: Association;
-  sgVsTarget: Association;
+  byTargetAndProximity: CoverageRow[];
 };
 
 /**
@@ -348,10 +251,6 @@ export function targetProximityOf(shots: AuditShot[]): TargetProximity {
   let targetPresentSgZero = 0;
   let targetPresentSgNull = 0;
   let targetAbsentSgNonzero = 0;
-  const sgValues: number[] = [];
-  const proximityValues: number[] = [];
-  const targetValues: number[] = [];
-  const sgForTarget: number[] = [];
   for (const shot of shots) {
     const m = shot.measurements;
     const cls = sgClassOf(m.strokesGained);
@@ -365,14 +264,6 @@ export function targetProximityOf(shots: AuditShot[]): TargetProximity {
       else targetPresentSgNull++;
     } else if (cls === 'positive' || cls === 'negative')
       targetAbsentSgNonzero++;
-    if (m.strokesGained !== null && m.proximity !== null) {
-      sgValues.push(m.strokesGained);
-      proximityValues.push(m.proximity);
-    }
-    if (m.strokesGained !== null && m.target !== null) {
-      sgForTarget.push(m.strokesGained);
-      targetValues.push(m.target);
-    }
   }
   return {
     cells,
@@ -380,14 +271,19 @@ export function targetProximityOf(shots: AuditShot[]): TargetProximity {
     targetPresentSgZero,
     targetPresentSgNull,
     targetAbsentSgNonzero,
-    sgVsProximity: {
-      n: sgValues.length,
-      rho: spearman(sgValues, proximityValues),
-    },
-    sgVsTarget: {
-      n: sgForTarget.length,
-      rho: spearman(sgForTarget, targetValues),
-    },
+    byTargetAndProximity: coverageBy(shots, ({ measurements: m }) => {
+      const distance =
+        m.proximity === null
+          ? 'unknown'
+          : m.proximity < 0
+            ? 'invalid'
+            : m.proximity < 10
+              ? '<10 m'
+              : m.proximity < 25
+                ? '10–<25 m'
+                : '≥25 m';
+      return JSON.stringify([m.target, distance]);
+    }),
   };
 }
 
@@ -431,8 +327,6 @@ export function clubOf(shot: AuditShot): string {
 export type SgSessionReport = {
   distribution: SgDistribution;
   scoringContext: ScoringContext;
-  /** Within-session, nonzero values only; descriptive, same reference. */
-  withinSession: WithinSessionSg | null;
   targetProximity: TargetProximity;
   clubs: CoverageRow[];
   /** Null when no review data exists (CSV sources): reported as unknown. */
@@ -446,7 +340,7 @@ export function sgSessionReport(session: AuditSession): SgSessionReport {
   return {
     distribution,
     scoringContext: scoringContextOf(distribution),
-    withinSession: withinSessionSg(session.shots),
+
     targetProximity: targetProximityOf(session.shots),
     clubs: coverageBy(session.shots, clubOf),
     intent: hasReviews
@@ -471,6 +365,7 @@ export type BasisCoverage = {
   /** Launch direction is shared across bases. */
   direction: number;
   /** carry AND apex AND direction all present within the subset. */
+  launchCarryApex: number;
   joint: number;
 };
 
@@ -485,7 +380,7 @@ export function basisCoverageOf(
     return speed !== null && speed > 0 && launch !== null && launch > 0;
   });
   const present = (s: AuditShot, key: MetricKey) =>
-    s.measurements[key] !== null;
+    (s.measurements[key] ?? 0) > 0;
   const carry = subset.filter((s) => present(s, keys.carry)).length;
   const apex = subset.filter((s) => present(s, keys.apex)).length;
   const direction = subset.filter(
@@ -503,6 +398,9 @@ export function basisCoverageOf(
     carry,
     apex,
     direction,
+    launchCarryApex: subset.filter(
+      (s) => present(s, keys.carry) && present(s, keys.apex),
+    ).length,
     joint,
   };
 }
@@ -535,10 +433,10 @@ export function crossBasisOf(shots: AuditShot[]): CrossBasis {
   });
   const nBothComplete = both.filter(
     (s) =>
-      s.measurements[range.carry] !== null &&
-      s.measurements[range.apex] !== null &&
-      s.measurements[premium.carry] !== null &&
-      s.measurements[premium.apex] !== null &&
+      (s.measurements[range.carry] ?? 0) > 0 &&
+      (s.measurements[range.apex] ?? 0) > 0 &&
+      (s.measurements[premium.carry] ?? 0) > 0 &&
+      (s.measurements[premium.apex] ?? 0) > 0 &&
       s.measurements.launchDirection !== null,
   ).length;
   return { nBothPositiveLaunch: both.length, nBothComplete };
@@ -563,7 +461,7 @@ export type WeatherStatus = {
 };
 
 export type SessionContext = {
-  timePrecision: 'minute' | 'date-only-unknown';
+  timePrecision: 'recorded-time-accuracy-unknown' | 'date-only-unknown';
   venueOrientation: VenueOrientation;
   weather: WeatherStatus;
 };
@@ -622,7 +520,10 @@ export function sessionContextOf(
     };
   }
   return {
-    timePrecision: session.time !== null ? 'minute' : 'date-only-unknown',
+    timePrecision:
+      session.time !== null
+        ? 'recorded-time-accuracy-unknown'
+        : 'date-only-unknown',
     venueOrientation,
     weather,
   };
@@ -631,7 +532,7 @@ export function sessionContextOf(
 // ------------------------------------------------------------------ report
 
 export const GUARDRAILS = [
-  'Imported strokes gained is reported per session only and never pooled across sessions (each session is relative to its own Inrange Handicap reference — docs/b3-strokes-gained-audit.md).',
+  'Imported strokes gained is reported per session only and never pooled across sessions. Scoring categories and handicap references may vary within a session.',
   'Null and zero strokes gained are counted separately; they are not assumed equivalent (blank-vs-zero semantics unverified).',
   'Within-session statistics are descriptive only; no on-course strokes-gained, handicap or performance claim is made.',
   'Range and premium bases are reported side by side and never merged into one population.',
@@ -652,6 +553,7 @@ export type SessionReport = {
   w4: {
     range: BasisCoverage;
     premium: BasisCoverage;
+    directional: { launch: number; fromCentre: number; curve: number };
     cross: CrossBasis;
     context: SessionContext;
   };
@@ -700,6 +602,16 @@ export function buildReport(
     w4: {
       range: basisCoverageOf(session.shots, 'range'),
       premium: basisCoverageOf(session.shots, 'premium'),
+      directional: {
+        launch: session.shots.filter(
+          (s) => s.measurements.launchDirection !== null,
+        ).length,
+        fromCentre: session.shots.filter(
+          (s) => s.measurements.fromCentre !== null,
+        ).length,
+        curve: session.shots.filter((s) => s.measurements.curve !== null)
+          .length,
+      },
       cross: crossBasisOf(session.shots),
       context: sessionContextOf(session, opts.nowMs),
     },
@@ -765,12 +677,6 @@ function fmt(x: number | null, digits = 3): string {
   return x === null ? 'unknown' : Number(x.toFixed(digits)).toString();
 }
 
-function fmtAssoc(a: Association): string {
-  return a.rho === null
-    ? `n=${a.n}, rho=insufficient (need >=3 pairs with variance)`
-    : `n=${a.n}, rho=${a.rho.toFixed(3)}`;
-}
-
 function fmtDistribution(d: SgDistribution): string {
   return (
     `null=${d.null} (${pct(d.null, d.n)})  zero=${d.zero} (${pct(d.zero, d.n)})  ` +
@@ -829,12 +735,6 @@ export function formatReport(report: AuditReport): string {
     lines.push(
       `     scoring context: ${s.sg.scoringContext.kind} (classes: ${s.sg.scoringContext.classesPresent.join(', ') || 'none'})`,
     );
-    const w = s.sg.withinSession;
-    lines.push(
-      w
-        ? `     within-session nonzero sg (descriptive, same reference): n=${w.n} mean=${fmt(w.mean)} median=${fmt(w.median)} min=${fmt(w.min)} max=${fmt(w.max)}`
-        : '     within-session nonzero sg: none',
-    );
     const tp = s.sg.targetProximity;
     lines.push(
       `     target/proximity x sg cells: ${Object.entries(tp.cells)
@@ -844,8 +744,10 @@ export function formatReport(report: AuditReport): string {
     lines.push(
       `     target present & sg nonzero=${tp.targetPresentSgNonzero}, zero=${tp.targetPresentSgZero}, null=${tp.targetPresentSgNull}; target absent & sg nonzero=${tp.targetAbsentSgNonzero} (tee shots may be scored without a target — not assumed)`,
     );
-    lines.push(`     spearman sg~proximity: ${fmtAssoc(tp.sgVsProximity)}`);
-    lines.push(`     spearman sg~target:   ${fmtAssoc(tp.sgVsTarget)}`);
+    lines.push(
+      '     counts by [target metres, proximity band]:',
+      ...fmtCoverage(tp.byTargetAndProximity),
+    );
     lines.push('     club coverage:');
     lines.push(...fmtCoverage(s.sg.clubs));
     lines.push(
@@ -861,11 +763,15 @@ export function formatReport(report: AuditReport): string {
     lines.push('   W4 measurement-context coverage:');
     for (const b of [s.w4.range, s.w4.premium]) {
       lines.push(
-        `     ${b.basis} basis, positive launch speed+angle: n=${b.nPositiveLaunch}  carry=${b.carry}  apex=${b.apex}  direction=${b.direction}  joint(carry+apex+direction)=${b.joint}`,
+        `     ${b.basis} basis, positive launch speed+angle: n=${b.nPositiveLaunch}  carry=${b.carry}  apex=${b.apex}  direction=${b.direction}  carry+apex=${b.launchCarryApex}  joint(carry+apex+direction)=${b.joint}`,
       );
     }
     lines.push(
       `     both bases positive launch: n=${s.w4.cross.nBothPositiveLaunch}, both complete (carry+apex both bases + direction): ${s.w4.cross.nBothComplete}`,
+    );
+    const d = s.w4.directional;
+    lines.push(
+      `     recorded direction=${d.launch}, from centre=${d.fromCentre}, curve=${d.curve}`,
     );
     const c = s.w4.context;
     lines.push(`     time precision: ${c.timePrecision}`);
@@ -953,10 +859,8 @@ if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
-  main().catch((error) => {
-    console.error(
-      `error: ${error instanceof Error ? error.message : String(error)}`,
-    );
+  main().catch(() => {
+    console.error('Cannot load input. Check file access and format.');
     process.exit(1);
   });
 }

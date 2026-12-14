@@ -2,7 +2,7 @@
  * Synthetic unit tests for the offline private-audit CLI
  * (scripts/audit-private.ts). All fixtures are synthetic; no private exports,
  * paths or identifiers are used. Run from app/:
- *   npx vitest run --config scripts/audit-private.vitest.config.ts
+ *   npm test -- audit-private
  */
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -38,9 +38,7 @@ import {
   sessionContextOf,
   sgClassOf,
   sgDistribution,
-  spearman,
   targetProximityOf,
-  withinSessionSg,
   type AuditSession,
   type AuditShot,
 } from './audit-private';
@@ -209,7 +207,7 @@ describe('sgClassOf / sgDistribution / scoringContextOf', () => {
     ).toBe('all-zero');
     expect(
       scoringContextOf(sgDistribution([makeShot({ strokesGained: 0.5 })])).kind,
-    ).toBe('all-scored');
+    ).toBe('all-nonzero');
     expect(
       scoringContextOf(
         sgDistribution([
@@ -225,35 +223,30 @@ describe('sgClassOf / sgDistribution / scoringContextOf', () => {
   });
 });
 
-describe('withinSessionSg', () => {
-  it('summarizes nonzero values only, within one session', () => {
-    const shots = [
-      makeShot({ strokesGained: 2.5 }),
-      makeShot({ strokesGained: -1 }),
-      makeShot({ strokesGained: 0 }),
-      makeShot({ strokesGained: null }),
-    ];
-    expect(withinSessionSg(shots)).toEqual({
-      n: 2,
-      mean: 0.75,
-      median: 0.75,
-      min: -1,
-      max: 2.5,
-    });
-    expect(withinSessionSg([makeShot({ strokesGained: 0 })])).toBeNull();
-  });
+it('does not interpret opposite signs as different scoring contexts', () => {
+  expect(
+    scoringContextOf(
+      sgDistribution([
+        makeShot({ strokesGained: 1 }),
+        makeShot({ strokesGained: -1 }),
+      ]),
+    ).kind,
+  ).toBe('all-nonzero');
 });
-
-describe('spearman', () => {
-  it('detects monotone association and refuses tiny or constant samples', () => {
-    expect(spearman([1, 2, 3, 4], [10, 20, 30, 40])).toBeCloseTo(1);
-    expect(spearman([1, 2, 3, 4], [40, 30, 20, 10])).toBeCloseTo(-1);
-    expect(spearman([0.1, 0.4, 0.9], [12, 8, 5])).toBeCloseTo(-1);
-    expect(spearman([1, 2], [1, 2])).toBeNull();
-    expect(spearman([1, 2, 3], [5, 5, 5])).toBeNull();
-  });
+it('counts joint flight coverage separately from missing direction and non-positive carry', () => {
+  const full = {
+    speedRange: 180,
+    launchRange: 12,
+    carryRange: 150,
+    apexRange: 20,
+  };
+  expect(
+    basisCoverageOf(
+      [makeShot(full), makeShot({ ...full, carryRange: 0 })],
+      'range',
+    ),
+  ).toMatchObject({ launchCarryApex: 1, joint: 0 });
 });
-
 describe('targetProximityOf', () => {
   it('reports joint cells, presence counts and within-session associations', () => {
     const shots = [
@@ -270,10 +263,9 @@ describe('targetProximityOf', () => {
     expect(tp.targetPresentSgNonzero).toBe(3);
     expect(tp.targetPresentSgNull).toBe(1);
     expect(tp.targetAbsentSgNonzero).toBe(1);
-    expect(tp.sgVsProximity.n).toBe(3);
-    expect(tp.sgVsProximity.rho).toBeCloseTo(-1);
-    expect(tp.sgVsTarget.n).toBe(3);
-    expect(tp.sgVsTarget.rho).toBeNull(); // constant target → no variance
+    expect(tp.byTargetAndProximity).toContainEqual(
+      expect.objectContaining({ key: '[150,"<10 m"]', positive: 2 }),
+    );
   });
 });
 
@@ -359,6 +351,7 @@ describe('basisCoverageOf / crossBasisOf (W4)', () => {
       carry: 2,
       apex: 2,
       direction: 2,
+      launchCarryApex: 2,
       joint: 2,
     });
     const premium = basisCoverageOf(shots, 'premium');
@@ -368,6 +361,7 @@ describe('basisCoverageOf / crossBasisOf (W4)', () => {
       carry: 2,
       apex: 2,
       direction: 2,
+      launchCarryApex: 2,
       joint: 2,
     });
   });
@@ -390,7 +384,7 @@ describe('sessionContextOf (W4 context)', () => {
       weather: [boundSnapshot()],
     });
     const ctx = sessionContextOf(session, NOW);
-    expect(ctx.timePrecision).toBe('minute');
+    expect(ctx.timePrecision).toBe('recorded-time-accuracy-unknown');
     expect(ctx.venueOrientation).toEqual({
       status: 'registry',
       bearingDeg: 270,
@@ -478,7 +472,7 @@ describe('buildReport', () => {
     expect(report.sessions[1]!.sg.distribution.negative).toBe(1);
     expect(report.summary.scoringContexts).toEqual({
       'possibly-mixed': 1,
-      'all-scored': 1,
+      'all-nonzero': 1,
     });
     expect(report.guardrails.join(' ')).toContain('never pooled');
   });
@@ -529,8 +523,8 @@ describe('loaders (existing parsers, synthetic data only)', () => {
     // The report never leaks paths or filenames.
     expect(text).not.toContain(dir);
     expect(text).not.toContain('2026-11-05 AM.csv');
-    // Per-session contexts: one all-scored session, one all-missing session.
-    expect(text).toContain('all-scored=1');
+    // Per-session contexts: one all-nonzero session, one all-missing session.
+    expect(text).toContain('all-nonzero=1');
     expect(text).toContain('all-missing=1');
   });
 
@@ -639,13 +633,7 @@ describe('loaders (existing parsers, synthetic data only)', () => {
       nonzero: 3,
     });
     expect(s.sg.scoringContext.kind).toBe('possibly-mixed');
-    expect(s.sg.withinSession).toEqual({
-      n: 3,
-      mean: (0.4 + 0.9 - 0.5) / 3,
-      median: 0.4,
-      min: -0.5,
-      max: 0.9,
-    });
+    expect(s.sg).not.toHaveProperty('withinSession');
     expect(s.sg.clubs.map((c) => c.key)).toContain('Driver');
     expect(s.sg.intent).not.toBeNull();
     expect(s.w4.range.nPositiveLaunch).toBe(3);
