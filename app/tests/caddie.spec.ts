@@ -209,6 +209,7 @@ test('maps a local course and uses the same surfaces for rendering and outcomes'
 
 test('shows local CSV readiness and reverses a whole-session intent declaration', async ({
   page,
+  hasTouch,
 }) => {
   await page.goto('/caddie.html');
   await page.getByText('Personal evidence readiness', { exact: true }).click();
@@ -246,9 +247,14 @@ test('shows local CSV readiness and reverses a whole-session intent declaration'
     .selectOption('confirmed-incl-block-unassigned');
   const club = page.locator('.readiness-row', { hasText: '7i' });
   await expect(club.getByText('0 pairs', { exact: true })).toBeVisible();
-  await page
-    .getByText('Confirm a full-swing practice block', { exact: true })
-    .click();
+  const summary = page.getByText('Confirm a full-swing practice block', {
+    exact: true,
+  });
+  if (hasTouch) await summary.tap();
+  else await summary.click();
+  await expect(
+    page.getByRole('button', { name: 'Confirm full intent' }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Confirm full intent' }).click();
   await expect(club.getByText('10 pairs', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Remove confirmation/ }).click();
