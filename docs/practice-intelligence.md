@@ -112,3 +112,11 @@ reference as a cause; context lines are hidden when conditions match; missing
 benchmark categories render as unavailable, not as zero; all existing
 abstention rules still hold. Verify in desktop Chromium and phone-sized
 WebKit as before.
+
+## Second objective readiness · December review
+
+1. Recheck adjacent-club gaps first. Require repeated paired full-swing sets on compatible equipment and protocols with enough measured carries to distinguish a gap from ordinary spread. Confirm that alternating sets reproduce the pattern. Until then keep existing Gapping signals separate.
+2. Wedge distance control needs repeated target and intended effort, with carry and target on compatible bases. Contact reliability needs recurring assessed full-swing contact with disclosed unassessed coverage and a reviewed error rate.
+3. Lateral dispersion and signed finish bias need a verified finishing endpoint, handed sign convention and repeatable aim line. Neither launch direction, a curved flight nor a recorded distance supplies this evidence.
+
+No second category meets those gates. Keep weather contextual. Reopen normalization only with verified export conversion, measured exposure and independent held-out visits showing improvement over unchanged carries across plausible conditions. Imported strokes gained stays offline until the scoring context is identified.

@@ -48,7 +48,7 @@
   width: 2px;
   margin-left: -1px;
   border-radius: 1px;
-  background: var(--text-1);
+  background: var(--text);
 }
 
 .pi-measure {
