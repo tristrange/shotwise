@@ -3110,7 +3110,7 @@ test('shows a carry objective and opens measured shots from Home and Gapping', a
   await expect(actions.first()).toContainText('Awaiting a comparable visit');
   await expect(actions.first()).toContainText('36% of median');
   await expect(actions.first()).toContainText('Aim for ≤25%');
-  await expect(actions.first()).toContainText('Leave the Inrange scored target unselected');
+  await expect(actions.first()).toContainText('Repeat your Inrange mode. Scored target unknown');
   await expect(practice.getByRole('meter')).toHaveAttribute('aria-valuetext', /36% of median/);
   await expect(practice.locator('.pi-bar-target')).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   if (testInfo.project.name === 'desktop')
