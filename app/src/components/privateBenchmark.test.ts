@@ -71,6 +71,17 @@ function record(overrides: Record<string, unknown> = {}) {
     loftDeg: 32,
     metric: 'carry',
     statistic: 'median',
+    selection: {
+      cohort:
+        overrides.statistic === 'mean'
+          ? 'benchmark'
+          : overrides.statistic === 'p80'
+            ? 'strong-strike-1'
+            : 'reviewed',
+      intent: 'all',
+      contact: 'all',
+      hideLikelyMishits: false,
+    },
     value: 155,
     unit: 'm',
     uncertainty: { kind: 'sd', value: 4 },
@@ -224,7 +235,7 @@ describe('PrivateBenchmarkSection', () => {
     expect(html).toContain('published 2026-10-01');
     expect(html).toContain('URL checked 2026-12-11');
     expect(html).toContain('written-permission');
-    expect(html).toContain('in-memory, session-only');
+    expect(html).toContain('reviewed');
     expect(html).toContain('Private reference provenance &amp; methodology');
   });
 
@@ -243,7 +254,7 @@ describe('PrivateBenchmarkSection', () => {
     expect(html).toContain('32° loft');
     expect(html).toContain('Inrange as exported');
     expect(html).toContain('written-permission');
-    expect(html).toContain('never stored or uploaded');
+    expect(html).toContain('Never uploaded');
     expect(html).toContain('never a goal');
     expect(html).toContain('never estimates a handicap');
   });
@@ -268,7 +279,7 @@ describe('PrivateBenchmarkSection', () => {
 });
 
 describe('PrivateReferenceImport', () => {
-  it('renders the import button, hidden file input and the in-memory-only note', () => {
+  it('renders the import button, hidden file input and the browser privacy note', () => {
     const html = renderToStaticMarkup(
       h(PrivateReferenceImport, {
         file: null,
@@ -279,8 +290,8 @@ describe('PrivateReferenceImport', () => {
     );
     expect(html).toContain('Import private references');
     expect(html).toContain('type="file"');
-    expect(html).toContain('parsed in memory');
-    expect(html).toContain('never stored, never uploaded');
+    expect(html).toContain('private to this browser');
+    expect(html).toContain('never uploaded');
   });
 
   it('shows the loaded-file status with the permission and a Clear action', () => {
@@ -294,7 +305,7 @@ describe('PrivateReferenceImport', () => {
     );
     expect(html).toContain('1 record loaded');
     expect(html).toContain('written-permission');
-    expect(html).toContain('in memory for this session only');
+    expect(html).not.toContain('session only');
     expect(html).toContain('Clear');
   });
 
@@ -310,4 +321,25 @@ describe('PrivateReferenceImport', () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain('canonical unit');
   });
+});
+
+it('keeps unspecified or different selections descriptive and excludes total distance', () => {
+  for (const selection of [
+    undefined,
+    {
+      cohort: 'broader',
+      intent: 'all',
+      contact: 'all',
+      hideLikelyMishits: false,
+    },
+  ]) {
+    const html = renderSection(fileOf([record({ selection })]));
+    expect(html).toContain('Context only');
+    expect(html).toContain('155 m');
+    expect(html).not.toContain('bp-fill-ref');
+    expect(html).not.toContain('you vs reference');
+  }
+  expect(renderSection(fileOf([record({ metric: 'total' })]))).not.toContain(
+    '155 m',
+  );
 });

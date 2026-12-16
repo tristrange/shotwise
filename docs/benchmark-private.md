@@ -4,12 +4,7 @@ Use only values you have permission to process. No compatible public data is bun
 
 ## What this is
 
-An opt-in, **local-only, in-memory** way to compare the golfer's own measured club
-statistics against a *private* reference file the owner is explicitly permitted to use
-(e.g. numbers from a written license, their own fitting session, or a licence explicitly allowing private analysis). The file is picked through a file input in **Club profiles**,
-parsed in the browser, and held **only in React state for the session**: it is never
-persisted to Supabase/localStorage, never uploaded, never committed, never bundled into the
-app, and never mixed into analytics cohorts, ratings, classifiers or goals.
+Club profiles opens a temporary preview. Confirm storage permission and save to keep one library per account in this browser. Importing another file or editing a record previews a replacement. Export first to keep an older version. Clear closes a preview, while Manage saved library → Delete removes the saved copy. Use Export references separately from your shot backup for another device. See [ADR 0012](adr/0012-private-library.md).
 
 When a private reference is **strictly compatible** with the current view, the club profile's
 "Distance benchmarks" section shows **paired bars** — your measured value vs the selected
@@ -26,7 +21,7 @@ compatible (or no file is loaded), the section says so with reasons and the exis
   goal and never enters `ratings-2`.
 - Not a handicap estimate: comparing with a population never implies "you are" that handicap;
   the UI states this next to the provenance.
-- Not persisted data: nothing touches the database, migrations, backups or hosted services.
+- The library stays separate from personal data backups and hosted services.
 - Strong-strike (P80) stays labelled as **distance potential when struck well**, never as an
   overall shot-quality score, and is only ever compared with a P80 reference (statistic must
   match exactly).
@@ -67,7 +62,12 @@ Per record:
 | `publisher` | `{ name, url (https), publicationDate: date \| null, accessedOn: date }` — publisher URL dates; `null` publication date = explicitly not stated |
 | `source` / `sourceNote?` / `recordedAt` | `user-entered \| local-import`, optional note, ISO date |
 
-## Compatibility — strict only
+## Strict comparison and context
+
+The optional record field `selection` becomes mandatory for paired comparisons. Use `benchmark` for the selected benchmark-eligible mean, `reviewed` or `broader` for the actual typical median population, and `strong-strike-1` for P80 over full swings excluding assessed mishits. Supply the actual intent (all/full/partial/unknown), contact (all/typical/strong) and likely-mishit switch. P80 always uses all contact and the switch off before applying its own rule. Never assign a cohort from prose alone.
+
+Legacy files remain readable. Known-basis, known-normalization carry mean/median/P80 values that miss a compatibility check appear as descriptive context with the differences, source and method. They produce no delta, paired bars, percentile or rating. Other metrics and unknown bases remain outside this path.
+
 
 Records are converted to B1 `BenchmarkReferenceRecord`s (`privateRecordToBenchmarkRecord`)
 and checked with the tightened B1 `referenceRecordCompatibility`, per record with its own
@@ -82,32 +82,10 @@ club), never a compatibility pass. Range-ball measurements never get premium ref
 vice versa; the existing rule that range-ball bases get no external overlay also covers the
 link-only list.
 
-## UI
-
-- `app/src/components/PrivateBenchmark.tsx`
-  - `PrivateReferenceImport` — compact file picker in the Club profiles header card; shows
-    the loaded record count + permission status + "in memory for this session only", a Clear
-    action, and parse problems (`role="alert"`).
-  - `PrivateBenchmarkSection` — per-club block in the "Distance benchmarks" section:
-    population selector, paired bars (`bp-fill-you` = `--data`, `bp-fill-ref` = `--compare`,
-    shared scale, accessible `role="img"` labels, signed delta), compact always-visible
-    attribution line (publisher link, publication/check dates, permission, session-only),
-    and a provenance Disclosure (`PrivateProvenance`) with methodology, sample, basis/venue/
-    normalization, loft/equipment, uncertainty, original-unit note, permission and the
-    descriptive-only / no-handicap-inference disclaimer.
-- `app/src/components/ClubProfiles.tsx` — holds the parsed file in state and passes it down
-  (`ClubProfileCard` gained **optional** `privateFile` / `selectedPopulation` /
-  `onSelectPopulation` props, so the dev showcase is untouched; `privateFile === undefined`
-  renders nothing).
-- `app/src/components/clubProfileData.ts` — additive `carryMean` (selected-cohort mean) on
-  `ClubProfileView` for mean-statistic references.
-- `app/src/styles/benchmark-private.css` — dedicated stylesheet (ds tokens only, `bp-`
-  prefix, reduced-motion respected), imported by the component.
-
 ## Safety rules enforced
 
 - Explicit provenance permission required at file level; non-https URLs rejected.
-- In-memory only: no repository writes, no storage, no upload; cleared on unmount.
+- Storage requires a separate affirmative decision. No server writes.
 - No hosted access, no paid services, no vendor contact, no private data committed — tests
   use synthetic fixtures only (`example.com` URLs, invented populations).
 - Comparisons are descriptive; never goal denominators; no handicap inference (stated in UI).
@@ -125,6 +103,7 @@ The following data is synthetic and only illustrates the format.
   "records": [{
     "club": "7i", "metric": "carry", "statistic": "mean", "unit": "m", "value": 145,
     "basis": "premium-flat", "venue": "range", "normalization": "inrange-export",
+    "selection": {"cohort":"benchmark", "intent":"all", "contact":"all", "hideLikelyMishits":false},
     "population": {"label": "Synthetic example"}, "methodology": "Synthetic full swings",
     "uncertainty": {"kind": "unknown"}, "sampleSize": "12 synthetic shots",
     "publisher": {"name": "Example", "url": "https://example.org/", "publicationDate": null, "accessedOn": "2026-12-14"},
@@ -135,7 +114,7 @@ The following data is synthetic and only illustrates the format.
 
 ## Limitations
 
-- Session-only: the imported file is lost on reload; nothing is recoverable from storage.
+- Browser clearing or eviction can lose saved records. Export for safekeeping.
 - Only carry median/mean/P80 references render paired bars on club profiles; other
   metrics/statistics are listed as not compared on this screen.
 - The parser trusts the file's own permission claim — it cannot verify the permission itself;

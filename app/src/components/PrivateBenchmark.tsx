@@ -18,20 +18,6 @@ import { percent } from './ds/rangeMath';
 import type { ClubProfileView } from './clubProfileData';
 import '../styles/benchmark-private.css';
 
-/**
- * Private benchmark profiles (roadmap §16, track B2) — UI layer.
- *
- * A permitted private reference file (format v2, see
- * docs/benchmark-private.md) is imported through a file picker, parsed and
- * held IN MEMORY ONLY for the session: nothing is persisted, uploaded or
- * mixed into analytics cohorts. Club profiles then show paired bars —
- * the golfer's measured value vs the selected reference population — under
- * the strict B1 compatibility rules. Without a compatible imported record
- * the existing link-only external references below remain the fallback.
- * Comparisons are descriptive only: never a goal denominator, and matching
- * a population never infers a handicap.
- */
-
 const STATISTIC_LABEL: Record<BenchmarkStatistic, string> = {
   mean: 'mean',
   median: 'median',
@@ -76,7 +62,7 @@ function recordKey(r: PrivateReferenceRecord): string {
 
 /**
  * Compact file import control. The file is read as text and parsed in
- * memory; the parent keeps the parsed result in React state only.
+ * memory. Saving a preview requires a separate action.
  */
 export function PrivateReferenceImport({
   file,
@@ -135,8 +121,7 @@ export function PrivateReferenceImport({
           <span className="bp-import-status">
             {file.records.length}{' '}
             {file.records.length === 1 ? 'record' : 'records'} loaded ·
-            permission “{file.permission.status}” · in memory for this session
-            only
+            permission “{file.permission.status}”
             <Button
               variant="secondary"
               small
@@ -151,7 +136,7 @@ export function PrivateReferenceImport({
         )}
       </div>
       <p className="context">
-        Permitted v2 JSON · parsed in memory, never stored, never uploaded.
+        Permitted v2 JSON · private to this browser · never uploaded.
       </p>
       {problems.length > 0 && (
         <ul className="bp-import-problems" role="alert">
@@ -266,7 +251,16 @@ export function PrivateProvenance({
               : '(publication date not stated)'}{' '}
             · URL checked {r.publisher.accessedOn} · recorded {r.recordedAt}
             <p className="context">
-              Methodology: {r.methodology} · Sample: {r.sampleSize}
+              Methodology: {r.methodology}
+              {r.selection && (
+                <>
+                  {' '}
+                  · {r.selection.cohort} · {r.selection.intent} intent ·{' '}
+                  {r.selection.contact} contact · likely mishits{' '}
+                  {r.selection.hideLikelyMishits ? 'hidden' : 'filter off'}
+                </>
+              )}{' '}
+              · Sample: {r.sampleSize}
               {r.sampleN ? ` (n = ${r.sampleN})` : ''} · basis{' '}
               {BASIS_LABEL[r.basis]} · venue {VENUE_LABEL[r.venue]} ·{' '}
               {normalizationLabel(r.normalization)} · club {r.club}
@@ -292,7 +286,7 @@ export function PrivateProvenance({
             )
           </>
         )}
-        . Held in memory for this session only — never stored or uploaded.
+        . Never uploaded.
       </p>
       <p className="context">
         Descriptive comparison only: a private population reference is never a
@@ -326,11 +320,24 @@ export function PrivateBenchmarkSection({
   if (!file) return null;
   const basisLabel = BASES[basis].label;
   // Inrange imports are range sessions.
+  const { intent, contact, hideLikelyMishits, mode } = view.referenceFilters;
   const verdicts = privateCompatibilityForClub(file, club, (statistic) => {
     const equipment = isProfileComparableStatistic(statistic)
       ? view.referenceEquipment?.[statistic]
       : undefined;
     return {
+      statistic,
+      selection: {
+        cohort:
+          statistic === 'p80'
+            ? 'strong-strike-1'
+            : statistic === 'median'
+              ? view.profile.recent.typical.cohort
+              : 'benchmark',
+        intent,
+        contact: statistic === 'p80' ? 'all' : contact,
+        hideLikelyMishits: statistic !== 'p80' && !!hideLikelyMishits,
+      },
       metric: 'carry',
       basis,
       venue: 'range',
@@ -385,7 +392,16 @@ export function PrivateBenchmarkSection({
         ? 'Your typical carry (median)'
         : 'Your mean carry (selected cohort)';
 
-  const options = populationOptions(comparable.map((c) => c.record));
+  const contextual = verdicts.incompatible.filter(
+    ({ record: r }) =>
+      r.metric === 'carry' &&
+      isProfileComparableStatistic(r.statistic) &&
+      r.basis !== 'unknown' &&
+      r.normalization !== 'unknown',
+  );
+  const options = populationOptions(
+    [...comparable, ...contextual].map((c) => c.record),
+  );
   const effective =
     selectedPopulation && options.some((o) => o.value === selectedPopulation)
       ? selectedPopulation
@@ -396,12 +412,12 @@ export function PrivateBenchmarkSection({
 
   return (
     <div className="bp-block">
-      <span className="bp-label">Private reference · Inrange as exported</span>
+      <span className="bp-label">Private references</span>
       {comparable.length === 0 && notShownHere.length > 0 && (
         <div className="context">
           <p>
             Not compared — no compatible private reference for {club} on the{' '}
-            {basisLabel} basis. Strict comparison only; reasons:
+            {basisLabel} basis. Reasons:
           </p>
           <ul className="bp-reasons">
             {notShownHere.slice(0, 4).map((c) => (
@@ -428,13 +444,49 @@ export function PrivateBenchmarkSection({
           options={options}
         />
       )}
+      {contextual
+        .filter((c) => populationKey(c.record.population) === effective)
+        .map(({ record: r, verdict }) => (
+          <div key={recordKey(r)} className="bp-context">
+            <strong>Context only · {populationLabel(r.population)}</strong>
+            <p>
+              {STATISTIC_LABEL[r.statistic]} carry · {r.value} m ·{' '}
+              {BASIS_LABEL[r.basis]} · {VENUE_LABEL[r.venue]} ·{' '}
+              {normalizationLabel(r.normalization)}
+            </p>
+            <p>
+              Not compared · {verdict.reasons.join(', ')} · {r.publisher.name}
+            </p>
+            <Disclosure summary="Source and method">
+              <PrivateProvenance records={[r]} permission={file.permission} />
+            </Disclosure>
+          </div>
+        ))}
       {chosen.map((c) => {
         const r = c.record;
         const measured = measuredFor(r.statistic);
         return (
           <PairedBars
             key={recordKey(r)}
-            youLabel={measuredLabel(r.statistic)}
+            youLabel={[
+              measuredLabel(r.statistic),
+              BASES[basis].label,
+              mode,
+              intent === 'all' ? null : intent + ' intent',
+              r.statistic === 'p80'
+                ? 'full swings excluding mishits'
+                : [
+                    r.statistic === 'median'
+                      ? view.profile.recent.typical.cohort
+                      : 'benchmark eligible',
+                    contact === 'all' ? null : contact + ' contact',
+                    hideLikelyMishits ? 'likely mishits hidden' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
             youValue={measured.value}
             youN={measured.n}
             refLabel={`Reference · ${populationLabel(r.population)} (${STATISTIC_LABEL[r.statistic]})`}
@@ -458,11 +510,10 @@ export function PrivateBenchmarkSection({
               >
                 {c.record.publisher.name}
               </a>
-              {c.record.publisher.publicationDate
-                ? ` (published ${c.record.publisher.publicationDate})`
-                : ' (publication date not stated)'}{' '}
-              · URL checked {c.record.publisher.accessedOn} · permission “
-              {file.permission.status}” · in-memory, session-only
+              {c.record.publisher.publicationDate &&
+                ' · published ' + c.record.publisher.publicationDate}
+              {' · URL checked '}
+              {c.record.publisher.accessedOn} · {file.permission.status}
             </p>
           ))}
           <Disclosure

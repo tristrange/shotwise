@@ -57,6 +57,7 @@ export type DirectionCounts = {
  */
 export type ClubProfileView = {
   profile: ClubProfile;
+  referenceFilters: Omit<AnalysisSettings, 'basis'>;
   scores: CategoryScores;
   rating: ClubRating | null;
   /**
@@ -145,10 +146,10 @@ export function clubProfileViews(
     );
     if (bag.equipment.length !== 1 || bag.current !== bag.shots) return;
     const single = data.equipment.find((e) => e.id === bag.equipment[0]?.id);
-    if (!single) return;
+    if (!single || single.status === 'retired') return;
     const loft = single.loft?.trim().match(/^(\d+(?:[.,]\d+)?)\s*°?$/);
     return {
-      name: single.name,
+      name: data.equipment.some((e) => e.id !== single.id && e.name === single.name) ? '' : single.name,
       loftDeg: loft ? Number(loft[1]?.replace(',', '.')) : undefined,
     };
   }
@@ -239,6 +240,7 @@ export function clubProfileViews(
 
     return {
       profile,
+      referenceFilters: settings,
       scores: categoryScores(data, basis, query, club, profile),
       rating: ratingsByClub.get(club) ?? null,
       filtered: filteredByClub.get(club) ?? null,

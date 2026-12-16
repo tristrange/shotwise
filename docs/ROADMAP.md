@@ -1688,3 +1688,7 @@ The baseline at b825f17 included PRs #132–#139. The 691 unit tests, typecheck,
 | City Golf | [#142](https://github.com/tristrange/shotwise/pull/142) | One unassociated feature group. Imagery requires authentication. Synthetic candidates cannot supply hole geometry. |
 | B2 | [#143](https://github.com/tristrange/shotwise/pull/143) | In-memory private references with matching export semantics. No numerical data bundled. |
 | B3.1 | [#144](https://github.com/tristrange/shotwise/pull/144) | Local coverage audit completed. Mixed target availability leaves scoring contexts unresolved. Withhold performance comparisons. |
+
+### B2.1 — Private references
+
+Club profiles now offers optional account-scoped browser storage and separate export. Direct comparison requires structured selection metadata. Eligible external carry statistics with different methods have a descriptive context view. No hosted library, handicap inference, goal integration or third-party dataset ships. See [ADR 0012](adr/0012-private-library.md).

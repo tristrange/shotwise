@@ -584,6 +584,7 @@ export default function App() {
             )}
             {page === 'clubs' && (
               <ClubProfiles
+                owner={session.user.id}
                 data={data}
                 settings={analysisSettings}
                 onSettingsChange={changeAnalysisSettings}
