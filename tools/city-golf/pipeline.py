@@ -98,13 +98,24 @@ def cmd_detect(args) -> int:
     bbox = det.parse_bbox(args.bbox)
     geojson = out_dir / "candidates.geojson"
     overlay = out_dir / "overlay.png"
-    stats = det.detect_files(args.rgb, args.nir, bbox, args.crs, geojson, overlay)
+    params = cfg.DETECT_PARAMS.copy()
+    if args.seeds:
+        prompts = json.loads(Path(args.seeds).read_text())
+        if prompts.get("sha256") != _sha256_file(Path(args.rgb)):
+            raise SystemExit("Seeds do not match the RGB image")
+        if prompts.get("bbox") != list(bbox) or prompts.get("crs") != args.crs:
+            raise SystemExit("Seeds do not match the raster extent")
+        seeds = prompts.get("seeds")
+        if not isinstance(seeds, list) or not 1 <= len(seeds) <= 64:
+            raise SystemExit("Expected 1 to 64 seeds")
+        params["seeds"] = seeds
+    stats = det.detect_files(args.rgb, args.nir, bbox, args.crs, geojson, overlay, params)
     rp = _report(out_dir, "detect", {
         "inputs": {"rgb": args.rgb, "nir": args.nir, "bbox": list(bbox), "crs": args.crs},
         "outputs": stats["outputs"],
         "counts": stats["counts"], "n_features": stats["n_features"],
         "rejected_invalid_topology": stats.get("rejected", []),
-        "params": cfg.DETECT_PARAMS,
+        "params": params,
     })
     print(f"features: {stats['counts']} (total {stats['n_features']}, "
           f"rejected invalid topology: {stats.get('n_rejected', 0)})")
@@ -155,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     de = sub.add_parser("detect", help="run classical-CV detection on a local raster")
     de.add_argument("--rgb", required=True)
     de.add_argument("--nir", default=None)
+    de.add_argument("--seeds", help="Private JSON with raster hash, extent and [class,x,y,tolerance] prompts")
     de.add_argument("--bbox", required=True)
     de.add_argument("--crs", default=cfg.PILOT_CRS)
     de.add_argument("--out-dir", default=None)

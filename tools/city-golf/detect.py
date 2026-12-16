@@ -338,6 +338,28 @@ def validate_ring(ring) -> tuple[bool, str]:
 
 
 # ------------------------------------------------------------- detect -------
+def seeded_masks(rgb: np.ndarray, seeds: list) -> dict[str, np.ndarray]:
+    """Grow only the connected patch at each reviewer-selected source pixel."""
+    from PIL import ImageFilter
+    h, w = rgb.shape[:2]
+    smooth = np.asarray(Image.fromarray(rgb).filter(ImageFilter.GaussianBlur(2)), dtype=np.float32)
+    masks = {cls: np.zeros((h, w), dtype=bool) for cls in cfg.CLASSES}
+    for seed in seeds:
+        cls, x, y, tolerance = seed
+        if (cls not in masks or type(x) is not int or type(y) is not int or
+                not (0 <= x < w and 0 <= y < h and 0 < tolerance <= 100)):
+            raise ValueError("Invalid seed class, column, row or RGB tolerance")
+        sample = smooth[max(0,y-4):y+5, max(0,x-4):x+5]
+        centre = np.median(sample, axis=(0, 1))
+        delta = smooth - centre
+        near = np.einsum("ijk,ijk->ij", delta, delta) <= tolerance ** 2
+        labels, _ = label_components(open_(near, 5))
+        label = labels[y, x]
+        if label:
+            masks[cls] |= labels == label
+    return masks
+
+
 def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
                       params: dict, source: dict) -> tuple[list[dict], dict]:
     """Run detection. bbox = (minx, miny, maxx, maxy) in *crs*.
@@ -352,7 +374,7 @@ def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
     px_n = (maxy - miny) / h
     px_area = px_e * px_n
 
-    masks = class_masks(rgb, nir, p)
+    masks = seeded_masks(rgb, p["seeds"]) if "seeds" in p else class_masks(rgb, nir, p)
     stats: dict = {"image": [w, h], "px_m": [px_e, px_n], "counts": {}, "rejected": []}
     features: list[dict] = []
     rejected: list[dict] = stats["rejected"]
@@ -461,7 +483,8 @@ def to_geojson(features: list[dict], source: dict, params: dict) -> dict:
                 "n_pixels": f["n_pixels"],
                 "source_crs": f["crs"],
                 "bbox_source_crs": [round(v, 2) for v in f["bbox_crs"]],
-                "method": "classical-cv (HSV/NDWI thresholds + morphology + connected components)",
+                "method": ("seeded RGB region growing" if "seeds" in params else
+                           "classical-cv (HSV/NDWI thresholds + morphology + connected components)"),
             },
         })
     return fc

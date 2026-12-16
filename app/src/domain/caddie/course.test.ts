@@ -75,6 +75,22 @@ const projected = courseFile(
 );
 
 describe('local course geometry files', () => {
+  it('refuses aerial candidates as simulation geometry', () => {
+    expect(() =>
+      parseCourseGeometryText(
+        JSON.stringify({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: { status: 'candidate', verification: 'unverified' },
+            },
+          ],
+        }),
+      ),
+    ).toThrow(/Invalid course file/);
+  });
+
   it('translates projected metres and keeps associations and unknown boundary status', () => {
     const result = parseCourseGeometryText(JSON.stringify(projected));
     expect(featuresForHole(result, '1', 'route')[0]?.geometry).toEqual({

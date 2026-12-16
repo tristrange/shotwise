@@ -67,6 +67,26 @@ class SyntheticSceneTest(unittest.TestCase):
     def by_class(self, cls):
         return [f for f in self.features if f["class"] == cls]
 
+    def test_local_prompt_excludes_disconnected_lookalike(self):
+        image = np.zeros((100, 160, 3), dtype=np.uint8)
+        image[20:80, 10:60] = image[20:80, 100:150] = [155, 166, 152]
+        params = dict(cfg.DETECT_PARAMS, seeds=[["green", 35, 40, 16]])
+        features, stats = det.detect_candidates(image, None, (0, 0, 160, 100), CRS, params, {})
+        self.assertEqual(stats["counts"]["green"], 1)
+        self.assertLess(features[0]["bbox_crs"][2], 80)
+        with self.assertRaises(ValueError):
+            det.seeded_masks(image, [["green", -1, 0, 10]])
+
+    def test_prompt_file_bound_to_source_hash_and_extent(self):
+        import pipeline
+        rgb = self.scene / "synthetic_rgb.png"
+        prompts = self.scene / "prompts.json"
+        for sha, error in [("wrong", "image"), (hashlib.sha256(rgb.read_bytes()).hexdigest(), "extent")]:
+            prompts.write_text(json.dumps({"sha256": sha, "bbox": [1,2,3,4], "crs": CRS}))
+            with self.assertRaisesRegex(SystemExit, error):
+                pipeline.main(["detect", "--seeds", str(prompts), "--rgb", str(rgb),
+                               "--bbox", ",".join(map(str,BBOX)), "--out-dir", str(self.scene)])
+
     def test_greens_detected(self):
         greens = self.by_class("green")
         self.assertGreaterEqual(len(greens), 2, f"expected 2 greens, got {len(greens)}")
