@@ -16,6 +16,21 @@ import { clubShotGroups, recapCohorts, HIGHLIGHT_RULES } from './recap';
 import { quantile } from './statistics';
 
 export const spreadTarget = 0.25;
+// Only absorb arithmetic noise at inclusive decimal thresholds.
+const tolerance = 1e-10;
+
+export function practiceInstruction({ target }: { target: number | null }) {
+  const aim = 'Hit 12 full swings at one physical aim point.';
+  if (target === null)
+    return aim + ' Repeat your Inrange mode. Scored target unknown.';
+  if (target === 0)
+    return (
+      aim +
+      ' Repeat the previous mode (target recorded as zero, meaning unknown).'
+    );
+  return aim + ' Use the same ' + target + ' m Inrange target.';
+}
+
 type Visit = {
   session: Session;
   shotIds: string[];
@@ -55,7 +70,7 @@ function comparableDays(series: Series) {
   return { days, unassessed };
 }
 
-function assess(series: Series) {
+function assess(series: Series, today: string) {
   const { days, unassessed } = comparableDays(series);
   // Two clear dates close an episode. Only new recurrence can reactivate it.
   let supports: Day[] = [];
@@ -63,6 +78,7 @@ function assess(series: Series) {
   let completed: Day[] = [];
   for (const day of days) {
     if (day.wide) {
+      completed = [];
       supports.push(day);
       cleared = 0;
     } else if (++cleared === 2) {
@@ -89,6 +105,7 @@ function assess(series: Series) {
     .flatMap((d) => d.visits);
   const later = days.filter((d) => d.date > checkpoint.date).slice(0, 2);
   const last = later.at(-1);
+  if (met && last && last.date < shiftDate(today, -13)) return;
   const followup = later.flatMap((d) => d.visits);
   const status =
     later.length === 2 && later.every((d) => !d.wide)
@@ -112,8 +129,9 @@ function assess(series: Series) {
     last.visits.every(
       (v) =>
         v.shotIds.length >= rule.current &&
-        reference - v.iqr >= Math.max(rule.metres, rule.fraction * reference) &&
-        baseline.every((b) => v.iqr < b.iqr),
+        reference - v.iqr + tolerance >=
+          Math.max(rule.metres, rule.fraction * reference) &&
+        baseline.every((b) => v.iqr + tolerance < b.iqr),
     );
   return {
     club: series.club,
@@ -189,14 +207,17 @@ export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
           missing: cohort.length - measured.length,
           median: stats.median,
           iqr: stats.iqr,
-          ratio: stats.iqr / stats.median,
+          ratio:
+            Math.abs(stats.iqr / stats.median - spreadTarget) <= tolerance
+              ? spreadTarget
+              : stats.iqr / stats.median,
         });
       group.dates.set(session.date, visits);
       series.set(id, group);
     }
   }
   const ranked = [...series.values()]
-    .map(assess)
+    .map((group) => assess(group, today))
     .filter((x) => x !== undefined)
     .sort(
       (a, b) =>

@@ -1,6 +1,12 @@
 import { useMemo } from 'react';
 import { currentSnapshotForSession } from '../data/weatherService';
-import { practiceObjectives, spreadTarget } from '../domain/practiceObjectives';
+import {
+  practiceInstruction,
+  practiceObjectives,
+  spreadTarget,
+} from '../domain/practiceObjectives';
+import { Badge } from './ds';
+import '../styles/practice-insights.css';
 import { z } from 'zod';
 import {
   practiceInsights,
@@ -202,35 +208,80 @@ function CarryObjective({
     ratio > spreadTarget && ratio * 100 < target + 0.05
       ? '>25'
       : number.format(ratio * 100);
+  // Track scale in percent-of-median: always spans the 25% marker and pads
+  // past the latest ratio so the fill never clips.
+  const scaleMax = Math.max(2 * target, latest.ratio * 100 * 1.15);
+  const latestPct = latest.ratio * 100;
+  const latestWeather = weather.at(-1);
+  const conditions = [
+    latestWeather?.temperatureC != null
+      ? number.format(latestWeather.temperatureC) + ' °C'
+      : null,
+    latestWeather?.windSpeedMs != null
+      ? number.format(latestWeather.windSpeedMs) + ' m/s wind'
+      : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
-    <li className="insight">
-      <h3>{o.club} · Carry spread</h3>
-      <p>
+    <li className="insight pi-objective">
+      <div className="pi-head">
+        <h3>{o.club} · Carry spread</h3>
+        <Badge tone={o.met ? 'pos' : 'brand'}>
+          {o.met ? 'Completed' : 'Active'}
+        </Badge>
+      </div>
+      <div
+        className="pi-bar"
+        role="meter"
+        aria-label={`${o.club} carry spread vs ${target}% target`}
+        aria-valuemin={0}
+        aria-valuemax={scaleMax}
+        aria-valuenow={latestPct}
+        aria-valuetext={`${percent(latest.ratio)}% of median carry, target ≤${target}%`}
+      >
+        <span
+          className={`pi-bar-fill${latestPct > target ? ' over' : ''}`}
+          style={{ width: `${(latestPct / scaleMax) * 100}%` }}
+        />
+        <span
+          className="pi-bar-target"
+          style={{ left: `${(target / scaleMax) * 100}%` }}
+        />
+      </div>
+      <p className="pi-measure">
         <strong>{percent(latest.ratio)}% of median</strong> · Aim for ≤{target}%
       </p>
-      <p>
-        {o.met
-          ? 'Keep this spread on your next set.'
-          : 'Hit 12 full swings at one target.'}
-      </p>
+      {!o.met && <p>{practiceInstruction(o)}</p>}
       <p>
         <strong>{o.status}</strong>
         {o.narrower ? ' · Narrower spread' : ''}
       </p>
-      {differs && <p>Conditions differed · context only</p>}
-      <details>
+      {differs && (
+        <p className="insight-context">
+          Conditions differed · context only
+          {conditions && ' · Latest conditions · ' + conditions}
+        </p>
+      )}
+      <details className="pi-evidence">
         <summary>
-          {evidence.length} visits · {BASES[settings.basis].label}
+          Evidence · {evidence.length} visits · {BASES[settings.basis].label}
         </summary>
         <p>
           Middle 50% of carries (IQR) ÷ median. Provisional practice target,
-          including mishits.
+          including full-swing mishits. The 60-day reliability set is
+          independent of the window, intent, contact and mishit filters.
+          Changing venue, equipment or recorded target starts a separate series.
         </p>
         <p className="insight-context">
           Derived checkpoint {o.checkpoint} ·{' '}
           {o.equipment ?? 'Equipment unverified'} ·{' '}
           {latest.session.venue || 'Venue unverified'} ·{' '}
-          {o.target === null ? 'Aim unverified' : o.target + ' m target'}
+          {o.target === null
+            ? 'No recorded target'
+            : o.target === 0
+              ? 'Target recorded as zero'
+              : o.target + ' m target'}
         </p>
         <ul>
           {evidence.map((v, i) => {

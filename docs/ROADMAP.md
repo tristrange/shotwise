@@ -1682,6 +1682,8 @@ benchmarks stay link-only/private, imported strokes gained stays descriptive.
 
 [ADR 0011](adr/0011-practice-carry-objectives.md) implements the Home carry-spread slice and two-date follow-up. This supersedes the proposed three-action Home and weather-weighted ranking. Finishing position, strategic priority, persistent recommendation history and benchmark overlays for carry IQR remain deferred.
 
+Home now follows the recorded target protocol, marks the provisional threshold and retires stale completions. Offline prefix replay supports private evaluation. [Second objective evidence requirements](practice-intelligence.md#second-objective-readiness--december-review) remain open. No production weather correction or pooled strokes gained.
+
 ### Parallel work and verification
 
 The baseline at b825f17 included PRs #132–#139. The 691 unit tests, typecheck, lint, both production bases, local database suite and all 120 Chromium/WebKit cases passed, including the two opt-in local course cases rerun with the pilot file. The linked production migration history matched all 15 local versions through 20261212090000. This checks versions only. No hosted writes.
