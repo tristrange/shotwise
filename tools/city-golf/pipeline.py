@@ -10,7 +10,9 @@ Commands:
   fetch   WMS GetMap tiles for the pilot bbox (requires DATAFORDELER_APIKEY
           env var; imagery stays outside the repo).
   detect  classical-CV candidate detection on a local georeferenced raster
-          (writes candidates.geojson + overlay.png + report.json with SHA-256).
+          (writes candidates.geojson + georeferenced overlay.png with world
+          file and CRS sidecars + report.json with SHA-256; invalid polygon
+          topology is rejected before export).
   demo    generate a synthetic scene and run detect on it end-to-end
           (used when no imagery access exists; proves the pipeline works).
 
@@ -96,17 +98,30 @@ def cmd_detect(args) -> int:
     bbox = det.parse_bbox(args.bbox)
     geojson = out_dir / "candidates.geojson"
     overlay = out_dir / "overlay.png"
-    stats = det.detect_files(args.rgb, args.nir, bbox, args.crs, geojson, overlay)
+    params = cfg.DETECT_PARAMS.copy()
+    if args.seeds:
+        prompts = json.loads(Path(args.seeds).read_text())
+        if prompts.get("sha256") != _sha256_file(Path(args.rgb)):
+            raise SystemExit("Seeds do not match the RGB image")
+        if prompts.get("bbox") != list(bbox) or prompts.get("crs") != args.crs:
+            raise SystemExit("Seeds do not match the raster extent")
+        seeds = prompts.get("seeds")
+        if not isinstance(seeds, list) or not 1 <= len(seeds) <= 64:
+            raise SystemExit("Expected 1 to 64 seeds")
+        params["seeds"] = seeds
+    stats = det.detect_files(args.rgb, args.nir, bbox, args.crs, geojson, overlay, params)
     rp = _report(out_dir, "detect", {
         "inputs": {"rgb": args.rgb, "nir": args.nir, "bbox": list(bbox), "crs": args.crs},
-        "outputs": {"geojson": str(geojson), "geojson_sha256": _sha256_file(geojson),
-                    "overlay": str(overlay), "overlay_sha256": _sha256_file(overlay)},
+        "outputs": stats["outputs"],
         "counts": stats["counts"], "n_features": stats["n_features"],
-        "params": cfg.DETECT_PARAMS,
+        "rejected_invalid_topology": stats.get("rejected", []),
+        "params": params,
     })
-    print(f"features: {stats['counts']} (total {stats['n_features']})")
+    print(f"features: {stats['counts']} (total {stats['n_features']}, "
+          f"rejected invalid topology: {stats.get('n_rejected', 0)})")
     print(f"candidates: {geojson} (sha256 {_sha256_file(geojson)[:16]}...)")
-    print(f"overlay:    {overlay}")
+    ov = stats["outputs"]["overlay"]
+    print(f"overlay:    {ov['file']} (+ world file {ov['world_file']['file']}, CRS {ov['crs_prj']['file']})")
     print(f"report:     {rp}")
     return 0
 
@@ -126,12 +141,12 @@ def cmd_demo(args) -> int:
         "synthetic": {"dir": str(scene_dir), "meta": meta,
                       "rgb_sha256": _sha256_file(Path(rgb_path)),
                       "nir_sha256": _sha256_file(Path(nir_path))},
-        "outputs": {"geojson": str(out_dir / 'candidates.geojson'),
-                    "geojson_sha256": _sha256_file(out_dir / 'candidates.geojson')},
+        "outputs": stats["outputs"],
         "counts": stats["counts"], "n_features": stats["n_features"],
+        "rejected_invalid_topology": stats.get("rejected", []),
         "note": "synthetic scene only - proves the pipeline; not real imagery",
     })
-    print(f"demo counts: {stats['counts']}")
+    print(f"demo counts: {stats['counts']} (rejected invalid topology: {stats.get('n_rejected', 0)})")
     print(f"report: {rp}")
     return 0
 
@@ -151,6 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     de = sub.add_parser("detect", help="run classical-CV detection on a local raster")
     de.add_argument("--rgb", required=True)
     de.add_argument("--nir", default=None)
+    de.add_argument("--seeds", help="Private JSON with raster hash, extent and [class,x,y,tolerance] prompts")
     de.add_argument("--bbox", required=True)
     de.add_argument("--crs", default=cfg.PILOT_CRS)
     de.add_argument("--out-dir", default=None)

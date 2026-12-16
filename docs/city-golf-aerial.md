@@ -6,6 +6,33 @@ Pilot area: City Golf Copenhagen, Center Boulevard 4, DK-2300 København S
 (≈ 55.6394, 12.5748); search bbox WGS84 12.566–12.584 E, 55.632–55.647 N =
 EPSG:25832 ≈ 724373.92–725592.20 E, 6170892.10–6172618.68 N.
 
+## C3.3 · Real pilot, 16 December 2026
+
+**Local Lab only.** Five bounded GetMap images succeeded after the production key became active. The [official WMS catalogue](https://datafordeler.dk/dataoversigt/geodanmark-ortofoto/ortofoto-foraar-wms/) and authenticated capabilities identified spring 2025 as the latest listed year. Exact flight dates are unknown. The [KDS terms](https://datafordeler.dk/vejledning/brugervilkaar/kds-geografiske-data/) expressly include GeoDanmark Ortofoto and permit adaptation with attribution under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Credit Klimadatastyrelsen and GeoDanmark, retain links and identify classification and manual edits. Keep the redacted manifest with the original PNG, hash, projected bounds, dimensions and acquisition time. The snapshot time records retrieval, not flight time.
+
+The initial 128 m square matched the unassociated central green, water to its west, flanking bunkers and two clipped neighbouring greens. It cannot establish the course or hole. Two 0.5 m context views located the range, road, canal and adjacent courses. Two overlapping 0.125 m views covered the eastern green and then the full approach. The selected approach extent was 724360,6171752,724616,6171944 in EPSG:25832. No OSM polygons or proprietary map imagery enter the local Lab file.
+
+### What detection got right and wrong
+
+The synthetic HSV thresholds returned **zero features** on both detailed test areas. The spring turf is pale, sand is nearly neutral and the pond is dark brown. The fallback assumes blue water. A local colour sample and connected region growing worked better. Seven prompts on the initial tile yielded three green regions, three sand regions and one open-water patch. Two green outlines run into the east crop and the shore is incomplete. On the approach tile five prompts yielded the target green, both nearby bunkers and two open-water patches. No obvious wrong class among these chosen patches. This is a visual check of prompted positives, without a measured false-positive rate or recall. Unprompted areas are not surveyed.
+
+The green contour leaked into the southeast fringe and had notches. Review replaced it along the visible mowing transition. Both bunker outlines were usable. Dark pixels missed the entire vegetated arm across the line of play. The separate v1 file keeps only visible open water as water and gives the surrounding basin an unknown surface with cutouts for those patches. No distinct fairway edge could be confirmed on this par 3. Uncovered turf, rules, OB and penalty boundaries remain unknown. Unknown landings can dominate the demonstration.
+
+### Identity and scope
+
+The [official scorecard](https://citygolf.dk/forside/banen/scorekort/) identifies the ninth as the closing par 3. Its position relative to the distinctive hooked pond, canal, preceding green and two greenside bunkers matches the wider orthophoto. The visible rectangular mat gives a 129.1 m eastward line to the estimated green centre. The scorecard lists 146, 124, 124 and 89 m. No tee colour, current markers or pin are inferred. This is a desk-reviewed simulation starting point. Keep overall verification unverified. No field inspection or human sign-off is claimed.
+
+The separate private course passes the v1 parser and surface checks. In the development Lab, open **Local course file**, choose the reviewed JSON and inspect **Map target & source**. Only 9 has a route. The optional Playwright check uses `CADDIE_CITY_PILOT` set to the absolute path of this file. Simulated shots remain synthetic. Neither the file nor the imagery goes into Pages.
+
+### Repeatable review
+
+1. Preserve the source and create a private JSON prompt file with `sha256` of the PNG, `bbox` as four projected numbers, `crs` equal to `EPSG:25832` and `seeds` as one to 64 arrays of class, column, row and RGB Euclidean tolerance. Pixels are zero-based from the upper left. Add `--seeds /private/path/prompts.json` to the detect command below. This mode grows only connected patches containing a prompt. It uses smoothed RGB, not NIR. Prompts are tied to the exact raster and extent. Start with an interior point and check the outline before increasing tolerance.
+2. Keep the PNG overlay, PGW and PRJ together. In QGIS assign EPSG:25832 to the raster if prompted and open the WGS84 GeoJSON. [QGIS editing](https://docs.qgis.org/3.44/en/docs/user_manual/working_with_vector/editing_geometry_attributes.html) supplies snapping, reshape, vertex editing and capture. Save a separate projected GeoPackage for review. Keep candidate IDs, source hash, decision, corrected type, hole evidence, reviewer and date. Reject edge fragments or retrieve a complete view. Draw missing boundaries only where visible. Check validity and overlaps. A custom editor is unnecessary.
+3. Recheck the separate [v1 course](caddie-course-format.md) through the Lab loader. Confirm the selected route starts at a reviewed tee and ends inside the target green. Check unknown landings and every unmapped selection. A valid ring alone cannot establish feature identity.
+4. For the other eight, test 8 and 1 against the shared landmarks first, then the shorter 4, 6 and 7 before 2, 3 and 5. Compare the sequence, neighbouring greens, scorecard distances and independent visible tee evidence. Require review of the entire landing area before promotion. Mixed vegetation, clipped outlines and varying turf prevented reliable unattended expansion in this pilot. Leave unsupported holes unmapped.
+
+The sections below record the initial investigation before authentication.
+
 ## 1. Current official Danish imagery endpoints (primary sources, verified 2026-12-14)
 
 The agency branding has changed since the earlier research note: the services
@@ -129,9 +156,8 @@ raises ValueError).
 
 ## 7. Results and verification (2026-12-14)
 
-- All 14 synthetic tests passed. The demo located two greens, a fairway, two bunkers and water. Plain rough produced no candidates. The shape score is a heuristic, with no calibrated probability. Outputs include source hashes and are for manual review only. The tool does not verify polygon topology for course use.
-- No real imagery was fetched (no credentials available; §3), so **no
-  detection result on the actual pilot area exists yet**.
+- All 14 synthetic tests passed. The demo located two greens, a fairway, two bunkers and water. Plain rough produced no candidates. The shape score is a heuristic, with no calibrated probability. Outputs include source hashes and are for manual review only. That version did not check topology. The current detector checks candidate rings and the Lab independently validates course surfaces.
+- The initial run used synthetic imagery. See C3.3 above for the subsequent authenticated review.
 
 ## 8. Limitations and open constraints (remain unknown — not fabricated)
 

@@ -209,6 +209,7 @@ test('maps a local course and uses the same surfaces for rendering and outcomes'
 
 test('shows local CSV readiness and reverses a whole-session intent declaration', async ({
   page,
+  hasTouch,
 }) => {
   await page.goto('/caddie.html');
   await page.getByText('Personal evidence readiness', { exact: true }).click();
@@ -246,9 +247,14 @@ test('shows local CSV readiness and reverses a whole-session intent declaration'
     .selectOption('confirmed-incl-block-unassigned');
   const club = page.locator('.readiness-row', { hasText: '7i' });
   await expect(club.getByText('0 pairs', { exact: true })).toBeVisible();
-  await page
-    .getByText('Confirm a full-swing practice block', { exact: true })
-    .click();
+  const summary = page.getByText('Confirm a full-swing practice block', {
+    exact: true,
+  });
+  if (hasTouch) await summary.tap();
+  else await summary.click();
+  await expect(
+    page.getByRole('button', { name: 'Confirm full intent' }),
+  ).toBeVisible();
   await page.getByRole('button', { name: 'Confirm full intent' }).click();
   await expect(club.getByText('10 pairs', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Remove confirmation/ }).click();
@@ -256,3 +262,35 @@ test('shows local CSV readiness and reverses a whole-session intent declaration'
   await page.getByRole('button', { name: 'Clear files' }).click();
   await expect(club).toHaveCount(0);
 });
+
+const cityPilot = process.env.CADDIE_CITY_PILOT;
+if (cityPilot) {
+  test('loads the reviewed City Golf pilot and withholds unmapped strategies', async ({
+    page,
+  }, testInfo) => {
+    await page.goto('/caddie.html');
+    await page.getByText('Local course file', { exact: true }).click();
+    await page.getByLabel('Load course geometry').setInputFiles(cityPilot);
+    await expect(
+      page.getByRole('heading', { name: /City Golf Copenhagen.*9$/ }),
+    ).toBeVisible();
+    await expect(page.getByRole('link', { name: /GeoDanmark/ })).toBeVisible();
+    await expect(page.getByLabel('Course hole')).toHaveValue('9');
+    await expect(page.locator('[data-outcome]')).toHaveCount(96);
+    await expect(
+      page.locator('[data-outcome="unknown"]').first(),
+    ).toBeAttached();
+    await page.getByText('Map target & source', { exact: true }).click();
+    await expect(page.getByText(/No assigned tee colour/)).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: 'CC BY 4.0', exact: true }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath('city-review.png'),
+      fullPage: true,
+    });
+    await page.getByLabel('Course hole').selectOption('1');
+    await expect(page.getByText(/Hole 1 is unmapped/)).toBeVisible();
+    await expect(page.locator('[data-outcome]')).toHaveCount(0);
+  });
+}

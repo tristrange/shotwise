@@ -640,6 +640,9 @@ export default function CaddieLab() {
                       feature assignments and rules need field verification.
                       Landings on dashed greens count as Other.
                     </p>
+                    {pilot?.verificationNotes.map((note, i) => (
+                      <p key={i} style={{ overflowWrap: 'anywhere' }}>{note}</p>
+                    ))}
                     <p>
                       <a
                         href={pilot?.sourceUrl ?? '#'}

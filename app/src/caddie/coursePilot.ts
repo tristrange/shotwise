@@ -29,6 +29,7 @@ export type CoursePilot = {
   licenseUrl: string;
   extracted: string;
   sourceUrl: string;
+  verificationNotes: string[];
 };
 
 export function routeSegments(route: readonly Point[]) {

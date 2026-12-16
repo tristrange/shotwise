@@ -12,9 +12,15 @@ limitations: [docs/city-golf-aerial.md](../../docs/city-golf-aerial.md). Context
 ## What it does / does not do
 
 - Emits **candidates only** (`status: "candidate"`, `verification:
-  "unverified"`) as WGS84 GeoJSON + a review overlay PNG. A human confirms or
-  rejects each candidate. It never emits hole routing, tee/green association
-  or authoritative geometry — unknowns stay unknown (ADR-0009).
+  "unverified"`) as WGS84 GeoJSON + a georeferenced review overlay PNG. The
+  overlay is written with an ESRI world file (`.pgw`) and a CRS sidecar
+  (`.prj`, WKT) next to the image, and carries status/verification/provenance
+  (source SHA-256)/licence/attribution as PNG text metadata, so it can be
+  reviewed in any GIS and its non-authoritative status travels with it.
+  Rings with invalid topology (unclosed, degenerate, self-intersecting) are
+  **rejected before export** and listed in the run report. A human confirms
+  or rejects each candidate. It never emits hole routing, tee/green
+  association or authoritative geometry — unknowns stay unknown (ADR-0009).
 - Imagery and all outputs are written **outside the git checkout** (default
   private dir: sibling of the repo root `city-golf-private/`, override with
   `CITY_GOLF_PRIVATE_DIR`). `paths.ensure_outside_repo()` refuses any output
@@ -31,7 +37,7 @@ limitations: [docs/city-golf-aerial.md](../../docs/city-golf-aerial.md). Context
 | `paths.py` | Private-output guard (refuses writes inside the git checkout) |
 | `services.py` | Anonymous, lawful capability probe of the official endpoints (records HTTP status) |
 | `fetch_wms.py` | WMS GetMap tile fetch with env-var key; writes imagery + redacted manifest |
-| `detect.py` | Classical CV: HSV/NDWI thresholds → morphology → components → contours → GeoJSON |
+| `detect.py` | Classical CV: HSV/NDWI thresholds → morphology → components → contours → ring validation → GeoJSON + georeferenced overlay (PNG + `.pgw` world file + `.prj` CRS sidecar) |
 | `pipeline.py` | Orchestrator: `probe` / `fetch` / `detect` / `demo`, SHA-256 report per run |
 | `tests/` | Synthetic-scene generator + unittest suite (no real imagery needed) |
 

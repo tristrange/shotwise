@@ -112,6 +112,7 @@ export function coursePilot(course: CourseGeometry): CoursePilot {
     licenseUrl: course.source.license.url,
     extracted: course.source.snapshot.slice(0, 10),
     sourceUrl: course.source.url,
+    verificationNotes: course.verification.notes,
   };
 }
 
