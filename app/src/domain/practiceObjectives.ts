@@ -22,7 +22,7 @@ const tolerance = 1e-10;
 export function practiceInstruction({ target }: { target: number | null }) {
   const aim = 'Hit 12 full swings at one physical aim point.';
   if (target === null)
-    return aim + ' Leave the Inrange scored target unselected.';
+    return aim + ' Repeat your Inrange mode. Scored target unknown.';
   if (target === 0)
     return (
       aim +
