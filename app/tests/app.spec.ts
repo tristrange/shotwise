@@ -3713,7 +3713,7 @@ test('exact undo conflicts and restores zero shots after an intervening edit', a
   expect(await account.repository.load()).toEqual(afterEdit);
 });
 
-test('compares in-memory private populations and clears them on reload', async ({
+test('keeps private populations temporary until saved and isolates the library by owner', async ({
   page,
   account,
 }, testInfo) => {
@@ -3746,6 +3746,12 @@ test('compares in-memory private populations and clears them on reload', async (
       club: '7i',
       metric: 'carry',
       statistic: 'mean',
+      selection: {
+        cohort: 'benchmark',
+        intent: 'all',
+        contact: 'all',
+        hideLikelyMishits: false,
+      },
       value: 145 + 10 * i,
       unit: 'm',
       population: { label },
@@ -3790,6 +3796,70 @@ test('compares in-memory private populations and clears them on reload', async (
       });
     }
   }
+  await page.reload();
+  await expect(input).toHaveCount(1);
+  await expect(panel).toHaveCount(0);
+  await input.setInputFiles({
+    name: 'synthetic.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  const save = page.getByRole('button', { name: 'Save in this browser' });
+  await expect(save).toBeDisabled();
+  await page.getByLabel(/I have permission/).check();
+  await save.click();
+  await expect(
+    page.getByText('Saved in this browser', { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByLabel('Reference population')
+    .selectOption({ label: 'Synthetic B' });
+  await page.reload();
+  await expect(panel).toContainText('155 m');
+  await expect(panel.locator('.bp-fill-ref')).toHaveCount(1);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export references' }).click();
+  expect(
+    JSON.parse(await readFile(await (await download).path(), 'utf8')),
+  ).toEqual(file);
+  expect(serializeBackup(await account.repository.load())).not.toContain(
+    'Synthetic B',
+  );
+  const signOut = async () => {
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
+  };
+  await signOut();
+  const email = crypto.randomUUID() + '@example.test';
+  const other = await admin.auth.admin.createUser({
+    email,
+    password: account.password,
+    email_confirm: true,
+  });
+  if (!other.data.user) throw new Error('Second local account unavailable');
+  try {
+    await login(page, { ...account, email });
+    await page.goto('/#clubs');
+    await expect(input).toHaveCount(1);
+    await expect(page.getByText('Manage saved library')).toHaveCount(0);
+    await expect(page.getByText('Export references')).toHaveCount(0);
+    await signOut();
+  } finally {
+    await admin.auth.admin.deleteUser(other.data.user.id);
+  }
+  await login(page, account);
+  await page.goto('/#clubs/7i');
+  await expect(panel).toContainText('155 m');
+  await openDisclosure(page, 'Edit or remove records');
+  await page
+    .locator('.bp-library textarea')
+    .first()
+    .fill(JSON.stringify({ ...file.records[0], value: 143 }));
+  await page.getByRole('button', { name: 'Preview edit' }).first().click();
+  await expect(panel).toContainText('143 m');
+  await openDisclosure(page, 'Manage saved library');
+  await page.getByRole('button', { name: 'Delete saved library' }).click();
+  await expect(panel).toHaveCount(0);
   await page.reload();
   await expect(input).toHaveCount(1);
   await expect(panel).toHaveCount(0);

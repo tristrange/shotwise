@@ -23,6 +23,12 @@ import {
 // All fixtures are synthetic: example.com URLs, invented populations and
 // publishers. No real private data is used anywhere in these tests.
 
+const selection = {
+  cohort: 'reviewed',
+  intent: 'all',
+  contact: 'all',
+  hideLikelyMishits: false,
+} as const;
 const permission = {
   status: 'written-permission' as const,
   evidence: 'synthetic test license ref SW-TEST-1',
@@ -45,6 +51,7 @@ function record(
     equipment: 'synthetic test 7-iron',
     metric: 'carry',
     statistic: 'median',
+    selection,
     value: 142,
     unit: 'm',
     basis: 'premium-flat',
@@ -280,6 +287,8 @@ describe('unit conversion', () => {
 
 describe('conversion to B1 benchmark records + strict compatibility', () => {
   const measurement = {
+    statistic: 'median' as const,
+    selection,
     metric: 'carry' as const,
     basis: 'premium-flat' as const,
     venue: 'range' as const,
@@ -427,6 +436,8 @@ describe('population selection helpers', () => {
 it('withholds uncertain club, equipment, permission and population matches', () => {
   const f = parsedFile([record()]);
   const measurement = {
+    statistic: 'median' as const,
+    selection,
     metric: 'carry' as const,
     basis: 'premium-flat' as const,
     venue: 'range' as const,

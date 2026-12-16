@@ -32,7 +32,7 @@ import { dateSchema, referenceBasisSchema, type ReferenceBasis } from './model';
  *    statistic, ball basis incl. flat/unadjusted, venue, normalization and
  *    club/loft must all match. Population/skill is a labelled lens the user
  *    selects, never a compatibility pass.
- *  - The file is a private, local, in-memory artifact: never committed,
+ *  - The file is a private, local artifact: never committed,
  *    never bundled, never persisted to production storage, never mixed into
  *    analytics cohorts, never a goal denominator, and comparing against a
  *    population never infers a handicap.
@@ -170,6 +170,18 @@ export const normalizationSchema = z.union([
 const unitSchema = z.enum(['m', 'ms', 'deg', 'ratio']);
 const originalUnitSchema = z.enum(['m', 'yd', 'ms', 'mph', 'deg', 'ratio']);
 
+const selectionSchema = z
+  .object({
+    cohort: z.enum(['benchmark', 'reviewed', 'broader', 'strong-strike-1']),
+    intent: z.enum(['all', 'full', 'partial', 'unknown']),
+    contact: z.enum(['all', 'typical', 'strong']),
+    hideLikelyMishits: z.boolean(),
+  })
+  .strict();
+type ProfileMeasurement = MeasurementSummary & {
+  selection: z.infer<typeof selectionSchema>;
+};
+
 export const privateReferenceRecordSchema = z
   .object({
     club: z.string().trim().min(1).max(30),
@@ -201,6 +213,7 @@ export const privateReferenceRecordSchema = z
     normalization: normalizationSchema,
     population: populationSchema,
     /** How the reference was produced (method) — required, never guessed. */
+    selection: selectionSchema.optional(),
     methodology: z.string().trim().min(1).max(500),
     /** Human-readable sample description — required. */
     sampleSize: z.string().trim().min(1).max(200),
@@ -255,7 +268,11 @@ export const privateReferenceFileSchema = localReferenceFileSchema.extend({
     .max(500)
     .refine(
       (rows) =>
-        new Set(rows.map((r) => JSON.stringify(r))).size === rows.length,
+        new Set(
+          rows.map((r) =>
+            JSON.stringify({ ...r, club: numericClubKey(r.club) }),
+          ),
+        ).size === rows.length,
       'Duplicate reference',
     ),
 });
@@ -406,10 +423,8 @@ export function privateCompatibilityForClub(
   file: PrivateReferenceFile,
   club: string,
   summary:
-    | Omit<MeasurementSummary, 'statistic'>
-    | ((
-        statistic: PrivateReferenceRecord['statistic'],
-      ) => Omit<MeasurementSummary, 'statistic'>),
+    | ProfileMeasurement
+    | ((statistic: PrivateReferenceRecord['statistic']) => ProfileMeasurement),
 ): {
   compatible: PrivateCompatibility[];
   incompatible: PrivateCompatibility[];
@@ -423,10 +438,18 @@ export function privateCompatibilityForClub(
     );
     const measurement =
       typeof summary === 'function' ? summary(record.statistic) : summary;
-    const verdict = referenceRecordCompatibility(benchmarkRecord, {
-      ...measurement,
-      statistic: record.statistic,
-    });
+    const verdict = referenceRecordCompatibility(benchmarkRecord, measurement);
+    const selection = record.selection;
+    if (
+      !selection ||
+      Object.entries(selection).some(
+        ([key, value]) =>
+          measurement.selection[key as keyof typeof selection] !== value,
+      )
+    ) {
+      verdict.compatible = false;
+      verdict.reasons.push('selection mismatch or undocumented cohort');
+    }
     if (record.equipment && record.equipment !== measurement.equipment) {
       verdict.compatible = false;
       verdict.reasons.push('equipment mismatch or unknown equipment');
