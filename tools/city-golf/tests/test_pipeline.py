@@ -7,7 +7,7 @@
 Run from the repo root:
     uv run --python 3.13 tools/city-golf/tests/test_pipeline.py
 or with unittest discovery:
-    uv run --python 3.13 -m unittest discover -s tools/city-golf/tests -v
+    uv run --python 3.13 --with numpy,pillow,pyproj -m unittest discover -s tools/city-golf/tests -v
 """
 
 from __future__ import annotations
@@ -189,6 +189,31 @@ class PipelineFilesTest(unittest.TestCase):
             if old:
                 os.environ["DATAFORDELER_APIKEY"] = old
 
+    def test_connection_errors_do_not_echo_authenticated_url(self):
+        import fetch_wms
+        from unittest.mock import patch
+        with patch("urllib.request.OpenerDirector.open", side_effect=OSError("apikey=SECRET123")):
+            with self.assertRaises(SystemExit) as exc:
+                fetch_wms.http_get_bytes("https://example.org/?apikey=SECRET123")
+            self.assertNotIn("SECRET123", str(exc.exception))
+
+    def test_successful_fetch_retains_redacted_provenance(self):
+        import fetch_wms
+        import io
+        from PIL import Image
+        from unittest.mock import patch
+        buf = io.BytesIO()
+        Image.new("RGB", (16, 16)).save(buf, "PNG")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                fetch_wms, "http_get_bytes", return_value=(200, buf.getvalue(), "image/png")):
+            bbox = (724700,6171600,724702,6171602)
+            result = fetch_wms.fetch_tiles("ortofoto_foraar_wms", bbox, CRS, 0.125, Path(tmp), "SECRET123")
+            self.assertNotIn("SECRET123", (Path(tmp) / "fetch-manifest.json").read_text())
+            self.assertEqual(result["attribution"], cfg.ATTRIBUTION_ORTHO)
+            self.assertEqual(result["tiles"][0]["bbox"], list(bbox))
+            with self.assertRaises(SystemExit):
+                fetch_wms.fetch_tiles("ortofoto_foraar_wms", bbox, CRS, 0.25, Path(tmp), "SECRET123")
+
     def test_redact_hides_key(self):
         import fetch_wms
         url = "https://wms.datafordeler.dk/x/WMS?apikey=SECRET123&service=WMS"
@@ -246,6 +271,15 @@ class InvalidRingTest(unittest.TestCase):
     """Invalid ring topology must be rejected before candidate export."""
 
     SQ = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)]
+
+    def test_rejects_vertex_on_edge_and_nonfinite_coordinates(self):
+        for x in (2, float("nan"), float("inf")):
+            ring = [(0, 0), (4, 0), (4, 4), (x, 0), (0, 4), (0, 0)]
+            self.assertFalse(det.validate_ring(ring)[0])
+
+    def test_small_geographic_ring_is_not_degenerate(self):
+        ring = [(12.5 + x/1e6, 55.6 + y/1e6) for x, y in self.SQ]
+        self.assertTrue(det.validate_ring(ring)[0])
 
     def test_valid_square_accepted(self):
         ok, reason = det.validate_ring(self.SQ)

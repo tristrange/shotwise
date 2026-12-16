@@ -27,6 +27,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
+import struct
 import os
 import sys
 import urllib.error
@@ -73,13 +75,21 @@ def getmap_url(base_template: str, apikey: str, bbox, crs: str, width: int, heig
     return base + ("&" if "?" in base else "?") + urllib.parse.urlencode(params)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
 def http_get_bytes(url: str, timeout: int = TIMEOUT_S) -> tuple[int, bytes, str]:
     req = urllib.request.Request(url, headers={"User-Agent": "shotwise-city-golf-fetch/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=timeout) as resp:
             return resp.status, resp.read(), resp.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
-        return e.code, e.read(2048), (e.headers.get("Content-Type", "") if e.headers else "")
+        e.close()
+        return e.code, b"", ""
+    except (OSError, ValueError):
+        raise SystemExit("WMS connection failed. Check service availability.") from None
 
 
 def fetch_tiles(service_name: str, bbox, crs: str, res: float, out_dir: Path,
@@ -90,7 +100,7 @@ def fetch_tiles(service_name: str, bbox, crs: str, res: float, out_dir: Path,
     minx, miny, maxx, maxy = bbox
     width_m = maxx - minx
     height_m = maxy - miny
-    if crs != cfg.PILOT_CRS or not (0.1 <= res <= 10 and 1 <= max_tile_px <= MAX_TILE_PX and width_m > 0 and height_m > 0):
+    if not all(map(math.isfinite, bbox)) or crs != cfg.PILOT_CRS or not (0.1 <= res <= 10 and 1 <= max_tile_px <= MAX_TILE_PX and width_m > 0 and height_m > 0):
         raise SystemExit("Expected positive EPSG:25832 extent and valid resolution")
     tile_m = max_tile_px * res
     nx = max(1, int(-(-width_m // tile_m)))
@@ -104,6 +114,7 @@ def fetch_tiles(service_name: str, bbox, crs: str, res: float, out_dir: Path,
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "auth": "DATAFORDELER_APIKEY env var, sent as apikey query param, redacted here",
         "crs": crs, "res_m": res, "bbox": list(bbox), "layer": layer, "format": fmt,
+        "catalogue_vintage": 2025, "tile_capture_date": None,
         "license": cfg.LICENSE, "attribution": cfg.ATTRIBUTION_ORTHO,
         "tiles": [],
     }
@@ -121,6 +132,9 @@ def fetch_tiles(service_name: str, bbox, crs: str, res: float, out_dir: Path,
             name = f"tile_{iy:02d}_{ix:02d}.{'png' if fmt == 'image/png' else 'jpg'}"
             if status != 200 or ctype.split(";")[0] != fmt or not body.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise SystemExit(f"WMS returned no PNG (HTTP {status}). Check key, extent and layer.")
+            if (len(body) < 33 or body[12:16] != b"IHDR" or
+                    struct.unpack(">II", body[16:24]) != (w, h)):
+                raise SystemExit("WMS image dimensions differ from requested extent.")
             tpath = paths.ensure_outside_repo(out_dir / name)
             tpath.write_bytes(body)
             manifest["tiles"].append({
