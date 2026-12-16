@@ -14,7 +14,9 @@ ADR-0009: unmapped/unknown areas stay unknown, never fabricated).
 
 Method: HSV / NDWI thresholding -> binary morphology -> connected components
 -> size filters -> Moore boundary tracing -> Douglas-Peucker simplification ->
-GeoJSON (WGS84) + overlay PNG.
+ring topology validation (invalid rings are rejected before export) ->
+GeoJSON (WGS84) + georeferenced review overlay PNG (PNG text metadata plus a
+world file and a CRS .prj sidecar next to the image).
 
 Usage:
     uv run --python 3.13 tools/city-golf/detect.py detect \
@@ -278,6 +280,66 @@ def douglas_peucker(points: list[tuple[float, float]], eps: float) -> list[tuple
     return [pt for pt, k in zip(points, keep) if k]
 
 
+# ------------------------------------------------------- topology -----------
+def ring_signed_area(ring: list[tuple[float, float]]) -> float:
+    """Shoelace signed area of a ring (last point may repeat the first)."""
+    pts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
+    a = 0.0
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % len(pts)]
+        a += x0 * y1 - x1 * y0
+    return a / 2.0
+
+
+def _orient(p, q, r) -> float:
+    return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+
+def ring_self_intersects(ring: list[tuple[float, float]]) -> bool:
+    """True if the closed ring crosses or touches itself (invalid polygon)."""
+    pts = ring[:-1] if len(ring) > 1 and ring[0] == ring[-1] else ring
+    m = len(pts)
+    if m < 3:
+        return True
+    segs = [(pts[i], pts[(i + 1) % m]) for i in range(m)]
+    for i in range(m):
+        for j in range(i + 1, m):
+            if j == i + 1 or (i == 0 and j == m - 1):
+                continue  # adjacent segments share an endpoint by design
+            (a, b), (c, d) = segs[i], segs[j]
+            # non-adjacent segments sharing a vertex = self-touching pinch
+            si = {i, (i + 1) % m}
+            sj = {j, (j + 1) % m}
+            if si & sj:
+                return True
+            o1, o2 = _orient(a, b, c), _orient(a, b, d)
+            o3, o4 = _orient(c, d, a), _orient(c, d, b)
+            if o1 * o2 < 0 and o3 * o4 < 0:
+                return True  # proper crossing
+    return False
+
+
+def validate_ring(ring) -> tuple[bool, str]:
+    """Validate a linear ring for export. Returns (ok, reason)."""
+    pts = [tuple(p) for p in ring]
+    if len(pts) < 4:
+        return False, f"ring has {len(pts)} positions, need >= 4 (3 distinct + closing)"
+    if pts[0] != pts[-1]:
+        return False, "ring is not closed (first != last)"
+    body = pts[:-1]
+    for k in range(len(body)):
+        if body[k] == body[(k + 1) % len(body)]:
+            return False, f"consecutive duplicate point at index {k}"
+    if len(set(body)) != len(body):
+        return False, "repeated vertex (ring touches itself)"
+    if ring_self_intersects(pts):
+        return False, "ring self-intersects or self-touches"
+    if abs(ring_signed_area(pts)) <= 1e-9:
+        return False, "ring has zero area (degenerate)"
+    return True, "ok"
+
+
 # ------------------------------------------------------------- detect -------
 def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
                       params: dict, source: dict) -> tuple[list[dict], dict]:
@@ -294,8 +356,9 @@ def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
     px_area = px_e * px_n
 
     masks = class_masks(rgb, nir, p)
-    stats: dict = {"image": [w, h], "px_m": [px_e, px_n], "counts": {}}
+    stats: dict = {"image": [w, h], "px_m": [px_e, px_n], "counts": {}, "rejected": []}
     features: list[dict] = []
+    rejected: list[dict] = stats["rejected"]
     for cls in cfg.CLASSES:
         cleaned = clean_mask(masks[cls], p, cls)
         factor = max(1, int(np.ceil(max(cleaned.shape) / p["max_work_dim"])))
@@ -335,6 +398,12 @@ def detect_candidates(rgb: np.ndarray, nir: np.ndarray | None, bbox, crs: str,
                 ring.append((minx + fx * px_e, maxy - fy * px_n))
             if ring[0] != ring[-1]:
                 ring.append(ring[0])
+            # Reject invalid topology BEFORE the candidate can be exported.
+            ok, reason = validate_ring(ring)
+            if not ok:
+                rejected.append({"class": cls, "reason": reason,
+                                 "area_m2": round(area_m2, 1), "n_points": len(ring)})
+                continue
             # shape_score: fill ratio + component compactness proxy, clipped
             conf = float(np.clip(0.6 * fill + 0.4 * min(1.0, n_work / 50.0), 0.0, 1.0))
             features.append({
@@ -373,6 +442,10 @@ def to_geojson(features: list[dict], source: dict, params: dict) -> dict:
     for f in features:
         tr = Transformer.from_crs(f["crs"], "EPSG:4326", always_xy=True)
         ring = [list(tr.transform(x, y)) for x, y in f["ring_crs"]]
+        ok, reason = validate_ring([tuple(pt) for pt in ring])
+        if not ok:
+            # hard invariant: invalid topology is never exported
+            raise ValueError(f"refusing to export feature {f.get('id')} ({f['class']}): {reason}")
         fc["features"].append({
             "type": "Feature",
             "id": f["id"],
@@ -410,6 +483,77 @@ def make_overlay(rgb: np.ndarray, features: list[dict], bbox, alpha: float = 0.4
     return np.asarray(out.convert("RGB"))
 
 
+# ------------------------------------------------- georeferenced overlay -----
+# ESRI world-file suffix per raster format; generic .wld fallback.
+WORLD_SUFFIX = {".png": ".pgw", ".jpg": ".jgw", ".jpeg": ".jgw",
+                ".tif": ".tfw", ".tiff": ".tfw", ".bmp": ".bpw"}
+
+
+def world_file_path(img_path: str | Path) -> Path:
+    p = Path(img_path)
+    return p.with_suffix(WORLD_SUFFIX.get(p.suffix.lower(), ".wld"))
+
+
+def world_file_lines(bbox, shape) -> list[str]:
+    """Six-line ESRI world file for a north-up raster.
+
+    Lines: pixel width (x), row rotation, column rotation, pixel height (y,
+    negative for north-up), x center of the top-left pixel, y center of the
+    top-left pixel. All in the raster's CRS (bbox units).
+    """
+    minx, miny, maxx, maxy = bbox
+    h, w = shape
+    px_e = (maxx - minx) / w
+    px_n = (maxy - miny) / h
+    return [f"{px_e:.12f}", "0.0", "0.0", f"{-px_n:.12f}",
+            f"{minx + px_e / 2.0:.12f}", f"{maxy - px_n / 2.0:.12f}"]
+
+
+def write_georeferenced_overlay(rgb: np.ndarray, features: list[dict], bbox, crs: str,
+                                out_png: str | Path, source: dict) -> dict:
+    """Write the review overlay PNG plus world-file and CRS sidecars.
+
+    The PNG carries candidate status, verification, provenance (source hashes)
+    and licence/attribution as text metadata, so a reviewer opening the image
+    alone still sees that it is non-authoritative candidate output. The .pgw
+    world file and .prj WKT sidecar georeference the image in *crs* so it can
+    be stacked with the WGS84 GeoJSON in any GIS. All paths are forced outside
+    the git checkout. Returns an output descriptor with SHA-256 per file.
+    """
+    import paths
+    from PIL.PngImagePlugin import PngInfo
+    from pyproj import CRS
+
+    out_png = paths.ensure_outside_repo(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    ov = make_overlay(rgb, features, bbox)
+    pnginfo = PngInfo()
+    pnginfo.add_text("generator", "shotwise tools/city-golf/detect.py (classical CV, deterministic)")
+    pnginfo.add_text("status", "candidate")
+    pnginfo.add_text("verification", "unverified")
+    pnginfo.add_text("crs", crs)
+    pnginfo.add_text("license", str(source.get("imagery_license") or "n/a (synthetic test scene)"))
+    pnginfo.add_text("attribution", str(source.get("imagery_attribution") or "Synthetic test scene"))
+    if source.get("rgb"):
+        pnginfo.add_text("source_rgb_sha256", str(source["rgb"]["sha256"]))
+    if source.get("nir"):
+        pnginfo.add_text("source_nir_sha256", str(source["nir"]["sha256"]))
+    pnginfo.add_text("note", "Review overlay of CANDIDATE polygons only - not authoritative "
+                             "geometry, no hole routing; human review required before any use.")
+    Image.fromarray(ov).save(out_png, pnginfo=pnginfo)
+
+    wld = paths.ensure_outside_repo(world_file_path(out_png))
+    wld.write_text("\n".join(world_file_lines(bbox, rgb.shape[:2])) + "\n")
+    prj = paths.ensure_outside_repo(out_png.with_suffix(".prj"))
+    prj.write_text(CRS.from_user_input(crs).to_wkt() + "\n")
+
+    def entry(p: Path) -> dict:
+        return {"file": str(p), "sha256": sha256_bytes(p.read_bytes())}
+    return {"file": str(out_png), "sha256": sha256_bytes(out_png.read_bytes()),
+            "world_file": entry(wld), "crs_prj": entry(prj),
+            "crs": crs, "bbox": list(bbox)}
+
+
 def sha256_bytes(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
 
@@ -444,16 +588,15 @@ def detect_files(rgb_path: str, nir_path: str | None, bbox, crs: str, out_geojso
     out_geojson.parent.mkdir(parents=True, exist_ok=True)
     gj_bytes = (json.dumps(fc, indent=2, ensure_ascii=False) + "\n").encode()
     out_geojson.write_bytes(gj_bytes)
-    overlay_sha = None
+    overlay_info = None
     if out_overlay is not None:
-        ov = make_overlay(rgb, features, bbox)
-        Image.fromarray(ov).save(out_overlay)
-        overlay_sha = sha256_bytes(Path(out_overlay).read_bytes())
+        overlay_info = write_georeferenced_overlay(rgb, features, bbox, crs, Path(out_overlay), source)
     stats["outputs"] = {
         "geojson": {"file": str(out_geojson), "sha256": sha256_bytes(gj_bytes)},
-        "overlay": ({"file": str(out_overlay), "sha256": overlay_sha} if out_overlay else None),
+        "overlay": overlay_info,
     }
     stats["n_features"] = len(features)
+    stats["n_rejected"] = len(stats.get("rejected", []))
     return stats
 
 

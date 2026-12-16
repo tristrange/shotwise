@@ -197,5 +197,257 @@ class PipelineFilesTest(unittest.TestCase):
         self.assertIn("<redacted>", r)
 
 
+class CoordinateTransformTest(unittest.TestCase):
+    """Source-CRS -> WGS84 coordinate transformations used at export."""
+
+    def test_known_pilot_point_transform(self):
+        from pyproj import Transformer
+        tr = Transformer.from_crs(cfg.PILOT_CRS, "EPSG:4326", always_xy=True)
+        lon, lat = tr.transform(*cfg.COURSE_POINT_EPSG25832)
+        elon, elat = cfg.COURSE_POINT_WGS84
+        self.assertAlmostEqual(lon, elon, places=4)
+        self.assertAlmostEqual(lat, elat, places=4)
+
+    def test_roundtrip_25832_4326(self):
+        from pyproj import Transformer
+        fwd = Transformer.from_crs(cfg.PILOT_CRS, "EPSG:4326", always_xy=True)
+        back = Transformer.from_crs("EPSG:4326", cfg.PILOT_CRS, always_xy=True)
+        x, y = cfg.COURSE_POINT_EPSG25832
+        x2, y2 = back.transform(*fwd.transform(x, y))
+        self.assertAlmostEqual(x, x2, places=6)
+        self.assertAlmostEqual(y, y2, places=6)
+
+    def test_geojson_rings_match_source_transform(self):
+        from pyproj import Transformer
+        with tempfile.TemporaryDirectory() as tmp:
+            scene = Path(tmp) / "scene"
+            meta = build_scene(scene)
+            rgb = det.load_rgb(scene / "synthetic_rgb.png")
+            nir = det.load_band(scene / "synthetic_nir.png")
+            feats, _ = det.detect_candidates(rgb, nir, tuple(meta["bbox"]), meta["crs"],
+                                             cfg.DETECT_PARAMS, {})
+            self.assertGreater(len(feats), 0)
+            fc = det.to_geojson(feats, {}, cfg.DETECT_PARAMS)
+            tr = Transformer.from_crs(meta["crs"], "EPSG:4326", always_xy=True)
+            minx, miny, maxx, maxy = meta["bbox"]
+            self.assertEqual(len(fc["features"]), len(feats))
+            for f, feat in zip(feats, fc["features"]):
+                ring = feat["geometry"]["coordinates"][0]
+                self.assertEqual(len(ring), len(f["ring_crs"]))
+                for (x, y), (lon, lat) in zip(f["ring_crs"], ring):
+                    elon, elat = tr.transform(x, y)
+                    self.assertAlmostEqual(lon, elon, places=9)
+                    self.assertAlmostEqual(lat, elat, places=9)
+                    self.assertTrue(minx - 1e-6 <= x <= maxx + 1e-6)
+                    self.assertTrue(miny - 1e-6 <= y <= maxy + 1e-6)
+
+
+class InvalidRingTest(unittest.TestCase):
+    """Invalid ring topology must be rejected before candidate export."""
+
+    SQ = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)]
+
+    def test_valid_square_accepted(self):
+        ok, reason = det.validate_ring(self.SQ)
+        self.assertTrue(ok, reason)
+        self.assertAlmostEqual(det.ring_signed_area(self.SQ), 100.0)
+
+    def test_unclosed_rejected(self):
+        ok, reason = det.validate_ring(self.SQ[:-1])
+        self.assertFalse(ok)
+        self.assertIn("closed", reason)
+
+    def test_too_few_points_rejected(self):
+        ok, _ = det.validate_ring([(0.0, 0.0), (1.0, 0.0), (0.0, 0.0)])
+        self.assertFalse(ok)
+
+    def test_zero_area_rejected(self):
+        ok, reason = det.validate_ring([(0.0, 0.0), (5.0, 0.0), (10.0, 0.0), (0.0, 0.0)])
+        self.assertFalse(ok)
+        self.assertIn("zero area", reason)
+
+    def test_consecutive_duplicate_rejected(self):
+        ring = [(0.0, 0.0), (0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)]
+        ok, reason = det.validate_ring(ring)
+        self.assertFalse(ok)
+        self.assertIn("duplicate", reason)
+
+    def test_repeated_vertex_rejected(self):
+        pinch = [(0.0, 0.0), (5.0, 5.0), (10.0, 0.0), (5.0, 5.0), (0.0, 10.0), (0.0, 0.0)]
+        ok, reason = det.validate_ring(pinch)
+        self.assertFalse(ok)
+        self.assertIn("repeated vertex", reason)
+
+    def test_bowtie_self_intersection_rejected(self):
+        bowtie = [(0.0, 0.0), (10.0, 10.0), (10.0, 0.0), (0.0, 10.0), (0.0, 0.0)]
+        self.assertTrue(det.ring_self_intersects(bowtie))
+        ok, reason = det.validate_ring(bowtie)
+        self.assertFalse(ok)
+        self.assertIn("self-intersect", reason)
+
+    def test_to_geojson_refuses_invalid_ring(self):
+        bad = {"id": "green-001", "class": "green", "crs": cfg.PILOT_CRS,
+               "ring_crs": [(724700.0, 6171700.0), (724710.0, 6171710.0),
+                            (724710.0, 6171700.0), (724700.0, 6171710.0),
+                            (724700.0, 6171700.0)],
+               "area_m2": 100.0, "n_pixels": 100, "shape_score": 0.5,
+               "bbox_crs": [724700.0, 6171700.0, 724710.0, 6171710.0]}
+        with self.assertRaises(ValueError):
+            det.to_geojson([bad], {}, cfg.DETECT_PARAMS)
+
+    def test_exported_geojson_contains_only_valid_rings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scene = Path(tmp) / "scene"
+            meta = build_scene(scene)
+            out = Path(tmp) / "out"
+            det.detect_files(str(scene / "synthetic_rgb.png"), str(scene / "synthetic_nir.png"),
+                             tuple(meta["bbox"]), meta["crs"],
+                             out / "candidates.geojson", out / "overlay.png")
+            fc = json.loads((out / "candidates.geojson").read_text())
+            self.assertGreater(len(fc["features"]), 0)
+            for feat in fc["features"]:
+                ring = [tuple(p) for p in feat["geometry"]["coordinates"][0]]
+                ok, reason = det.validate_ring(ring)
+                self.assertTrue(ok, f"{feat['id']}: {reason}")
+                self.assertEqual(feat["properties"]["status"], "candidate")
+                self.assertEqual(feat["properties"]["verification"], "unverified")
+
+
+class GeoreferencedOverlayTest(unittest.TestCase):
+    """Review overlay is georeferenced: world file + CRS sidecar + PNG metadata."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.scene = Path(cls.tmp.name) / "scene"
+        cls.meta = build_scene(cls.scene)
+        cls.out = Path(cls.tmp.name) / "out"
+        cls.rgb_path = cls.scene / "synthetic_rgb.png"
+        cls.nir_path = cls.scene / "synthetic_nir.png"
+        cls.overlay = cls.out / "review" / "overlay.png"
+        cls.stats = det.detect_files(str(cls.rgb_path), str(cls.nir_path),
+                                     tuple(cls.meta["bbox"]), cls.meta["crs"],
+                                     cls.out / "candidates.geojson", cls.overlay)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_world_file_path_suffixes(self):
+        self.assertEqual(det.world_file_path(Path("a/b.png")).suffix, ".pgw")
+        self.assertEqual(det.world_file_path(Path("a/b.jpg")).suffix, ".jgw")
+        self.assertEqual(det.world_file_path(Path("a/b.tif")).suffix, ".tfw")
+        self.assertEqual(det.world_file_path(Path("a/b.xyz")).suffix, ".wld")
+
+    def test_world_file_values_match_geotransform(self):
+        pgw = det.world_file_path(self.overlay)
+        self.assertTrue(pgw.is_file())
+        vals = [float(x) for x in pgw.read_text().split()[:6]]
+        minx, miny, maxx, maxy = self.meta["bbox"]
+        w, h = self.meta["size"]
+        px_e = (maxx - minx) / w
+        px_n = (maxy - miny) / h
+        self.assertAlmostEqual(vals[0], px_e, places=9)
+        self.assertEqual(vals[1], 0.0)
+        self.assertEqual(vals[2], 0.0)
+        self.assertAlmostEqual(vals[3], -px_n, places=9)
+        self.assertAlmostEqual(vals[4], minx + px_e / 2.0, places=6)
+        self.assertAlmostEqual(vals[5], maxy - px_n / 2.0, places=6)
+
+    def test_prj_sidecar_is_source_crs_wkt(self):
+        from pyproj import CRS
+        prj = self.overlay.with_suffix(".prj")
+        self.assertTrue(prj.is_file())
+        self.assertEqual(CRS.from_wkt(prj.read_text().strip()).to_epsg(), 25832)
+
+    def test_png_metadata_preserves_status_provenance_attribution(self):
+        from PIL import Image
+        img = Image.open(self.overlay)
+        self.assertEqual(img.info.get("status"), "candidate")
+        self.assertEqual(img.info.get("verification"), "unverified")
+        self.assertEqual(img.info.get("crs"), cfg.PILOT_CRS)
+        self.assertEqual(img.info.get("license"), cfg.LICENSE)
+        self.assertEqual(img.info.get("attribution"), cfg.ATTRIBUTION_ORTHO)
+        self.assertEqual(img.info.get("source_rgb_sha256"),
+                         hashlib.sha256(self.rgb_path.read_bytes()).hexdigest())
+        self.assertEqual(img.info.get("source_nir_sha256"),
+                         hashlib.sha256(self.nir_path.read_bytes()).hexdigest())
+        self.assertIn("CANDIDATE", img.info.get("note", ""))
+
+    def test_stats_list_all_output_files_with_sha(self):
+        ov = self.stats["outputs"]["overlay"]
+        overlay = self.overlay.resolve()
+        self.assertEqual(ov["file"], str(overlay))
+        self.assertEqual(ov["world_file"]["file"], str(det.world_file_path(overlay)))
+        self.assertEqual(ov["crs_prj"]["file"], str(overlay.with_suffix(".prj")))
+        for key in ("file", "world_file", "crs_prj"):
+            entry = ov[key] if key != "file" else ov
+            p = Path(entry["file"])
+            self.assertTrue(p.is_file(), str(p))
+            self.assertEqual(entry["sha256"], hashlib.sha256(p.read_bytes()).hexdigest())
+        gj = self.stats["outputs"]["geojson"]
+        self.assertEqual(gj["sha256"], hashlib.sha256((self.out / "candidates.geojson").read_bytes()).hexdigest())
+
+    def test_geojson_preserves_provenance_and_attribution(self):
+        fc = json.loads((self.out / "candidates.geojson").read_text())
+        self.assertEqual(fc["license"], cfg.LICENSE)
+        self.assertEqual(fc["attribution"], cfg.ATTRIBUTION_ORTHO)
+        self.assertEqual(fc["source"]["rgb"]["sha256"],
+                         hashlib.sha256(self.rgb_path.read_bytes()).hexdigest())
+        self.assertEqual(fc["source"]["nir"]["sha256"],
+                         hashlib.sha256(self.nir_path.read_bytes()).hexdigest())
+        self.assertEqual(fc["source"]["crs"], cfg.PILOT_CRS)
+        self.assertEqual(fc["source"]["bbox"], list(self.meta["bbox"]))
+        for feat in fc["features"]:
+            self.assertEqual(feat["properties"]["status"], "candidate")
+            self.assertEqual(feat["properties"]["verification"], "unverified")
+
+
+class SeparationTest(unittest.TestCase):
+    """Detection outputs (incl. overlay sidecars) must stay outside the git checkout."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.scene = Path(cls.tmp.name) / "scene"
+        cls.meta = build_scene(cls.scene)
+        cls.rgb = str(cls.scene / "synthetic_rgb.png")
+        cls.nir = str(cls.scene / "synthetic_nir.png")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _run(self, out_geojson, out_overlay):
+        return det.detect_files(self.rgb, self.nir, tuple(self.meta["bbox"]), self.meta["crs"],
+                                out_geojson, out_overlay)
+
+    def test_all_outputs_and_sidecars_outside_repo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "run"
+            stats = self._run(out / "candidates.geojson", out / "review" / "overlay.png")
+            root = paths.repo_root()
+            files = [Path(stats["outputs"]["geojson"]["file"]),
+                     Path(stats["outputs"]["overlay"]["file"]),
+                     Path(stats["outputs"]["overlay"]["world_file"]["file"]),
+                     Path(stats["outputs"]["overlay"]["crs_prj"]["file"])]
+            self.assertEqual(len(files), 4)
+            for p in files:
+                self.assertTrue(p.is_file(), str(p))
+                with self.assertRaises(ValueError):
+                    p.resolve().relative_to(root)
+                paths.ensure_outside_repo(p)  # must not raise
+
+    def test_overlay_inside_repo_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                self._run(Path(tmp) / "c.geojson",
+                          paths.repo_root() / "tools" / "city-golf" / "overlay.png")
+
+    def test_geojson_inside_repo_refused(self):
+        with self.assertRaises(ValueError):
+            self._run(paths.repo_root() / "tools" / "city-golf" / "c.geojson", None)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

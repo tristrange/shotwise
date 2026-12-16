@@ -10,7 +10,9 @@ Commands:
   fetch   WMS GetMap tiles for the pilot bbox (requires DATAFORDELER_APIKEY
           env var; imagery stays outside the repo).
   detect  classical-CV candidate detection on a local georeferenced raster
-          (writes candidates.geojson + overlay.png + report.json with SHA-256).
+          (writes candidates.geojson + georeferenced overlay.png with world
+          file and CRS sidecars + report.json with SHA-256; invalid polygon
+          topology is rejected before export).
   demo    generate a synthetic scene and run detect on it end-to-end
           (used when no imagery access exists; proves the pipeline works).
 
@@ -99,14 +101,16 @@ def cmd_detect(args) -> int:
     stats = det.detect_files(args.rgb, args.nir, bbox, args.crs, geojson, overlay)
     rp = _report(out_dir, "detect", {
         "inputs": {"rgb": args.rgb, "nir": args.nir, "bbox": list(bbox), "crs": args.crs},
-        "outputs": {"geojson": str(geojson), "geojson_sha256": _sha256_file(geojson),
-                    "overlay": str(overlay), "overlay_sha256": _sha256_file(overlay)},
+        "outputs": stats["outputs"],
         "counts": stats["counts"], "n_features": stats["n_features"],
+        "rejected_invalid_topology": stats.get("rejected", []),
         "params": cfg.DETECT_PARAMS,
     })
-    print(f"features: {stats['counts']} (total {stats['n_features']})")
+    print(f"features: {stats['counts']} (total {stats['n_features']}, "
+          f"rejected invalid topology: {stats.get('n_rejected', 0)})")
     print(f"candidates: {geojson} (sha256 {_sha256_file(geojson)[:16]}...)")
-    print(f"overlay:    {overlay}")
+    ov = stats["outputs"]["overlay"]
+    print(f"overlay:    {ov['file']} (+ world file {ov['world_file']['file']}, CRS {ov['crs_prj']['file']})")
     print(f"report:     {rp}")
     return 0
 
@@ -126,12 +130,12 @@ def cmd_demo(args) -> int:
         "synthetic": {"dir": str(scene_dir), "meta": meta,
                       "rgb_sha256": _sha256_file(Path(rgb_path)),
                       "nir_sha256": _sha256_file(Path(nir_path))},
-        "outputs": {"geojson": str(out_dir / 'candidates.geojson'),
-                    "geojson_sha256": _sha256_file(out_dir / 'candidates.geojson')},
+        "outputs": stats["outputs"],
         "counts": stats["counts"], "n_features": stats["n_features"],
+        "rejected_invalid_topology": stats.get("rejected", []),
         "note": "synthetic scene only - proves the pipeline; not real imagery",
     })
-    print(f"demo counts: {stats['counts']}")
+    print(f"demo counts: {stats['counts']} (rejected invalid topology: {stats.get('n_rejected', 0)})")
     print(f"report: {rp}")
     return 0
 
