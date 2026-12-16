@@ -1,0 +1,75 @@
+/* PracticeInsights.tsx — compact mobile "Next practice" carry objective.
+   Dedicated stylesheet; semantic ds tokens only, pi- prefix to avoid
+   collisions with legacy app classes. The generic .insight / .practice-insights
+   rules in styles.css (borders, scroll-margin, overflow-wrap) still apply. */
+
+.practice-insights .insight.pi-objective {
+  padding: var(--space-3) 0;
+}
+
+/* header: club + active/completed badge (label text, never colour alone) */
+.pi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+}
+.pi-head h3 {
+  margin: 0;
+  font: 600 var(--text-sm)/1.3 var(--font-sans);
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* accessible target-marker bar: latest ratio vs the 25% marker */
+.pi-bar {
+  position: relative;
+  height: 10px;
+  margin: var(--space-2) 0 var(--space-1);
+  border-radius: 5px;
+  background: var(--ring-track);
+}
+.pi-bar-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 5px;
+  background: var(--pos);
+  transition: width var(--dur) var(--ease);
+}
+.pi-bar-fill.over {
+  background: var(--neg);
+}
+.pi-bar-target {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-1);
+}
+
+.pi-measure {
+  font-variant-numeric: tabular-nums;
+}
+
+/* evidence disclosure: 44px touch target on the summary */
+.pi-evidence {
+  margin-top: var(--space-2);
+}
+.pi-evidence summary {
+  display: list-item;
+  line-height: 1.5;
+  padding-block: 10px;
+  min-height: 44px;
+  margin-top: -6px;
+  border-radius: var(--radius-s);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pi-bar-fill {
+    transition: none;
+  }
+}
