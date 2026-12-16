@@ -1,3 +1,4 @@
+import { parseCsv } from './csv';
 import { describe, it, expect } from 'vitest';
 import { makeShot, makeSession, makeEquipment } from './fixtures';
 import { emptyDataset, shiftDate, type Dataset } from './model';
@@ -182,7 +183,7 @@ describe('carry objectives', () => {
 });
 
 it.each([
-  [null, 'Leave the Inrange scored target unselected'],
+  [null, 'Repeat your Inrange mode. Scored target unknown'],
   [0, 'meaning unknown'],
   [125.5, '125.5 m Inrange target'],
 ] as const)(
@@ -245,3 +246,21 @@ it('separates checkpoints from follow-ups for every seven-date wide/clear sequen
     }
   }
 });
+
+it.each([
+  ['Shot #,Club,Carry Dist. Range (m)\n1,7i,100'],
+  ['Shot #,Club,Carry Dist. Range (m),Target (m)\n1,7i,100,bad'],
+  ['Shot #,Club,Carry Dist. Range (m),Target (m)\n1,7i,100,--'],
+])(
+  'does not infer an unselected target from a missing reading',
+  async (csv) => {
+    const { shots } = await parseCsv(new TextEncoder().encode(csv));
+    const { target } = shots[0]!.measurements;
+    expect(target).toBeNull();
+    const advice = practiceInstruction({ target });
+    expect(advice).toContain(
+      'Repeat your Inrange mode. Scored target unknown.',
+    );
+    expect(advice).not.toContain('unselected');
+  },
+);

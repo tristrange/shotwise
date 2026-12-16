@@ -10,6 +10,6 @@ Compare improvement to median supporting visit IQR, requiring at least 24 baseli
 
 ## Protocol and completion refinement
 
-Repeat a physical aim point independently of the scored target selection. Match positive recorded distances exactly. Missing and zero have different CSV representations and no evidence establishes equivalent modes. A different protocol needs its own recurrence. Older history can inform the shared earlier-shot classifier, but only eligible visits within the window contribute measured evidence.
+Repeat a physical aim point independently of the scored target selection. Match positive recorded distances exactly. Missing and zero have different CSV representations and no evidence establishes equivalent modes. A missing column, unreadable cell or blank can all yield null. Repeat the previous mode without inferring which one was used. A different recorded protocol needs its own recurrence. Older history can inform the shared earlier-shot classifier, but only eligible visits within the window contribute measured evidence.
 
 Show completion for up to 14 calendar days including the second clear, or until a new eligible wide date in that series. One new wide date withdraws the stale success without opening a new objective. This display period is a product choice. The 25% boundary and inclusive improvement gates absorb only floating-point roundoff.
