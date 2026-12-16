@@ -20,3 +20,7 @@ Shotwise ratings and carry goals measure established practice populations. Strat
 ## Consequences
 
 The pilot exercises pre-round planning on virtual and mapped holes and provides a low-friction assessment of evidence gaps. The same candidate evaluator can later support Practice Intelligence scenario comparisons. Vendor endpoint validation, a comparable confirmed practice population, field-checked geometry and held-out on-course outcomes remain separate requirements. See the [phased roadmap](../ROADMAP.md#14-caddie-lab-and-pre-round-strategy).
+
+## Aerial pilot refinement
+
+Keep image-derived candidates outside the course loader. The separate [City Golf pilot](../city-golf-aerial.md) has one desk-reviewed local route. A mapped association permits the synthetic experiment only. Keep the course unverified, expose source notes in the Lab, preserve the vegetated basin as unknown and distinguish visible water from legal penalties. The original OSM extract remains unchanged.
