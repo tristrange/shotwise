@@ -25,7 +25,8 @@
     "verify:realworld": "tsx scripts/verify-realworld.ts",
     "shots:d11": "tsx scripts/screenshot-d11.ts",
     "shots:d12": "tsx scripts/screenshot-d12.ts",
-    "verify:import-restore": "tsx scripts/verify-import-restore.ts"
+    "verify:import-restore": "tsx scripts/verify-import-restore.ts",
+    "postbuild": "node scripts/check-production.mjs"
   },
   "keywords": [],
   "author": "",
