@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { makeShot, makeSession, makeEquipment } from './fixtures';
 import { emptyDataset, shiftDate, type Dataset } from './model';
-import { practiceObjectives } from './practiceObjectives';
+import { practiceInstruction, practiceObjectives } from './practiceObjectives';
 
 const today = '2026-12-14';
 function dataFor(...spreads: number[]) {
@@ -95,7 +95,7 @@ describe('carry objectives', () => {
     const { visit, read } = dataFor(40, 40, 20, 25);
     expect(read()[0]?.status).toBe('Met on two visits');
     visit(-2, 40);
-    expect(read()[0]?.met).toBe(true);
+    expect(read()).toEqual([]);
     visit(-1, 40);
     expect(read()[0]?.met).toBe(false);
     expect(read()[0]?.count).toBe(24);
@@ -179,4 +179,69 @@ describe('carry objectives', () => {
     data.sessions.reverse();
     expect(read()).toEqual(result);
   });
+});
+
+it.each([
+  [null, 'Leave the Inrange scored target unselected'],
+  [0, 'meaning unknown'],
+  [125.5, '125.5 m Inrange target'],
+] as const)(
+  'repeats the recorded protocol %s without mixing sets',
+  (target, hint) => {
+    const { data, visit, read } = dataFor(40, 40);
+    for (const s of data.shots) s.measurements.target = target;
+    const first = read()[0]!;
+    expect(practiceInstruction(first)).toContain(hint);
+    visit(-3, 20);
+    for (const s of data.shots.slice(-12))
+      s.measurements.target = target === null ? 0 : null;
+    expect(read()).toEqual([first]);
+    const next = visit(-1, 20);
+    for (const s of data.shots.slice(-12)) s.measurements.target = target;
+    expect(read()[0]?.followup.map((v) => v.session.id)).toEqual([next.id]);
+    next.venue = 'Different';
+    expect(read()).toEqual([first]);
+  },
+);
+
+it('treats decimal equality as clear and accepts exactly 20% narrowing', () => {
+  const { data, read } = dataFor(40, 40);
+  data.shots
+    .slice(12)
+    .forEach(
+      (s, i) => (s.measurements.flatCarryPremium = i % 2 ? 87.85 : 112.95),
+    );
+  expect(read()).toEqual([]);
+  expect(dataFor(40.5, 40.5, 32.4).read()[0]?.narrower).toBe(true);
+});
+
+it('retires a completion after 14 days and recomputes when a supporting date expires', () => {
+  const done = dataFor(40, 40, 20, 20);
+  const open = dataFor(40, 40);
+  const at = (data: Dataset, days: number) =>
+    practiceObjectives(data, 'premium-flat', shiftDate(today, days));
+  expect(at(done.data, 10)[0]?.met).toBe(true);
+  expect(at(done.data, 11)).toEqual([]);
+  expect(at(open.data, 53)).toHaveLength(1);
+  expect(at(open.data, 54)).toEqual([]);
+});
+
+it('separates checkpoints from follow-ups for every seven-date wide/clear sequence', () => {
+  for (let mask = 0; mask < 128; mask++) {
+    const { read } = dataFor(
+      ...Array.from({ length: 7 }, (_, i) => (mask & (1 << i) ? 40 : 20)),
+    );
+    for (const o of read()) {
+      expect(
+        o.baseline.every(
+          (v) => v.session.date <= o.checkpoint && v.ratio > 0.25,
+        ),
+      ).toBe(true);
+      expect(o.followup.every((v) => v.session.date > o.checkpoint)).toBe(true);
+      expect(o.followup.length).toBeLessThanOrEqual(2);
+      expect(o.met).toBe(
+        o.followup.length === 2 && o.followup.every((v) => v.ratio <= 0.25),
+      );
+    }
+  }
 });

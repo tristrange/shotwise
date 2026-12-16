@@ -1,6 +1,10 @@
 import { useMemo } from 'react';
 import { currentSnapshotForSession } from '../data/weatherService';
-import { practiceObjectives, spreadTarget } from '../domain/practiceObjectives';
+import {
+  practiceInstruction,
+  practiceObjectives,
+  spreadTarget,
+} from '../domain/practiceObjectives';
 import { z } from 'zod';
 import {
   practiceInsights,
@@ -209,9 +213,7 @@ function CarryObjective({
         <strong>{percent(latest.ratio)}% of median</strong> · Aim for ≤{target}%
       </p>
       <p>
-        {o.met
-          ? 'Keep this spread on your next set.'
-          : 'Hit 12 full swings at one target.'}
+        {o.met ? 'Keep this spread on your next set.' : practiceInstruction(o)}
       </p>
       <p>
         <strong>{o.status}</strong>
@@ -230,7 +232,11 @@ function CarryObjective({
           Derived checkpoint {o.checkpoint} ·{' '}
           {o.equipment ?? 'Equipment unverified'} ·{' '}
           {latest.session.venue || 'Venue unverified'} ·{' '}
-          {o.target === null ? 'Aim unverified' : o.target + ' m target'}
+          {o.target === null
+            ? 'Aim unverified'
+            : o.target === 0
+              ? 'Target recorded as zero'
+              : o.target + ' m target'}
         </p>
         <ul>
           {evidence.map((v, i) => {
