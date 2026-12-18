@@ -1,5 +1,14 @@
-import { BASES, type Basis, type MetricKey, type Session } from '../domain/model';
-import type { practiceFollowUps } from '../domain/practiceObjectives';
+import {
+  BASES,
+  type Basis,
+  type MetricKey,
+  type Session,
+} from '../domain/model';
+import {
+  minimumPracticeCarries,
+  practiceInstruction,
+  type practiceFollowUps,
+} from '../domain/practiceObjectives';
 import { SpreadMeter } from './SpreadMeter';
 import type { sessionRecap } from '../domain/recap';
 import { BasisButton } from './AnalysisControls';
@@ -351,60 +360,100 @@ function Findings({ recap }: { recap: Recap }) {
   );
 }
 
+function targetLabel(target: number | null) {
+  if (target === null) return 'No recorded target';
+  return target === 0 ? 'Target recorded as zero' : target + ' m target';
+}
+
+function withheldLabel(
+  reason: NonNullable<Recap['followUps'][number]['withheld']>,
+) {
+  switch (reason.kind) {
+    case 'no-set':
+      return 'No eligible full swings';
+    case 'equipment':
+      return 'Equipment could not be matched';
+    case 'mixed-targets':
+      return 'Mixed targets in this set';
+    case 'venue':
+      return 'Range could not be matched';
+    case 'target':
+      return targetLabel(reason.actual) + ' · Target records differ';
+    case 'sparse':
+      return (
+        reason.measured +
+        ' of ' +
+        minimumPracticeCarries +
+        ' required carries' +
+        (reason.missing ? ' · ' + reason.missing + ' unavailable' : '')
+      );
+    case 'conflict':
+      return 'Sets disagreed on this date';
+  }
+}
+
 function PracticeCheck({ recap }: { recap: Recap }) {
   if (!recap.followUps.length) return null;
   return (
     <section aria-label="Practice follow-up" className="recap-practice">
       <h4>Practice follow-up</h4>
-      {recap.followUps.map(({ club, result, equipment, target }) => {
-        if (!result)
+      {recap.followUps.map(
+        ({ club, result, equipment, venue, target, withheld }) => {
+          if (!result)
+            return (
+              <details className="pi-evidence" key={club}>
+                <summary>
+                  <strong>{club}</strong> · {withheldLabel(withheld)}
+                </summary>
+                <p>No result for this visit · {recap.basisLabel}</p>
+                <p>
+                  Earlier sets · {venue || 'Range unverified'} ·{' '}
+                  {equipment ?? 'Equipment unverified'} · {targetLabel(target)}
+                </p>
+                <p>
+                  To repeat the earlier set · {practiceInstruction({ target })}
+                </p>
+              </details>
+            );
+          const { visit, status, narrower, checkpoint, count } = result;
+          const params = new URLSearchParams({
+            followup: club,
+            basis: recap.basis,
+          });
           return (
-            <p key={club}>
-              <strong>{club}</strong> · No comparable result this visit
-            </p>
+            <div key={club}>
+              <strong>
+                {club} · {status}
+              </strong>
+              {narrower && ' · Narrower spread'}
+              <SpreadMeter club={club} ratio={visit.ratio} />
+              <details className="pi-evidence">
+                <summary>
+                  {visit.shotIds.length} measured · {recap.basisLabel}
+                </summary>
+                <p>
+                  Middle half spans {decimal.format(visit.iqr)} m · Median{' '}
+                  {decimal.format(visit.median)} m
+                  {visit.missing > 0 && ' · ' + visit.missing + ' unavailable'}
+                </p>
+                <p>
+                  Derived from {count} baseline carries through {checkpoint}.
+                  Full swings include mishits. Meet the provisional target on
+                  two consecutive qualifying dates.
+                </p>
+                <p>
+                  {equipment ?? 'Equipment unverified'} ·{' '}
+                  {recap.session.venue || 'Venue unverified'} ·{' '}
+                  {targetLabel(target)}
+                </p>
+                <a href={sessionHref(recap.session.id) + '?' + params}>
+                  View {club} supporting shots
+                </a>
+              </details>
+            </div>
           );
-        const { visit, status, narrower, checkpoint, count } = result;
-        const params = new URLSearchParams({
-          followup: club,
-          basis: recap.basis,
-        });
-        return (
-          <div key={club}>
-            <strong>
-              {club} · {status}
-            </strong>
-            {narrower && ' · Narrower spread'}
-            <SpreadMeter club={club} ratio={visit.ratio} />
-            <details className="pi-evidence">
-              <summary>
-                {visit.shotIds.length} measured · {recap.basisLabel}
-              </summary>
-              <p>
-                Middle half spans {decimal.format(visit.iqr)} m · Median{' '}
-                {decimal.format(visit.median)} m
-                {visit.missing > 0 && ' · ' + visit.missing + ' unavailable'}
-              </p>
-              <p>
-                Derived from {count} baseline carries through {checkpoint}.
-                Full swings include mishits. Meet the provisional target on
-                two consecutive qualifying dates.
-              </p>
-              <p>
-                {equipment ?? 'Equipment unverified'} ·{' '}
-                {recap.session.venue || 'Venue unverified'} ·{' '}
-                {target === null
-                  ? 'No recorded target'
-                  : target === 0
-                    ? 'Target recorded as zero'
-                    : target + ' m target'}
-              </p>
-              <a href={sessionHref(recap.session.id) + '?' + params}>
-                View {club} supporting shots
-              </a>
-            </details>
-          </div>
-        );
-      })}
+        },
+      )}
       <a href="#overview">Next practice on Home</a>
     </section>
   );
@@ -435,9 +484,7 @@ export function SessionRecap({
           {recap.recorded} recorded · {recap.included} included shots
         </strong>
         {recap.clubs.length > 0 && (
-          <>
-            {' '}· known clubs {recap.clubs.map(({ club }) => club).join(', ')}
-          </>
+          <> · known clubs {recap.clubs.map(({ club }) => club).join(', ')}</>
         )}
       </p>
       {recap.clubs.length > 0 && (

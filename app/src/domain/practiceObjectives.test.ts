@@ -297,6 +297,10 @@ describe('practice follow-up in the selected recap', () => {
     const clear = visit(-3, 20);
     const read = (session: typeof clear) =>
       practiceFollowUps(data, 'premium-flat', session)[0]?.result;
+    const reason = (session: typeof clear) =>
+      practiceFollowUps(data, 'premium-flat', session)[0]?.withheld;
+    expect(reason(unrelated)?.kind).toBe('no-set');
+    expect(reason(sparse)).toEqual({ kind: 'sparse', measured: 9, missing: 0 });
     expect(read(unrelated)).toBeNull();
     expect(read(sparse)).toBeNull();
     expect(read(clear)?.visit.shotIds).toEqual(
@@ -304,10 +308,46 @@ describe('practice follow-up in the selected recap', () => {
     );
     visit(-3, 45);
     expect(read(clear)).toBeNull();
+    expect(reason(clear)?.kind).toBe('conflict');
     const changed = visit(-2, 20);
     for (const shot of data.shots.filter((s) => s.sessionId === changed.id))
       shot.measurements.target = 0;
     expect(read(changed)).toBeNull();
+    expect(reason(changed)).toEqual({ kind: 'target', actual: 0 });
+  });
+  it('reports the actual barrier even for sets too small to compute an IQR', () => {
+    const { data, visit } = dataFor(45, 45);
+    const current = visit(-2, 20, 3);
+    const shots = data.shots.filter((s) => s.sessionId === current.id);
+    const read = () => practiceFollowUps(data, 'premium-flat', current)[0];
+    shots[0]!.measurements.flatCarryPremium = null;
+    shots[1]!.measurements.flatCarryPremium = 0;
+    expect(read()?.withheld).toEqual({
+      kind: 'sparse',
+      measured: 1,
+      missing: 2,
+    });
+    shots[2]!.measurements.target = 120;
+    expect(read()?.withheld?.kind).toBe('mixed-targets');
+    shots.forEach((s) => (s.measurements.target = 120));
+    expect(read()?.withheld).toEqual({ kind: 'target', actual: 120 });
+    shots.forEach((s) => (s.measurements.target = null));
+    current.venue = 'Elsewhere';
+    expect(read()).toMatchObject({
+      venue: 'Range',
+      withheld: { kind: 'venue' },
+    });
+    current.venue = 'Range';
+    const item = makeEquipment();
+    data.equipment = [item];
+    data.equipmentAssignments = shots.map((s) => ({
+      shotId: s.id,
+      clubLabel: '7i',
+      equipmentId: item.id,
+    }));
+    expect(read()?.withheld?.kind).toBe('equipment');
+    data.equipmentAssignments.pop();
+    expect(read()?.withheld?.kind).toBe('equipment');
   });
   it('keeps the previous selection when two other patterns outrank the completion', () => {
     const { data, visit } = dataFor(45, 45, 20);
