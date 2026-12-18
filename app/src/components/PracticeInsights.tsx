@@ -3,10 +3,9 @@ import { currentSnapshotForSession } from '../data/weatherService';
 import {
   practiceInstruction,
   practiceObjectives,
-  spreadTarget,
 } from '../domain/practiceObjectives';
 import { Badge } from './ds';
-import '../styles/practice-insights.css';
+import { SpreadMeter, percent } from './SpreadMeter';
 import { z } from 'zod';
 import {
   practiceInsights,
@@ -203,15 +202,6 @@ function CarryObjective({
     return Math.max(...values) - Math.min(...values);
   }
   const differs = range('temperatureC') > 8 || range('windSpeedMs') > 3;
-  const target = spreadTarget * 100;
-  const percent = (ratio: number) =>
-    ratio > spreadTarget && ratio * 100 < target + 0.05
-      ? '>25'
-      : number.format(ratio * 100);
-  // Track scale in percent-of-median: always spans the 25% marker and pads
-  // past the latest ratio so the fill never clips.
-  const scaleMax = Math.max(2 * target, latest.ratio * 100 * 1.15);
-  const latestPct = latest.ratio * 100;
   const latestWeather = weather.at(-1);
   const conditions = [
     latestWeather?.temperatureC != null
@@ -231,27 +221,7 @@ function CarryObjective({
           {o.met ? 'Completed' : 'Active'}
         </Badge>
       </div>
-      <div
-        className="pi-bar"
-        role="meter"
-        aria-label={`${o.club} carry spread vs ${target}% target`}
-        aria-valuemin={0}
-        aria-valuemax={scaleMax}
-        aria-valuenow={latestPct}
-        aria-valuetext={`${percent(latest.ratio)}% of median carry, target ≤${target}%`}
-      >
-        <span
-          className={`pi-bar-fill${latestPct > target ? ' over' : ''}`}
-          style={{ width: `${(latestPct / scaleMax) * 100}%` }}
-        />
-        <span
-          className="pi-bar-target"
-          style={{ left: `${(target / scaleMax) * 100}%` }}
-        />
-      </div>
-      <p className="pi-measure">
-        <strong>{percent(latest.ratio)}% of median</strong> · Aim for ≤{target}%
-      </p>
+      <SpreadMeter club={o.club} ratio={latest.ratio} />
       {!o.met && <p>{practiceInstruction(o)}</p>}
       <p>
         <strong>{o.status}</strong>

@@ -140,3 +140,9 @@ Start in Gapping for pairs and Club Profiles for a single club. Keep Progress as
 | Missing reference, sparse sets or sensitivity to one date or extreme | Withhold interpretation |
 
 These are hypotheses. Before shipping labels, predefine meaningful differences for owner review, lock the rules on earlier visits, and check stability on untouched later dates. Report reversals, abstentions, measurement loss and how conclusions change when automatic assessments are unavailable. Review flagged contact separately without deleting genuine misses. No mechanical diagnosis, capability ceiling, new score or Home action follows from a single contrast.
+
+## Session recap
+
+Replay Home on the selected date and basis, with the same 60-day window but all sets from that date withheld from selection. Keep the active selections fixed, then assess their exact series through that date. A qualifying visit must itself be in the follow-up, even if another session on its date qualifies. Agreeing sets count as one date. Disagreement, changed protocol, unrelated imports and sparse samples supply no result for that visit. The meter and shot link describe only the selected session. The status includes prior qualifying dates.
+
+This is a retrospective comparison using current corrections, assignments and archive state. It cannot establish that the player saw a recommendation or that an exercise caused a change. Home opens the current recommendations, which can differ from historical results.
