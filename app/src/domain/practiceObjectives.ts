@@ -150,7 +150,7 @@ function assess(series: Series, today: string) {
   };
 }
 
-export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
+export function practiceSeries(data: Dataset, basis: Basis, today: string) {
   const start = shiftDate(today, -59);
   const resolved = resolveShots(data.shots, data.sessions, basis);
   const groups = clubShotGroups(data);
@@ -216,7 +216,11 @@ export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
       series.set(id, group);
     }
   }
-  const ranked = [...series.values()]
+  return [...series.values()];
+}
+
+export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
+  const ranked = practiceSeries(data, basis, today)
     .map((group) => assess(group, today))
     .filter((x) => x !== undefined)
     .sort(

@@ -12,12 +12,15 @@ Shotwise is a golf practice analytics application built around shot-level Inrang
 | Status | Work |
 | --- | --- |
 | Delivered | CSV import, history, review, equipment, backups, comparisons, practice insights, the mobile-first PWA and desktop navigation, category ratings, and versioned personal carry goals through ADR-0008. |
-| Release baseline | **v1.0.0** — the chronology, evidence and ledger issues in the [stabilization review](release-baseline.md) are closed, the final correctness/presentation fixes and [release notes](releases/v1.0.0.md) are in the release PR. Remaining gate before tagging `v1.0.0`: owner review of the release PR, hosted migration confirmation (incl. `20261205162126_validate_goal_transitions.sql`) and the authenticated smoke checks. |
-| Next | Use Shotwise for regular practice and collect fresh sessions. Observe whether imports, goal history and existing insights hold up in day-to-day use. |
-| Proposed after real usage | [Practice Intelligence](practice-intelligence.md) adds compact, deterministic objectives and evaluates comparable follow-up visits. |
+| Stabilization | See the [release notes](releases/v1.0.0.md) and [stabilization review](release-baseline.md) for historical verification. |
+| Winter baseline | Home derives up to two carry objectives with follow-up under [ADR 0011](adr/0011-practice-carry-objectives.md). Recaps already highlight changes. Gapping, Club Profiles and Progress show supporting distributions and trends. |
+| P3.0–P3.2 | [Replay](private-audit.md#replay-home-objectives) before expanding recommendations. Collect paired sets first. Contact, goal attainment, exact wedge effort and finishing position remain gated. |
+| P4 | Connect earlier active Home patterns to the selected visit, including inconclusive results and the measured shots. |
+| P5 | [Validate potential versus execution](practice-intelligence.md#winter-validation-plan) before adding interpretations to existing surfaces. |
+| Paused until spring review | City Golf mapping and Caddie development. Preserve the experiments. |
 | Deferred | Immutable bag-fit input provenance, lifecycle policy changes and external population benchmarks. The accepted scoring and design decisions remain the baseline. |
 
-The sections below retain the original vNext plans and completion record.
+This table supersedes the original plans, assignments and pending review gates below. Sections 2–16 preserve the development history.
 
 ### Guiding principles
 

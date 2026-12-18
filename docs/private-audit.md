@@ -55,3 +55,11 @@ Flight coverage requires positive speed and launch angle, then positive unadjust
 ## Replay Home objectives
 
 From app, run `npx tsx scripts/audit-practice.ts <dated-directory-or-backup>` with one input. Each private JSON line shows a chronological prefix on the premium-flat basis, then the current view. It also lists existing Gapping signals separately. Date prefixes use the current saved corrections and equipment metadata, so do not imply a historical recommendation was displayed. CSVs lack manual reviews and assignments. Missing venue and equipment stay unknown. Keep output outside git.
+
+Each line also includes that date's separate visits. The following fields screen data availability, without changing Home eligibility.
+
+- `sets` uses ADR 0011 series before ranking, including smaller samples with calculable IQR. Contact and intent counts refer to positive measured carries. Subtract manual and assumed full counts from n for automatically resolved full intent. Subtract manual and unassessed contact from n for automatic assessments. Mishits combine resolved sources. `withoutFlags` removes only automatic mishit flags as a sensitivity check. `withoutLow` and `withoutHigh` each drop one measured extreme without refitting classifications. Recheck sample gates after removal.
+- `pairs` compares consecutive recognized non-conventional-wedge labels observed through that date, with at least ten carries each in the same visit and equal recorded targets. Check both series keys across visits and verify physical identity, aim, adjacency and alternating practice before drawing conclusions. Positive gaps favour the nominally longer club. Overlap is the shared length of the two interquartile intervals in metres.
+- `wedges` groups by label, exact target, manual intent, equipment ID and assignment review flag. Unknown intent and stale assignments cannot verify comparable effort or identity. `attainment` uses the existing historical automatic goal resolver on its own distance cohort. Empty results provide no deficit evidence.
+
+To check visit sensitivity, repeat on separate private input directories each omitting one export. This reruns classification and ranking. Disappearance from the top two can reflect competition for space. Keep the original inputs unchanged.

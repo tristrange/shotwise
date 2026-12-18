@@ -8,6 +8,7 @@ import {
   practiceObjectives,
   practiceInstruction,
 } from '../src/domain/practiceObjectives';
+import { candidateEvidence } from './practice-evidence';
 import { practiceInsights } from '../src/domain/analytics';
 
 async function input(path: string): Promise<Dataset> {
@@ -76,7 +77,15 @@ async function main() {
     })
       .filter((i) => i.evidence[0].kind === 'gapping')
       .map((i) => ({ id: i.id, dates: i.dates }));
-    console.log(JSON.stringify({ date, basis, objectives, gaps }));
+    console.log(
+      JSON.stringify({
+        date,
+        basis,
+        objectives,
+        gaps,
+        ...candidateEvidence(prefix, date),
+      }),
+    );
   }
 }
 main().catch(() => {
