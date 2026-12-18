@@ -1,10 +1,8 @@
-# Practice Intelligence milestone proposal
+# Practice Intelligence
 
-Start after the stabilization release and a period of regular practice with fresh sessions. The first release should answer what to practice next with one measurable objective on Home. Expand the existing **Next practice** card and link to the supporting visits. A golfer should be able to follow the suggestion with a normal session import.
+Home implements [ADR 0011](adr/0011-practice-carry-objectives.md). The ADR supersedes earlier ranking, checkpoint and demotion proposals. Weather is context only. No strategic weighting, external spread benchmark or finish recommendation is active.
 
-## First slice
-
-Select up to two active recommendations. Start with full-swing carry spread. Add recurring finishing-position errors when compatible lateral evidence is available. Use the existing Gapping insights for club-pair comparisons. Keep targeted wedge work in **Wedge practice**, with a link when the player's recent history has measured target groups. Use domain rules and existing components. The score weights, rating formulas and navigation stay as they are.
+## Current scope
 
 | Candidate | Eligibility | Objective and follow-up |
 | --- | --- | --- |
@@ -13,11 +11,11 @@ Select up to two active recommendations. Start with full-swing carry spread. Add
 
 Use whole qualifying visits, an explicit measurement basis, and the same intent and contact cohort before and after the recommendation. Group by effective club, known physical equipment when available, and comparable venue or protocol. Withhold where equipment changes, chronology or aim context prevent a useful comparison. Display the measurement, contributing dates, sample count and missingness. A session with sparse evidence remains unassessed.
 
-If qualifying visits disagree on a date, that date supplies neither recurrence nor improvement. Demote a pattern after two newer qualifying dates clear it. Rank active patterns by most recent supporting date, then count of supporting dates, then the existing club order and a stable category order. Select the first two distinct clubs and show one action each. A repeated priority requires recurring new evidence or a comparable follow-up that still shows the pattern. An objective awaiting a follow-up can stay visible in its existing state. Use raw category measurements to explain the priorities.
+Agreeing sessions count once per date. Conflicts and sparse dates cannot establish or clear recurrence. Home ranks active before completed, then most recent wide date, supporting dates, measured baseline count, club order and series key. Show two distinct clubs at most. See the ADR for checkpoint rollover and completion expiry.
 
 ## Automatic follow-up
 
-For the first slice, derive the most recent eligible objective from the dataset as of the last supporting visit. Compare the next two eligible, strictly later dates with that baseline and objective. Use recorded dates and distinct session times conservatively. Show **Awaiting a comparable visit**, **One visit met the objective**, **Met on two visits**, or **Pattern still present**. A failed gate can also yield a measured change with uncertain direction. Show both sample sizes and let the golfer open the underlying visits.
+Derive the checkpoint from the second qualifying wide date and roll it according to ADR 0011. Compare the next two eligible, strictly later dates with that baseline and objective. Use recorded dates and distinct session times conservatively. Show **Awaiting a comparable visit**, **One visit met the objective**, **Met on two visits**, or **Pattern still present**. A failed gate can also yield a measured change with uncertain direction. Show both sample sizes and let the golfer open the underlying visits.
 
 Derive the checkpoint and follow-up from the currently saved evidence. Revisions and archives can change the result. A dated objective derived this way is a comparison with an earlier practice pattern. A true history of recommendations the golfer actually saw would require a saved decision. Assessments should describe measured changes observed after the checkpoint, with no causal claim about the exercise.
 
@@ -39,7 +37,7 @@ Derive the checkpoint and follow-up from the currently saved evidence. Revisions
 - An unrelated import keeps an objective awaiting comparable evidence. A qualifying follow-up updates the observed result automatically. Two qualifying dates meeting the objective lower its priority. Recurrent regression can surface it again.
 - Synthetic tests cover thresholds, ties, improvement, regression and abstention. Fresh private sessions can check usefulness without claiming a measured accuracy rate. Verify the Home card and linked visit details in desktop Chromium and phone-sized WebKit.
 
-## Weather Intelligence and Benchmark Intelligence inputs (added 2026-12-11, tracks A/B)
+## Historical proposals for weather and benchmarking (superseded by ADR 0011)
 
 After the current stabilization tracks (A1 weather, A2 inverse modelling, B0–B3
 benchmarks), the first Practice Intelligence slice should read three new
@@ -120,3 +118,25 @@ WebKit as before.
 3. Lateral dispersion and signed finish bias need a verified finishing endpoint, handed sign convention and repeatable aim line. Neither launch direction, a curved flight nor a recorded distance supplies this evidence.
 
 No second category meets those gates. Keep weather contextual. Reopen normalization only with verified export conversion, measured exposure and independent held-out visits showing improvement over unchanged carries across plausible conditions. Imported strokes gained stays offline until the scoring context is identified.
+
+## Winter validation plan
+
+Keep [private replay](private-audit.md#replay-home-objectives) separate from release fixtures. Use chronological prefixes and repeat after dropping each visit and each extreme individually. Count distinct dates, preserve full-swing mishits and require the same equipment, venue, basis and recorded protocol. Document aim and alternation separately. Matching blanks cannot verify either.
+
+- **Paired clubs first.** Alternate short blocks of 12 or more full swings per club in total. Repeat on at least two dates, then collect two later dates without changing the protocol. Screen using Gapping's existing minimum and small-gap boundary. Check signed median and P80 differences, middle-half overlap in metres and contact coverage. A reversed gap needs separate inspection. An isolated result, changing pair, unstable sign or conflicting same-day sets cannot establish a recurring limitation. Overlap describes observed carries only.
+- **Contact.** Review typical, flagged and uncertain examples independently across dates. Report coverage and sensitivity to unassessed shots. Withhold an automatic objective pending reviewed errors and a separately agreed actionable boundary.
+- **Distance.** Pin the prior compatible goal and equipment. Repeated P80 shortfalls need later comparable sets against that same goal. Do not fit on the evaluated visit or claim independence without complete fit provenance.
+- **Wedges.** Repeat a single positive target and declared effort on separate visits. Keep partial and full efforts separate, including PW. Record carry beside target until target semantics are verified. No finish objective without endpoint, sign and repeatable aim evidence.
+
+### Potential and execution
+
+Start in Gapping for pairs and Club Profiles for a single club. Keep Progress as the dated evidence trail. Compare the same full population's median, P80, IQR and assessed contact counts with missingness visible. Current mode-filtered medians may describe a different population. Preserve the broader P80 and label the difference. Use existing ratings for context only.
+
+| Repeated observations | Interpretation to test |
+| --- | --- |
+| Similar medians, longer club has higher P80 and wider spread | More distance demonstrated on stronger shots, inconsistent separation |
+| P80 below a compatible prior goal with narrow spread | Consistent carries with limited demonstrated distance relative to that goal |
+| Both typical and upper carries close across a pair | Little demonstrated separation on this protocol |
+| Missing reference, sparse sets or sensitivity to one date or extreme | Withhold interpretation |
+
+These are hypotheses. Before shipping labels, predefine meaningful differences for owner review, lock the rules on earlier visits, and check stability on untouched later dates. Report reversals, abstentions, measurement loss and how conclusions change when automatic assessments are unavailable. Review flagged contact separately without deleting genuine misses. No mechanical diagnosis, capability ceiling, new score or Home action follows from a single contrast.
