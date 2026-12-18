@@ -5673,3 +5673,55 @@ test('normalization lab isolates manual assumptions and invalidates worker resul
   await run.click();
   await expect(page.getByRole('alert')).toBeVisible();
 });
+
+test('recap practice follow-up uses this visit and links to the measured set', async ({
+  page,
+  account,
+}, testInfo) => {
+  const saved = [];
+  for (const [index, spread] of [40, 40, 20, 20].entries()) {
+    const date = shiftDate(localToday(), index - 3);
+    const rows = Array.from({ length: 12 }, (_, i) => ({
+      Club: '7i',
+      'Flat Carry Dist. Premium (m)': String(
+        100 + index + ((i % 2 ? 1 : -1) * spread) / 2,
+      ),
+    }));
+    saved.push(
+      await account.repository.importCsv({
+        filename: `followup-${date}.csv`,
+        date,
+        time: '11:00',
+        venue: 'Synthetic range',
+        notes: '',
+        confirmedFull: true,
+        allowSameDay: false,
+        preview: await parseCsv(new TextEncoder().encode(csvFixture(rows))),
+      }),
+    );
+  }
+  await login(page, account);
+  await page.goto('/#sessions/' + saved[2]!.sessionId);
+  const check = page.getByRole('region', { name: 'Practice follow-up' });
+  await expect(check).toContainText('7i · One visit met the objective');
+  await expect(check.getByRole('meter')).toHaveAttribute(
+    'aria-valuetext',
+    /19.6% of median/,
+  );
+  await check.locator('summary').click();
+  await expect(check).toContainText('24 baseline carries');
+  expect(await check.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+  await check.screenshot({ path: testInfo.outputPath('recap-followup.png') });
+  await check.getByRole('link', { name: 'View 7i supporting shots' }).click();
+  const evidence = page.getByRole('region', { name: 'Supporting shots' });
+  await expect(evidence.getByRole('checkbox')).toHaveCount(12);
+  await expect(evidence).toContainText('7i · Carry spread');
+  await page.goto('/#sessions/' + saved[3]!.sessionId);
+  await expect(check).toContainText('Met on two visits');
+  await check.getByRole('link', { name: 'Next practice on Home' }).click();
+  await expect(
+    page.getByRole('region', { name: 'Next practice' }),
+  ).toContainText('Met on two visits');
+});

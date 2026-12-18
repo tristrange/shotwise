@@ -220,7 +220,11 @@ export function practiceSeries(data: Dataset, basis: Basis, today: string) {
 }
 
 export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
-  const ranked = practiceSeries(data, basis, today)
+  return rank(practiceSeries(data, basis, today), today);
+}
+
+function rank(series: Series[], today: string) {
+  const ranked = series
     .map((group) => assess(group, today))
     .filter((x) => x !== undefined)
     .sort(
@@ -235,4 +239,43 @@ export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
   return ranked
     .filter((v, i) => ranked.findIndex((x) => x.club === v.club) === i)
     .slice(0, 2);
+}
+
+// Replay at the start of this date using the same rolling window as Home.
+// Later dates cannot affect classification. Keep the prior selection fixed even
+// when a new pattern would displace a completed objective from the top two.
+export function practiceFollowUps(
+  data: Dataset,
+  basis: Basis,
+  session: Session,
+) {
+  const date = session.date;
+  const series = practiceSeries(data, basis, date);
+  const prior = series.map((group) => {
+    const dates = new Map(group.dates);
+    dates.delete(date);
+    return { ...group, dates };
+  });
+  return rank(prior, date)
+    .filter((o) => !o.met)
+    .map((o) => {
+      const group = series.find((s) => s.key === o.key)!;
+      const updated = assess(group, date);
+      const visit = updated?.followup.find((v) => v.session.id === session.id);
+      return {
+        club: o.club,
+        equipment: o.equipment,
+        target: o.target,
+        result:
+          visit && updated
+            ? {
+                visit,
+                status: updated.status,
+                narrower: updated.narrower,
+                checkpoint: updated.checkpoint,
+                count: updated.count,
+              }
+            : null,
+      };
+    });
 }

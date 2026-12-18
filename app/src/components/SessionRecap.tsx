@@ -1,9 +1,13 @@
-import type { Basis, MetricKey, Session } from '../domain/model';
+import { BASES, type Basis, type MetricKey, type Session } from '../domain/model';
+import type { practiceFollowUps } from '../domain/practiceObjectives';
+import { SpreadMeter } from './SpreadMeter';
 import type { sessionRecap } from '../domain/recap';
 import { BasisButton } from './AnalysisControls';
 import { Disclosure, HelpPopover, Metric, MetricGrid } from './ds';
 
-type Recap = NonNullable<ReturnType<typeof sessionRecap>>;
+type Recap = NonNullable<ReturnType<typeof sessionRecap>> & {
+  followUps: ReturnType<typeof practiceFollowUps>;
+};
 type ClubRecap = Recap['clubs'][number];
 type Carry = ClubRecap['potential']['broader'];
 type Comparison = ClubRecap['flight']['speed'] | ClubRecap['flight']['curve'];
@@ -136,6 +140,17 @@ export function recapEvidence(
 ): RecapEvidence | undefined {
   if (!query) return;
   const params = new URLSearchParams(query);
+  if (params.has('followup')) {
+    if (params.get('basis') !== recap.basis) return;
+    const item = recap.followUps.find((f) => f.club === params.get('followup'));
+    if (!item?.result) return;
+    return {
+      sessionId: recap.session.id,
+      shotIds: item.result.visit.shotIds,
+      key: BASES[recap.basis].carry,
+      context: item.club + ' · Carry spread · ' + recap.basisLabel,
+    };
+  }
   const club = recap.clubs.find((item) => item.club === params.get('club'));
   if (!club) return;
   const metric = metricGroups(club)
@@ -336,6 +351,65 @@ function Findings({ recap }: { recap: Recap }) {
   );
 }
 
+function PracticeCheck({ recap }: { recap: Recap }) {
+  if (!recap.followUps.length) return null;
+  return (
+    <section aria-label="Practice follow-up" className="recap-practice">
+      <h4>Practice follow-up</h4>
+      {recap.followUps.map(({ club, result, equipment, target }) => {
+        if (!result)
+          return (
+            <p key={club}>
+              <strong>{club}</strong> · No comparable result this visit
+            </p>
+          );
+        const { visit, status, narrower, checkpoint, count } = result;
+        const params = new URLSearchParams({
+          followup: club,
+          basis: recap.basis,
+        });
+        return (
+          <div key={club}>
+            <strong>
+              {club} · {status}
+            </strong>
+            {narrower && ' · Narrower spread'}
+            <SpreadMeter club={club} ratio={visit.ratio} />
+            <details className="pi-evidence">
+              <summary>
+                {visit.shotIds.length} measured · {recap.basisLabel}
+              </summary>
+              <p>
+                Middle half spans {decimal.format(visit.iqr)} m · Median{' '}
+                {decimal.format(visit.median)} m
+                {visit.missing > 0 && ' · ' + visit.missing + ' unavailable'}
+              </p>
+              <p>
+                Derived from {count} baseline carries through {checkpoint}.
+                Full swings include mishits. Meet the provisional target on
+                two consecutive qualifying dates.
+              </p>
+              <p>
+                {equipment ?? 'Equipment unverified'} ·{' '}
+                {recap.session.venue || 'Venue unverified'} ·{' '}
+                {target === null
+                  ? 'No recorded target'
+                  : target === 0
+                    ? 'Target recorded as zero'
+                    : target + ' m target'}
+              </p>
+              <a href={sessionHref(recap.session.id) + '?' + params}>
+                View {club} supporting shots
+              </a>
+            </details>
+          </div>
+        );
+      })}
+      <a href="#overview">Next practice on Home</a>
+    </section>
+  );
+}
+
 export function SessionRecap({
   recap,
   onBasisChange,
@@ -388,6 +462,7 @@ export function SessionRecap({
         </ul>
       )}
       <Findings recap={recap} />
+      <PracticeCheck recap={recap} />
       {recap.clubs.map((club) => {
         const { contact } = club.reliability;
         const unknown = club.potential.broader.current.unknownIntentShare;

@@ -15,7 +15,7 @@ Shotwise is a golf practice analytics application built around shot-level Inrang
 | Stabilization | See the [release notes](releases/v1.0.0.md) and [stabilization review](release-baseline.md) for historical verification. |
 | Winter baseline | Home derives up to two carry objectives with follow-up under [ADR 0011](adr/0011-practice-carry-objectives.md). Recaps already highlight changes. Gapping, Club Profiles and Progress show supporting distributions and trends. |
 | P3.0–P3.2 | [Replay](private-audit.md#replay-home-objectives) before expanding recommendations. Collect paired sets first. Contact, goal attainment, exact wedge effort and finishing position remain gated. |
-| P4 | Connect earlier active Home patterns to the selected visit, including inconclusive results and the measured shots. |
+| P4 | Session recaps now check earlier active carry objectives, show inconclusive visits and link to measured shots and Home. |
 | P5 | [Validate potential versus execution](practice-intelligence.md#winter-validation-plan) before adding interpretations to existing surfaces. |
 | Paused until spring review | City Golf mapping and Caddie development. Preserve the experiments. |
 | Deferred | Immutable bag-fit input provenance, lifecycle policy changes and external population benchmarks. The accepted scoring and design decisions remain the baseline. |

@@ -17,6 +17,7 @@ import { resolvedClub, resolveShots } from '../domain/assessment';
 import { sessionRecap } from '../domain/recap';
 import type { Repository } from '../data/contracts';
 import { resolvePracticeEvidence } from './PracticeInsights';
+import { practiceFollowUps } from '../domain/practiceObjectives';
 import { SessionRecap, recapEvidence, sessionHref } from './SessionRecap';
 import { ShotReview } from './ShotReview';
 import { AssignEquipment } from './AssignEquipment';
@@ -577,7 +578,13 @@ function SessionDetail({
   // explicit "Not a recognized venue" clear stays cleared.
   const venueSuggestion = suggestVenueForText(session.venue);
   const recap = useMemo(
-    () => sessionRecap(data, session.id, basis),
+    () => {
+      const summary = sessionRecap(data, session.id, basis);
+      return summary && {
+        ...summary,
+        followUps: practiceFollowUps(data, basis, summary.session),
+      };
+    },
     [data, session.id, basis],
   );
   const params = new URLSearchParams(evidenceQuery);

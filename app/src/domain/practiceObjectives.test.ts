@@ -2,7 +2,11 @@ import { parseCsv } from './csv';
 import { describe, it, expect } from 'vitest';
 import { makeShot, makeSession, makeEquipment } from './fixtures';
 import { emptyDataset, shiftDate, type Dataset } from './model';
-import { practiceInstruction, practiceObjectives } from './practiceObjectives';
+import {
+  practiceInstruction,
+  practiceObjectives,
+  practiceFollowUps,
+} from './practiceObjectives';
 
 const today = '2026-12-14';
 function dataFor(...spreads: number[]) {
@@ -264,3 +268,59 @@ it.each([
     expect(advice).not.toContain('unselected');
   },
 );
+
+describe('practice follow-up in the selected recap', () => {
+  it('uses earlier dates, including when a later date completes the episode', () => {
+    const { data, visit } = dataFor(45, 45);
+    const first = visit(-4, 30);
+    const next = visit(-3, 20);
+    const last = visit(-2, 20);
+    const read = (session: typeof first) =>
+      practiceFollowUps(data, 'premium-flat', session);
+    expect(read(data.sessions[1]!)).toEqual([]);
+    expect(read(first)[0]?.result).toMatchObject({
+      status: 'Pattern still present',
+      narrower: true,
+      count: 24,
+    });
+    expect(read(next)[0]?.result?.status).toBe('One visit met the objective');
+    expect(read(last)[0]?.result?.status).toBe('Met on two visits');
+    expect(read(visit(-1, 20))).toEqual([]);
+    expect(practiceFollowUps(data, 'range', first)).toEqual([]);
+    data.sessions[0]!.archived = true;
+    expect(read(first)).toEqual([]);
+  });
+  it('requires the selected visit itself to qualify and same-day evidence to agree', () => {
+    const { data, visit } = dataFor(45, 45);
+    const unrelated = visit(-4, 10, 12, '9i');
+    const sparse = visit(-3, 20, 9);
+    const clear = visit(-3, 20);
+    const read = (session: typeof clear) =>
+      practiceFollowUps(data, 'premium-flat', session)[0]?.result;
+    expect(read(unrelated)).toBeNull();
+    expect(read(sparse)).toBeNull();
+    expect(read(clear)?.visit.shotIds).toEqual(
+      data.shots.filter((s) => s.sessionId === clear.id).map((s) => s.id),
+    );
+    visit(-3, 45);
+    expect(read(clear)).toBeNull();
+    const changed = visit(-2, 20);
+    for (const shot of data.shots.filter((s) => s.sessionId === changed.id))
+      shot.measurements.target = 0;
+    expect(read(changed)).toBeNull();
+  });
+  it('keeps the previous selection when two other patterns outrank the completion', () => {
+    const { data, visit } = dataFor(45, 45, 20);
+    for (const club of ['6i', '8i']) {
+      visit(-2, 45, 12, club);
+      visit(-1, 45, 12, club);
+    }
+    const last = visit(-1, 20);
+    expect(
+      practiceObjectives(data, 'premium-flat', last.date).map((o) => o.club),
+    ).not.toContain('7i');
+    expect(
+      practiceFollowUps(data, 'premium-flat', last)[0]?.result?.status,
+    ).toBe('Met on two visits');
+  });
+});
