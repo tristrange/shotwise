@@ -82,8 +82,8 @@ const fmt = (n: number | null) => (n === null ? '—' : decimal.format(n));
 
 function cohortLabel(cohort: 'reviewed' | 'broader') {
   return cohort === 'reviewed'
-    ? 'reviewed full swings with typical contact'
-    : 'broader estimate (unreviewed non-wedge swings included, confirmed mishits excluded)';
+    ? 'assessed full swings with typical contact'
+    : 'broader estimate (unknown intent can count for irons and PW, assessed mishits excluded)';
 }
 
 function gapFlag(gap: ClubProfile['gap']) {
@@ -794,11 +794,13 @@ export function ClubProfileCard({
       <MetricGrid>
         <Metric
           label="Typical carry"
+          delta={`${recent.typical.cohort === 'reviewed' ? 'Typical contact' : 'Broader set'} · n = ${recent.typical.n}`}
           value={fmt(recent.typical.median)}
           unit={recent.typical.median === null ? undefined : 'm'}
         />
         <Metric
           label="Strong-strike carry (P80)"
+          delta={`Excludes assessed mishits · ${recent.potential.n}${recent.potential.value === null ? ' of 10 needed' : ' measured'}`}
           value={fmt(recent.potential.value)}
           unit={recent.potential.value === null ? undefined : 'm'}
         />
@@ -842,7 +844,8 @@ export function ClubProfileCard({
             {recent.typical.median === null ? ' · no carry on this basis' : ''}.
           </p>
           <p>
-            Strong-strike carry (P80): distance potential when struck well, from{' '}
+            Automatic assessments can count alongside manual reviews. The median follows
+            your filters. Strong-strike carry (P80) estimates distance potential when struck well, from{' '}
             {recent.potential.n} measured full swings · not an overall shot-quality score.
           </p>
           <p>
@@ -891,7 +894,9 @@ export function ClubProfileCard({
           <HelpPopover label="How to read this distribution">
             <p>
               The wide band is the middle 80% of carries (P10–P90); the darker band is the middle
-              half (IQR, Q1–Q3); the line is the median. Spread comes from all eligible shots, not
+              half (IQR, Q1–Q3). The solid median and dashed 80th percentile use
+              the same full swings, including mishits. P80 describes the upper end of
+              observed carry, not a maximum. Spread comes from all eligible shots, not
               just the selected performance mode. The scale is shared across every club on this
               page, so bands compare across clubs.
             </p>
@@ -907,14 +912,26 @@ export function ClubProfileCard({
           band={band}
           min={scale.min}
           max={scale.max}
+          compare={recent.executionP80}
           label={`${club} carry distribution`}
           labels={false}
           stretch
         />
-        <p className="context">
-          Carry spread (IQR) {fmt(recent.spread.iqr)} m · middle half of {recent.spread.n}{' '}
+        <div className="profile-execution">
+          <p>Full swings including mishits · median {band.median === null ? '—' : `${fmt(band.median)} m`}
+          {' · '}P80 {recent.executionP80 === null ? 'needs 10 carries' : `${fmt(recent.executionP80)} m`}
+          </p>
+          <p>Carry spread (IQR) {recent.spread.iqr === null ? 'needs 4 carries' : `${fmt(recent.spread.iqr)} m`} · middle half of {recent.spread.n}{' '}
           measured carries · {recent.spread.missing} missing
-        </p>
+          </p>
+          <p>
+            Contact · {recent.contact.reviewed} manual · {recent.contact.automatic} automatic ·{' '}
+            {recent.contact.total - recent.contact.assessed} unassessed
+          </p>
+          {recent.contact.fullReviewed > 0 && (
+            <p>Confirmed mishits · {recent.contact.mishits} of {recent.contact.fullReviewed} manually reviewed full swings</p>
+          )}
+        </div>
       </section>
 
       <section className="profile-section">
@@ -1251,8 +1268,8 @@ export function ClubProfiles({
           <p>
             Profiles are derived from your sessions and never change saved data. Archived
             sessions and excluded shots are left out, and a corrected club label counts as the
-            club. Typical carry uses reviewed full swings with typical contact when at least 10
-            are measured, otherwise the broader estimate; wedges need an explicit full intent.
+            club. Typical carry uses assessed full swings with typical contact when at least 10
+            are measured, otherwise the broader estimate. Unknown intent can count for PW but not higher wedges.
             Carry spread is the middle half (IQR) of measured carries and includes mishits and
             flagged shots, even when Hide likely mishits is on. Missing measurements stay
             missing on the chosen basis — profiles never fall back to another basis. The

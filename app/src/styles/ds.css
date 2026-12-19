@@ -1180,6 +1180,14 @@
   flex-wrap: wrap;
   margin-top: var(--space-2);
 }
+.profile-execution p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-2);
+}
+.profile-execution p + p {
+  margin-top: var(--space-1);
+}
 .profile-section {
   margin-top: var(--space-5);
   display: grid;
@@ -1612,6 +1620,12 @@
   gap: var(--space-3);
   padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border);
+}
+.gap-matched {
+  grid-column: 1 / -1;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
 .gap-pair-list li:last-child {
   border-bottom: 0;

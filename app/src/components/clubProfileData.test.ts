@@ -68,7 +68,10 @@ describe('clubProfileViews measurement coverage', () => {
 
     // The distribution band still comes from the broader reliability cohort,
     // so it is unaffected by the selected-cohort narrowing.
-    expect(strong.band.median).not.toBeNull();
+    expect(strong.band.median).toBe(150);
+    expect(strong.profile.recent.executionP80).toBeCloseTo(151.2);
+    expect(strong.profile.recent.potential.value).toBe(152);
+    expect(strong.profile.recent.contact).toMatchObject({ total: 20, assessed: 20, mishits: 8 });
     expect(strong.band.median).toBe(all.band.median);
   });
 });

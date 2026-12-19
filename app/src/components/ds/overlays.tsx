@@ -32,23 +32,32 @@ export function HelpPopover({
   const popoverId = useId();
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
-    const rect = buttonRef.current.getBoundingClientRect();
-    const width = Math.min(300, window.innerWidth - 16);
-    const left = Math.min(
-      Math.max(8, rect.right - width),
-      Math.max(8, window.innerWidth - width - 8),
-    );
-    // Open below the button, but flip above it when the panel would clip the
-    // bottom of the viewport (e.g. a help icon in the last card row on a
-    // phone); the height is capped and the panel scrolls within the viewport.
-    const height = popoverRef.current?.getBoundingClientRect().height ?? 0;
-    const below = rect.bottom + 8;
-    const fitsBelow = below + height <= window.innerHeight - 8;
-    const top = fitsBelow
-      ? below
-      : Math.max(8, rect.top - 8 - height);
-    const maxHeight = window.innerHeight - 16;
-    setPlacement({ top, left, width, maxHeight });
+    const button = buttonRef.current;
+    const panel = popoverRef.current!;
+    const nav = document.querySelector('.bottom-nav');
+    function place() {
+      const rect = button.getBoundingClientRect();
+      const width = Math.min(300, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
+      const navTop = nav?.getBoundingClientRect().top;
+      const limit = navTop || window.innerHeight;
+      const below = limit - rect.bottom - 16;
+      const above = rect.top - 16;
+      // Leave the trigger reachable even when neither side fits the full text.
+      const flip = panel.scrollHeight + 2 > below && above > below;
+      setPlacement({
+        left, width,
+        maxHeight: Math.max(0, flip ? above : below),
+        ...(flip ? { bottom: window.innerHeight - rect.top + 8 } : { top: rect.bottom + 8 }),
+      });
+    }
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place);
+    };
   }, [open]);
   useEffect(() => {
     if (!open) return;

@@ -580,6 +580,9 @@ function eligibleShots(
 }
 
 export type ClubGap = {
+  /** Same positive, non-mishit carries as the strong-strike P80. */
+  bandMedian: number;
+  bandN: number;
   club: string;
   n: number;
   median: number;
@@ -651,7 +654,7 @@ export function clubGaps(
   // per club from the mode-invariant eligible cohort — never from the
   // strong-filtered subset — so neither changes with the selected performance
   // mode (ADR-0002). The median still follows the selected mode.
-  const potentialCarries = new Map<string, number[]>();
+
   const bandGroups = new Map<string, Shot[]>();
   for (const shot of eligibleShots(data, basis, {
     ...query,
@@ -664,7 +667,6 @@ export function clubGaps(
     if ((carry ?? 0) <= 0) continue; // zero/negative carries are missing, not distances
     const club = resolvedClub(r);
     if (isConventionalWedge(club)) continue;
-    potentialCarries.set(club, [...(potentialCarries.get(club) ?? []), carry!]);
     bandGroups.set(club, [...(bandGroups.get(club) ?? []), shot]);
   }
 
@@ -686,7 +688,9 @@ export function clubGaps(
         high: band.p90,
         q1: band.n >= 4 ? quantile(bandValues, 0.25) : null,
         q3: band.n >= 4 ? quantile(bandValues, 0.75) : null,
-        potential: potentialCarry(potentialCarries.get(club) ?? []),
+        bandMedian: band.median!,
+        bandN: band.n,
+        potential: potentialCarry(bandValues),
         reliable: band.n >= MIN_GAP_SAMPLES,
         gap: null,
         flag: null,

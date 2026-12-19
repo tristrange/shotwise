@@ -73,6 +73,20 @@ describe('gappingView', () => {
     expect(nine.potential).toBeNull();
   });
 
+  it('keeps matched separation independent of the selected strong tail', () => {
+    const data = dataset();
+    for (const shot of data.shots) {
+      if (shot.recordedClub === '6i' && shot.rowIndex >= 10)
+        shot.measurements.flatCarryPremium! += 15;
+    }
+    const pairs = (contact: AnalysisQuery['contact']) =>
+      gapPairs(gappingView(data, 'premium-flat', { ...query, contact }).rows);
+    expect(pairs('all')[0]?.matched).toEqual({ median: 15, p80: 27, upperN: 12, lowerN: 12 });
+    expect(pairs('strong')[0]?.gap).toBe(30);
+    expect(pairs('strong')[0]?.matched).toEqual(pairs('all')[0]?.matched);
+    expect(pairs('all')[1]?.matched).toBeNull();
+  });
+
   it('pads the shared scale outward over every band value and potential', () => {
     const { rows, scale } = gappingView(dataset(), 'premium-flat', query);
     const values = rows.flatMap((r) => [
@@ -123,6 +137,8 @@ describe('gapPairs', () => {
     const row = (club: string, gap: number | null, flag: 'small' | 'reversed' | 'large' | null = null) => ({
       club,
       band: { p10: null, q1: null, median: 100, q3: null, p90: null },
+      bandMedian: 100,
+      bandN: 12,
       potential: null,
       n: 12,
       reliable: true,

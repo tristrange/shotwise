@@ -59,6 +59,7 @@ export type ProfileRecent = {
     reliable: boolean;
     shotIds: string[];
   };
+  executionP80: number | null;
   spread: { iqr: number | null; n: number; missing: number };
   lowerTail: { p10: number | null; n: number };
   contact: ReturnType<typeof reviewCoverage>;
@@ -280,6 +281,7 @@ export function clubProfiles(
               }
             : { value: null, n: 0, reliable: false, shotIds: [] };
         })(),
+        executionP80: reliabilityStats.p80,
         spread: {
           iqr: reliabilityStats.iqr,
           n: reliabilityStats.n,
