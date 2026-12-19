@@ -6,16 +6,22 @@ Home implements [ADR 0011](adr/0011-practice-carry-objectives.md). The ADR super
 
 | Candidate | Eligibility | Objective and follow-up |
 | --- | --- | --- |
-| Carry spread | IQR exceeds 25% of median carry on at least two comparable dates in the last 60 days. Each qualifying visit has at least 10 positive carries. | Hit a comparable full-swing set with the same club and aim. Aim for IQR at or below 25% of that visit's median. To call the spread narrower without reaching that level, reuse the recap gate of at least 3 m and 20% lower IQR, with 12 current and 24 baseline carries. |
-| Finishing position | Recurring signed finish bias or material lateral spread relative to a stable intended aim on at least two comparable dates. Require compatible landing coordinates, report captured and missing readings, and set actionable thresholds only after reviewing fresh evidence. | Repeat a comparable full-swing set with the same club, aim and measurement basis. Compare signed median finishing position and a robust lateral spread measure with the baseline. Display curvature as flight-shape context. A consistent draw or fade can meet the target. |
+| Carry spread | IQR exceeds 25% of median carry on at least two comparable dates in the last 60 days. Each qualifying visit has at least 10 positive carries. | Hit a comparable full-swing set with the same club and aim. Aim for IQR at or below 25% of that visit's median. To call the spread narrower without reaching that level, reuse the recap gate of at least 3 m and 20% lower IQR than the median baseline IQR, below every supporting visit, with at least 12 current and 24 baseline carries. Each qualifying set on the follow-up date must pass. |
+| Finishing position (deferred) | Recurring signed finish bias or material lateral spread relative to a stable intended aim on at least two comparable dates. Require compatible landing coordinates, report captured and missing readings, and set actionable thresholds only after reviewing fresh evidence. | Repeat a comparable full-swing set with the same club, aim and measurement basis. Compare signed median finishing position and a robust lateral spread measure with the baseline. Display curvature as flight-shape context. A consistent draw or fade can meet the target. |
 
 Use whole qualifying visits, an explicit measurement basis, and the same intent and contact cohort before and after the recommendation. Group by effective club, known physical equipment when available, and comparable venue or protocol. Withhold where equipment changes, chronology or aim context prevent a useful comparison. Display the measurement, contributing dates, sample count and missingness. A session with sparse evidence remains unassessed.
 
 Agreeing sessions count once per date. Conflicts and sparse dates cannot establish or clear recurrence. Home ranks active before completed, then most recent wide date, supporting dates, measured baseline count, club order and series key. Show two distinct clubs at most. See the ADR for checkpoint rollover and completion expiry.
 
+### During normal practice
+
+After importing, use the recap to see whether this visit counted. Open the measured shots if the count looks wrong. If a date was sparse, repeat the same set on another date. If the equipment or target changed intentionally, let the new series build its own evidence. Missing target, recorded zero and positive distances stay distinct. Keep physical aim consistent even if no target was selected.
+
+Gapping’s prompts suggest checks, without creating Home objectives. Their carry evidence uses positive measurements only. Curve keeps its own denominator. A repeated bend alone gives no finish diagnosis. A wedge group can mix efforts, so check the intent breakdown before comparing visits.
+
 ## Automatic follow-up
 
-Derive the checkpoint from the second qualifying wide date and roll it according to ADR 0011. Compare the next two eligible, strictly later dates with that baseline and objective. Use recorded dates and distinct session times conservatively. Show **Awaiting a comparable visit**, **One visit met the objective**, **Met on two visits**, or **Pattern still present**. A failed gate can also yield a measured change with uncertain direction. Show both sample sizes and let the golfer open the underlying visits.
+Derive the checkpoint from the second qualifying wide date and roll it according to ADR 0011. Compare the next two eligible, strictly later dates with that baseline and objective. Use recorded dates and distinct session times conservatively. Show **Awaiting a comparable visit**, **One visit met the objective**, **Met on two visits**, **Pattern still present**, or **Insufficient evidence**. A failed gate can also yield a measured change with uncertain direction. Show both sample sizes and let the golfer open the underlying visits.
 
 Derive the checkpoint and follow-up from the currently saved evidence. Revisions and archives can change the result. A dated objective derived this way is a comparison with an earlier practice pattern. A true history of recommendations the golfer actually saw would require a saved decision. Assessments should describe measured changes observed after the checkpoint, with no causal claim about the exercise.
 
@@ -130,7 +136,17 @@ Keep [private replay](private-audit.md#replay-home-objectives) separate from rel
 
 ### Potential and execution
 
-Start in Gapping for pairs and Club Profiles for a single club. Keep Progress as the dated evidence trail. Compare the same full population's median, P80, IQR and assessed contact counts with missingness visible. Current mode-filtered medians may describe a different population. Preserve the broader P80 and label the difference. Use existing ratings for context only.
+Use descriptive readings before considering labels. Carry comparisons use the displayed basis except the separately labelled premium-flat ratings and automatic goals.
+
+| Surface | Population and limits |
+| --- | --- |
+| Profile distribution | Same eligible full swings for the median, P80 and IQR. Include mishits even when hidden elsewhere. Show missing carries and contact coverage separately. Confirmed mishits use only full swings with manual intent and contact decisions. |
+| Profile headline | Typical carry follows the selected filters and prefers ten measured full swings assessed as typical, falling back to the broader non-mishit estimate. Assessments may be automatic. [Strong-strike P80](adr/0002-strong-strike-carry.md) uses positive full-swing carries excluding assessed mishits, independently of contact filters. Do not subtract these headlines as an execution deficit. |
+| Gapping | Potential bars compare median and P80 on the same strong-strike base before tail selection. Matched differences subtract the shorter club from the nominally longer club for each statistic. Require ten positive measurements per club. This matches populations within a club, without requiring the clubs to share visits or physical equipment. The existing selected-median flags remain separate. |
+| Progress and recap | Progress uses the selected median and IQR, with a separately computed per-visit strong-strike P80. Recap compares medians and whole-set spread with earlier visits. Missing or unordered endpoints can withhold changes. |
+| Personal references | The display bar compares the selected mean or median, or strong-strike P80, to the corresponding declared statistic. No bar for an unspecified statistic. This does not verify equivalent practice conditions or change [rating policy](adr/0005-ratings-proposal.md). |
+
+The middle-half width needs four measurements. P80 needs ten. Unknown contact is not a diagnosed miss. A genuine poor full swing remains part of the execution distribution. A recommendation needs separate evidence under ADR 0011.
 
 | Repeated observations | Interpretation to test |
 | --- | --- |

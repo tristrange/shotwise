@@ -1,26 +1,31 @@
-# Shotwise — Development Roadmap vNext
-## Mobile Experience, Automatic Shot Intelligence & Performance Benchmarking
+# Shotwise range roadmap
 
-**Project:** Shotwise  
-**Repository:** https://github.com/tristrange/shotwise  
-**Live application:** https://tristrange.github.io/shotwise/#overview
+[Application](https://tristrange.github.io/shotwise/#overview) · [Practice methodology](practice-intelligence.md) · [Setup and verification](../README.md)
 
-## 1. Project direction
+## 1. Range completion baseline
 
-Shotwise is a golf practice analytics application built around shot-level Inrange exports.
+December 2026 candidate for owner review. Keep normal range use simple. Import a dated export, read the recap, inspect the shots behind a result and repeat a comparable set. Manual review remains optional. No migration accompanies this cycle.
 
-| Status | Work |
+| Area | Expected behaviour |
 | --- | --- |
-| Delivered | CSV import, history, review, equipment, backups, comparisons, practice insights, the mobile-first PWA and desktop navigation, category ratings, and versioned personal carry goals through ADR-0008. |
-| Stabilization | See the [release notes](releases/v1.0.0.md) and [stabilization review](release-baseline.md) for historical verification. |
-| Winter baseline | Home derives up to two carry objectives with follow-up under [ADR 0011](adr/0011-practice-carry-objectives.md). Recaps already highlight changes. Gapping, Club Profiles and Progress show supporting distributions and trends. |
-| P3.0–P3.2 | [Replay](private-audit.md#replay-home-objectives) before expanding recommendations. Collect paired sets first. Contact, goal attainment, exact wedge effort and finishing position remain gated. |
-| P4 | Session recaps now check earlier active carry objectives, show inconclusive visits and link to measured shots and Home. |
-| P5 | [Validate potential versus execution](practice-intelligence.md#winter-validation-plan) before adding interpretations to existing surfaces. |
-| Paused until spring review | City Golf mapping and Caddie development. Preserve the experiments. |
-| Deferred | Immutable bag-fit input provenance, lifecycle policy changes and external population benchmarks. The accepted scoring and design decisions remain the baseline. |
+| Home and recap | Up to two carry objectives, exact evidence links, automatic follow-up and explicit reasons when a visit cannot count. See [ADR 0011](adr/0011-practice-carry-objectives.md). |
+| Profiles, Gapping and Progress | Show populations and sample sizes alongside descriptive carry statistics. Use Progress for dates and session comparison for like-for-like checks. A distribution alone cannot establish a recurring weakness. |
+| Shot Shape and Explorer | Inspect paired readings, missing values and exact rows. Curve, launch direction and From Centre cannot establish the intended aim or verified first landing. |
+| Sessions, Review and Equipment | Preserve original imports and label history. Review flags voluntarily, preview corrections, undo decisions and check equipment assignments after a change. |
+| Settings and references | Keep an account backup and separately export any permitted browser-local [reference library](adr/0012-private-library.md). A personal goal, a measured statistic and a population reference have different meanings. |
 
-This table supersedes the original plans, assignments and pending review gates below. Sections 2–16 preserve the development history.
+### Maintenance policy
+
+| Category | Next action |
+| --- | --- |
+| Release blocker | None identified in the candidate review. Hold release for a reproducible ownership, import, restore, measurement or normal-use regression. Require passing checks on the final revisions and owner approval. |
+| Maintenance | Smoke-test the deployed build on an iPhone, including larger text, VoiceOver and a normal import. Check backup recovery in a disposable local account. Monitor initial load and long histories before splitting the chart bundle. Keep dependency updates separate. |
+| Evidence-dependent | Follow the [winter protocol](practice-intelligence.md#winter-validation-plan) before adding interpretations or objectives. Retain the bag-fit provenance caveat in [ADR 0008](adr/0008-bag-aware-distance-goals.md). Weather stays contextual. Keep strokes gained separate by scoring context and offline until verified. |
+| Future expansion | Caddie and City Golf remain paused until spring review. Reopen external datasets, production normalization or changes to goal lifecycle only with separate decisions. |
+
+Prioritize defects encountered during regular practice. For each fix, preserve a synthetic reproduction, check the affected phone and desktop workflows and confirm that stored source evidence remains unchanged. Review validation questions when comparable new measurements arrive. Do not schedule feature work merely because a previous plan lists it.
+
+The [earlier baseline](release-baseline.md), [release notes](releases/v1.0.0.md) and sections 2–16 below are historical. Earlier proposed gates, assignments, counts and hosted status describe their respective snapshots. The current scope above and accepted ADRs take precedence.
 
 ### Guiding principles
 

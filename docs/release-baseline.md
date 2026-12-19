@@ -1,4 +1,6 @@
-# Release baseline review
+# Historical release baseline review
+
+See the [range roadmap](ROADMAP.md) for current scope. The migration and release instructions below belong to the earlier candidate.
 
 Reviewed the ADR-0008 implementation at main b5fb801, including the estimator, current and historical attainment, persistence contracts, the authenticated RPC and restore. The accepted scoring formulas and measurement populations are the release baseline.
 

@@ -8,7 +8,7 @@ React, TypeScript and Vite run the interface and analytics. Supabase provides Po
 
 ## Release status
 
-**v1.0.0** is the verified release baseline — see the [release notes](docs/releases/v1.0.0.md). Known limitations: ratings are personal performance indices, not validated handicap or population skill measures; automatic shot classifications are advisory and lack real-world ground-truth validation; exact historical bag-fit provenance is unavailable; external benchmarks are not implemented (link-only references); Practice Intelligence is a proposed future milestone, not part of this release.
+The [v1.0.0 release notes](docs/releases/v1.0.0.md) describe an earlier baseline. See the [range roadmap](docs/ROADMAP.md) for the current review and remaining evidence gates. Automatic classifications are advisory. Personal ratings do not estimate handicap or population rank.
 
 ## Run locally
 
@@ -57,13 +57,17 @@ Duplicate complete exports return the existing session, including renamed files 
 
 Overview, Gapping, Progress and Shot shape share the selected analysis settings while you navigate. The “Hide likely mishits” toggle starts off and optionally hides automatic flags and reviewed mishits from the current view; unassessed shots remain included. Saved shots and reviews are unchanged. Recent is the default. Select All-time to see your full progression; changing a filter never changes saved shots. Filters reset when you reload or change accounts.
 
-Gapping compares neighbouring medians. A gap of 0–10 m or a reversed gap is flagged when both clubs have at least ten measured carries. The carry bands show consistency separately. Gapping excludes known partials and mishits and requires explicit full intent for wedges. Practice recommendations require a pattern on at least two comparable dates, using whole visits and the selected review filters.
+**Club profiles** separate the selected typical estimate from the full-swing distribution. The distribution keeps mishits. Read its median, P80 and middle-half width together. Strong-strike P80 excludes assessed mishits. A Strong-strike filter selects the upper tail, so its median can exceed the broader P80. Progress keeps each visit’s P80 sample separate.
+
+**Gapping** flags a selected median gap of 0–10 m, below zero or above 30 m when both clubs have at least ten eligible band carries. Its bands and Potential bars use positive full-swing carries excluding assessed mishits. Matched gaps compare the median and P80 differences on those same samples per club. Clubs can come from different dates and equipment. PW can contribute with unknown intent. Conventional higher wedges stay in Wedge practice.
+
+**Next practice** on Home looks for recurring wide carry spread over 60 days on the chosen basis, independently of display filters. Repeat the club, physical equipment, venue, aim and recorded target protocol, then import as usual. The recap checks the visit and links to the measured shots. Gapping’s investigation prompts use different filters and exclude assessed mishits. See [eligibility and follow-up](docs/practice-intelligence.md).
 
 **Wedge practice**, under Gapping, shows target coverage and groups shots by effective wedge and exact positive target distance. Missing and zero targets are grouped by saved intent. Each group shows measured carry and spread on the selected basis, with expandable shot rows and session links. Recorded directions are shown for target shots with proximity. Target and carry are displayed side by side because the CSV target's carry reference is unverified.
 
 Premium flat carry is the default display basis and is labelled as an estimate. The selected basis determines which measurements a chart uses. Missing premium measurements stay missing. Quantiles use R7 interpolation. Sample SD requires two values, IQR four, and P10–P90 ten.
 
-Strong-strike potential is the 80th percentile (P80) of eligible full-swing carries with at least ten usable carries. Club ratings use a fixed premium-flat basis and show their category coverage and evidence strength. They are a provisional personal performance index. Automatic carry goals start from the P90 of at least ten eligible carries. Adaptive-2 can fit iron goals using evidence from the bag. Open a club profile to see the goal history, set a custom carry goal, or return to automatic. The primary rating uses the selected window and reports direct calibration overlap. A separate measurement uses enough eligible carries from visits dated after the goal decision. The history records each club's own evidence and cannot verify every input to an iron-bag fit. See [the rating methodology](docs/adr/0005-ratings-proposal.md) and [bag-aware goals](docs/adr/0008-bag-aware-distance-goals.md).
+Strong-strike potential is the 80th percentile (P80) of at least ten positive eligible full-swing carries excluding assessed mishits. A personal reference bar matches its declared statistic to the selected mean or median, or to strong-strike P80. Unspecified statistics withhold the bar. Club ratings use a fixed premium-flat basis and show their category coverage and evidence strength. They are a provisional personal performance index. Automatic carry goals start from the P90 of at least ten eligible carries. Adaptive-2 can fit iron goals using evidence from the bag. Open a club profile to see the goal history, set a custom carry goal, or return to automatic. The primary rating uses the selected window and reports direct calibration overlap. A separate measurement uses enough eligible carries from visits dated after the goal decision. The history records each club's own evidence and cannot verify every input to an iron-bag fit. See [the rating methodology](docs/adr/0005-ratings-proposal.md) and [bag-aware goals](docs/adr/0008-bag-aware-distance-goals.md).
 
 Reviewed-only figures use your saved manual decisions. The main analytics use the resolved assessment, which may include automatic classifications when manual decisions are absent. Intent, contact, club and exclusions are tracked separately. See [assessment precedence and safeguards](docs/adr/0001-shot-assessment-precedence.md).
 
@@ -73,7 +77,7 @@ Automatic intent and contact assessment uses a separate versioned rule with rang
 
 Review also offers **unusual-shot flags** from a separate low-flight rule. A shot must be both unusually short and slow compared with earlier shots of the same club. The evidence shows the sample size and cutoffs. These provisional flags may include intentional partial swings. Contact remains uncertain until there is stronger evidence. See [the rule and evaluation limits](docs/assisted-iron-review.md).
 
-Inrange's Curve measures trajectory deviation from the launch-to-landing line, not landing dispersion. Lateral measurements follow the bay or selected-target aim line. The app does not infer club path or swing mechanics. See [Inrange's metric definitions](https://www.inrangegolf.com/players/faqs).
+Inrange's Curve measures trajectory deviation from the launch-to-landing line, not landing dispersion. The bay or selected target can change the reference line. From Centre does not establish a verified landing location. The app does not infer club path or swing mechanics. See [Inrange's metric definitions](https://www.inrangegolf.com/players/faqs).
 
 **Shot shape** plots recorded launch direction against recorded curve, separately for each club. Points can be selected with a pointer or keyboard to inspect the original measurements; expandable shot tables provide the same values, including missing measurements and separate From Centre values. Only shots with both direction and curve appear on the plot, with paired and omitted counts shown. The shared window and basis controls remain in the card; basis changes apply to carry values, while direction and curve remain as exported. This is a measurement view, with no landing-position reconstruction or swing diagnosis.
 
@@ -97,7 +101,7 @@ Database tests use local PostgreSQL only. SQL tests roll back; concurrent tests 
 
 ## Back up and deploy
 
-Settings exports a versioned JSON backup containing original files, session metadata, review history, equipment, assignments, personal references and automatic carry-goal history. Store it privately. Restore validates original files and references and requires an empty account. Archive sessions when you want to hide them without deleting source data.
+Settings exports a versioned JSON backup containing original files, session metadata, review history, equipment, assignments, personal references, automatic carry-goal history and weather snapshots. Refresh the downloading tab after edits elsewhere. The [private reference library](docs/benchmark-private.md) stays in the browser and has a separate export. Store both privately. Restore validates original files and references and requires an empty account. Archive sessions when you want to hide them without deleting source data.
 
 The public app is hosted on GitHub Pages. Its sign-in and shot history use a separate Supabase project; public account registration is disabled.
 
