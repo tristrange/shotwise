@@ -22,7 +22,7 @@ import {
   type ClubRating,
   type FilteredClubRating,
 } from '../domain/ratings';
-import { compareWithReference } from '../domain/benchmarks';
+import { compareWithReference, type ReferenceComparison } from '../domain/benchmarks';
 import { quantile } from '../domain/statistics';
 import type { DirectionCounts } from './clubProfileData';
 import type { DistributionBand } from './charts';
@@ -78,12 +78,7 @@ export type ClubCardData = {
    * canonical overall rating and is shown as the secondary reference.
    */
   filtered: FilteredClubRating | null;
-  benchmark: {
-    value: number | null;
-    reference: number | null;
-    compatible: boolean;
-    reason: string | null;
-  } | null;
+  benchmark: ReferenceComparison | null;
   /**
    * Directional summary rendered as a compact left/straight/right bar; the
    * counts are the accessible label, `detail` only the measured share.
@@ -114,14 +109,6 @@ export function clubCardRows(
   };
   const broader = selectCohort(data.shots, data.sessions, broaderQuery, basis);
   const broaderGroups = benchmarkClubGroups(broader, resolved);
-  // The reference comparison's "typical" is always the typical-contact median,
-  // independent of the selected contact filter — a strong-strike median must
-  // never be presented as typical carry.
-  const typicalQuery = { ...query, contact: 'typical' as const };
-  const typicalGroups = benchmarkClubGroups(
-    selectCohort(data.shots, data.sessions, typicalQuery, basis),
-    resolved,
-  );
   const potentialByClub = new Map(
     clubStrongStrike(data, basis, broaderQuery).map((row) => [row.club, row]),
   );
@@ -150,11 +137,8 @@ export function clubCardRows(
         ? compareWithReference(
             ref,
             {
-              typical: metricStats(
-                typicalGroups.get(club) ?? [],
-                fields.carry,
-              ).median,
-              strong: potential?.potential ?? null,
+              selected: stats,
+              potential: { value: potential?.potential ?? null, n: potential?.n ?? 0 },
             },
             basis,
           )
@@ -204,14 +188,7 @@ export function clubCardRows(
         apex: metricStats(clubShots, fields.apex),
         rating: ratingsByClub.get(club) ?? null,
         filtered: filteredByClub.get(club) ?? null,
-        benchmark: comparison
-          ? {
-              value: comparison.typical.value,
-              reference: comparison.compatible ? ref!.valueM : null,
-              compatible: comparison.compatible,
-              reason: comparison.reason,
-            }
-          : null,
+        benchmark: comparison,
         direction,
       };
     });

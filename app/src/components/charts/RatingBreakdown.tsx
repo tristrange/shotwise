@@ -77,7 +77,7 @@ function withheldReason(id: CategoryId, cat: CategoryRating): string | null {
       // range-only import): the blocker is the carry denominator, not lateral.
       if (dir.measurementBasis === 'lateral' && dir.n >= MIN_RATING_SAMPLES.directionalControl)
         return 'insufficient eligible carry measurements';
-      return 'insufficient lateral finishing-position measurements';
+      return 'insufficient From Centre measurements';
     }
     case 'reliability':
       return 'insufficient assessed full swings';

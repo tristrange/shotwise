@@ -4186,6 +4186,8 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // The distance row stays compact: P80 / reference · reference type.
   await expect(distanceRow).toContainText('personal goal');
   await expect(distanceRow).toContainText('142 m');
+  await expect(card).toContainText('Choose median, mean or P80');
+  await expect(card.locator('.profile-benchmark-bars')).toHaveCount(0);
   await personal.getByRole('button', { name: 'Return to automatic' }).click();
   await expect(distanceRow).toHaveText(beforeOverride, { useInnerText: true });
   await personal.getByRole('button', { name: 'Set custom carry goal' }).click();
@@ -4193,6 +4195,14 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await personal.getByLabel(/Note/).fill('Fitting session');
   await personal.getByRole('button', { name: 'Save' }).click();
   await expect(personal).toContainText('Fitting session');
+  await personal.getByRole('button', { name: 'Edit' }).click();
+  await personal.getByLabel(/^Statistic/).selectOption('mean');
+  await personal.getByRole('button', { name: 'Save' }).click();
+  await expect(card.locator('.profile-benchmark-bars')).toContainText('Selected carry mean · n = 25');
+  await expect(card.locator('.profile-benchmark-bars .ds-benchmark')).toHaveCount(1);
+  const referenceBar = card.locator('.profile-benchmark-bars');
+  await referenceBar.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await referenceBar.screenshot({ path: testInfo.outputPath('reference.png'), animations: 'disabled' });
   await personal.getByRole('button', { name: 'Edit' }).click();
   await personal.getByLabel(/Value \(m\)/).fill('145');
   // Rating metadata is editable: type, statistic, recorded-on date and the
@@ -4775,8 +4785,8 @@ test('compares shared cohorts, flight and direction details with neutral deltas 
       })
       .getByRole('cell');
 
-  await expect(iron).toContainText('reviewed full swings with typical contact');
-  await expect(cells('Typical carry · reviewed typical')).toHaveText([
+  await expect(iron).toContainText('assessed full swings with typical contact');
+  await expect(cells('Typical carry · assessed typical')).toHaveText([
     '120 m',
     '132 m',
     '+12 m',
@@ -4817,7 +4827,7 @@ test('compares shared cohorts, flight and direction details with neutral deltas 
   await page.getByTitle('Change measurement basis').click();
   await expect(iron).toHaveAttribute('open', '');
   await expect(iron).toContainText('Range · flat');
-  await expect(cells('Typical carry · reviewed typical')).toHaveText([
+  await expect(cells('Typical carry · assessed typical')).toHaveText([
     '110 m',
     '121 m',
     '+11 m',

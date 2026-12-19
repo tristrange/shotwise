@@ -425,7 +425,7 @@ function ClubDetails({
                   <th scope="row">
                     Typical carry ·{' '}
                     {typical.kind === 'reviewed'
-                      ? 'reviewed typical'
+                      ? 'assessed typical'
                       : 'broader cohort'}
                   </th>
                   <td>{metres(typical.reference.median)}</td>
@@ -453,7 +453,7 @@ function ClubDetails({
         <p className="notice">{typical.reason}</p>
       ) : (
         <p className="muted">
-          Typical carry uses the {typical.label} on both sides; the reviewed
+          Typical carry uses the {typical.label} on both sides. The assessed
           cohort needs at least {MIN_TYPICAL_MEASURED} measured carries per
           side.
         </p>

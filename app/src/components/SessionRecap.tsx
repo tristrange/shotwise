@@ -51,11 +51,11 @@ function metricGroups({
 }: ClubRecap): { label: string; metrics: Metric[] }[] {
   return [
     {
-      label: 'Potential',
+      label: 'Typical carry',
       metrics: [
         {
           id: 'reviewed',
-          label: 'Median carry · reviewed full swings with typical contact',
+          label: 'Median carry · assessed full swings with typical contact',
           unit: 'm',
           comparison: potential.reviewed,
         },
@@ -335,7 +335,7 @@ function Findings({ recap }: { recap: Recap }) {
             </strong>
             <p>
               {carry
-                ? `Potential · ${cohort === 'reviewed' ? 'reviewed full swings' : 'broader estimate'}`
+                ? `Median carry · ${cohort === 'reviewed' ? 'assessed typical contact' : 'broader estimate'}`
                 : 'Reliability'}
               {' · '}
               {valueText(current.value, 'm')} from {current.measured} measured
@@ -546,7 +546,7 @@ export function SessionRecap({
             <MetricGrid>
               <Metric
                 small
-                label={`Carry vs baseline · ${club.potential.preferred}`}
+                label={`Carry vs baseline · ${club.potential.preferred === 'reviewed' ? 'assessed typical contact' : 'broader estimate'}`}
                 value={valueText(preferred.current.value, 'm')}
                 delta={
                   finding.kind === 'withheld'
@@ -591,10 +591,11 @@ export function SessionRecap({
             {metricGroups(club).map(({ label, metrics }) => (
               <section key={label}>
                 <h4>{label}</h4>
-                {label === 'Potential' && (
+                {label === 'Typical carry' && (
                   <p className="context">
-                    The broader estimate includes unreviewed non-wedge swings
-                    and leaves out reviewed mishits. Wedges require full intent.
+                    Assessments can be manual or automatic. The broader estimate
+                    excludes assessed mishits. Unknown intent can count for PW and
+                    non-wedges. Higher wedges require full intent.
                     {unknown !== null &&
                       ` Unknown intent accounts for ${percent.format(unknown)} of measured current carries in this estimate.`}
                   </p>

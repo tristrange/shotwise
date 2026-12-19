@@ -179,9 +179,9 @@ export type SessionComparison = {
 };
 
 const TYPICAL_LABELS = {
-  reviewed: 'reviewed full swings with typical contact',
+  reviewed: 'assessed full swings with typical contact',
   broader:
-    'broader recap cohort (full-swing candidates without reviewed mishits)',
+    'broader recap cohort (full-swing candidates without assessed mishits)',
 } as const;
 
 const byClub = (a: string, b: string) =>

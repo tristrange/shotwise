@@ -3,7 +3,7 @@ import { percent } from '../ds/rangeMath';
 /**
  * Benchmark comparison bar with a target marker (reference value). The fill
  * is the measured value on a scale shared with the reference; the marker is
- * the reference itself. Delta text colours by sign; basis-incompatible
+ * the reference itself. Basis-incompatible
  * references are never compared silently — the caller passes reference=null
  * and shows the reason instead.
  */
@@ -55,8 +55,8 @@ export function BenchmarkBar({
       <div className="ds-benchmark-sub">
         {reference !== null && delta !== null && (
           <>
-            target {reference.toFixed(0)} {unit} ·{' '}
-            <span className={delta >= 0 ? 'pos' : 'neg'}>
+            reference {reference.toFixed(0)} {unit} ·{' '}
+            <span>
               {fmtDelta} ({pct === null ? '—' : `${pct >= 0 ? '+' : ''}${(pct * 100).toFixed(0)}%`})
             </span>
           </>

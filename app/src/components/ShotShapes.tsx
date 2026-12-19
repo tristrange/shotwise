@@ -105,7 +105,7 @@ export function ShotShapes({
                   landing-position plot or a swing diagnosis.
                 </p>
                 <p>
-                  Launch direction and From Centre follow the recorded aim line.
+                  The reference line can change with the target. The export cannot confirm your physical aim.
                   Direction and curve stay as recorded; the selected measurement
                   basis applies to carry values below. Select a point or use its
                   shot table to inspect the measurements.
