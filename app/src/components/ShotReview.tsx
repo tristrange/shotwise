@@ -469,23 +469,24 @@ export function ShotReview({
                   className="ds-badge tone-warn provisional"
                   title={`Automatic assessment ${CLASSIFIER_VERSION} — informational only; saved reviews always win.`}
                 >
-                  auto: {autoMishits} likely mishits · {autoPartials} likely
-                  partials
+                  auto: {autoMishits} likely {autoMishits === 1 ? 'mishit' : 'mishits'} ·{' '}
+                  {autoPartials} likely {autoPartials === 1 ? 'partial' : 'partials'}
                 </span>
               )}
             </div>
           }
         />
         <p className="review-guidance">
-          Club-label flags and likely-mishit flags are separate suggestions.
-          Reviewing is optional maintenance, not a step required before
-          analytics. Saved shots and contact decisions stay unchanged; use “Hide
-          likely mishits” in stats to compare the effect. Leave contact
-          uncertain if you do not know. Automatic labels ({CLASSIFIER_VERSION})
-          are provisional and never override a saved review — solid badges are
-          saved manual decisions, dashed badges are automatic labels.
+          Review is optional. Club flags question the label. Unusual shots
+          have low carry and speed. Leave contact uncertain when unsure.
+          Solid badges show saved decisions. Dashed badges show provisional assessments.
         </p>
         <Disclosure summary="How unusual-shot flags work (experimental)">
+          <p>
+            Automatic assessments ({CLASSIFIER_VERSION}) never override your
+            saved reviews. Use “Hide likely mishits” in stats to check the effect
+            without editing shots.
+          </p>
           <p>
             Recognised drivers, woods, hybrids, irons and wedges, using
             range-flat carry and range ball speed. At least 20 earlier shots
@@ -509,7 +510,7 @@ export function ShotReview({
           </p>
         </Disclosure>
         <p className="muted">
-          All shots includes shots where the unusual-shot rule abstained.
+          Choose All shots to see rows with too little evidence to assess.
         </p>
         <SegmentedControl
           label="Review filter"
@@ -916,7 +917,7 @@ export function ShotReview({
                 )}
                 {assessment?.kind === 'assessed' && assessment.unusual && (
                   <div className="flag">
-                    <strong>Likely mishit · experimental</strong>
+                    <strong>Unusual shot · low carry and speed</strong>
                     <p>
                       Range-flat carry {assessment.carry.toFixed(1)} m and range
                       ball speed {assessment.speed.toFixed(1)} kph are both low
