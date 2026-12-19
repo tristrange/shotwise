@@ -40,7 +40,7 @@ export function AdjacentGaps({ rows }: { rows: readonly GappingRow[] }) {
     <Card className="adjacent-gaps">
       <SectionHeader
         title="Adjacent club gaps"
-        sub="Median carry difference to the next longer club"
+        sub="Selected median gap · longer club minus shorter"
         aside={
           <HelpPopover label="How gaps and flags are calculated">
             <p>
@@ -59,6 +59,12 @@ export function AdjacentGaps({ rows }: { rows: readonly GappingRow[] }) {
               comparable-visits-on-multiple-dates guarantee applies to the
               practice recommendations in Practice insights, not to these
               gap flags.
+            </p>
+            <p>
+              Matched gaps compare each club’s median and P80 on the same
+              eligible full swings, excluding assessed mishits. The two clubs
+              may come from different visits or equipment. These gaps do not
+              depend on contact filters or change the flags.
             </p>
             <p>
               Overlap is information, not a verdict: Shotwise never recommends
@@ -105,6 +111,12 @@ export function AdjacentGaps({ rows }: { rows: readonly GappingRow[] }) {
                   )}
                   {!pair.bothReliable && <span className="pill">Sample limited</span>}
                 </span>
+                {pair.matched && (
+                  <span className="gap-matched">
+                    Matched median {decimal.format(pair.matched.median)} m · P80 {decimal.format(pair.matched.p80)} m
+                    {' · '}n = {pair.matched.upperN} / {pair.matched.lowerN}
+                  </span>
+                )}
               </li>
             );
           })}

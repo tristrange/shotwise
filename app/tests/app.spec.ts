@@ -1720,6 +1720,8 @@ test('shows readable carry bands without recommending practice from overlap alon
     .getByRole('listitem');
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(1)).toContainText('123 m');
+  await page.locator('.adjacent-gaps').screenshot({ path: testInfo.outputPath('pairs.png'), animations: 'disabled' });
+  await expect(page.locator('.gap-matched')).toHaveText('Matched median 25 m · P80 25 m · n = 10 / 10');
   await expect(rows.nth(1)).not.toContainText('bands overlap');
   // The P10–P90 band needs 10 shots; the 1-shot 9i row says so explicitly.
   await expect(rows.nth(2)).toContainText('P10–P90 needs 10 shots');
@@ -1748,6 +1750,7 @@ test('shows readable carry bands without recommending practice from overlap alon
   ).toBe(true);
   await page.screenshot({
     path: testInfo.outputPath('gapping.png'),
+    animations: 'disabled',
     fullPage: true,
   });
   await page.getByTitle('Change measurement basis').click();
@@ -4019,7 +4022,7 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   await coverage.click();
   const coveragePopover = card.locator('.ds-help-popover');
   await expect(coveragePopover).toContainText(
-    'reviewed full swings with typical contact · 13 measured, 1 missing',
+    'assessed full swings with typical contact · 13 measured, 1 missing',
   );
   await expect(coveragePopover).toContainText(
     'distance potential when struck well',
@@ -4032,6 +4035,12 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
   // width on the shared scale and its label carries the P10–P90 range.
   await expect(card.locator('.ds-distribution svg')).toBeVisible();
   await expect(card).toContainText('P10–P90');
+  await expect(card).toContainText('Full swings including mishits · median 120 m · P80 122 m');
+  const distribution = card.locator('.profile-section').filter({ hasText: 'Full swings including mishits' });
+  await distribution.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await distribution.screenshot({
+    path: testInfo.outputPath('execution.png'), animations: 'disabled',
+  });
   await expect(card).toContainText('Carry spread (IQR) 10 m');
   await expect(card).toContainText('middle half of 25 measured carries');
   // The lower-tail sample detail moved into the contextual help popover.

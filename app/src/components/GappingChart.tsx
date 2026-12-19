@@ -35,7 +35,7 @@ const VIEWS: readonly SegmentedOption<ChartView>[] = [
   {
     value: 'potential',
     label: 'Potential',
-    title: 'Selected-cohort median carry vs strong-strike potential (P80) per club',
+    title: 'Same-cohort median carry vs strong-strike potential (P80) per club',
   },
   {
     value: 'simple',
@@ -123,6 +123,7 @@ function rowLabel(row: GappingRow): string {
     row.potential !== null
       ? `strong-strike potential ${fmt(row.potential)} m`
       : null,
+    `${row.bandN} for spread and P80`,
     `${row.n} ${row.n === 1 ? 'shot' : 'shots'}${row.reliable ? '' : ' · sample limited'}`,
   ].filter(Boolean);
   return `${row.club}: ${parts.join(' · ')}. Select for details`;
@@ -153,28 +154,30 @@ export function GappingChart({
     : (rows[0]?.club ?? null);
   const selected = rows.find((r) => r.club === effectiveClub) ?? null;
 
+  const matched = chartView === 'potential';
+  const barLabel = matched ? 'Median excluding assessed mishits' : medianLabel(settings.contact);
   const barData = useMemo(
     () =>
       rows.map((row) => ({
         club: row.club,
-        median: row.band.median,
+        median: matched ? row.bandMedian : row.band.median,
         potential: row.potential,
-        detail: `${row.n} measured ${row.n === 1 ? 'shot' : 'shots'}${row.reliable ? '' : ' · sample limited'}`,
+        detail: matched ? `${row.bandN} measured` : `${row.n} selected`,
       })),
-    [rows],
+    [rows, matched],
   );
   const barMax = useMemo(() => {
-    const values = rows.flatMap((r) => [r.band.median, r.potential]);
+    const values = barData.flatMap((r) => [r.median, r.potential]);
     const max = Math.max(...values.filter((v): v is number => v !== null), 0);
     return Math.max(10, Math.ceil(max / 10) * 10);
-  }, [rows]);
+  }, [barData]);
 
   const summary = useMemo(
     () =>
       rows
         .map(
           (row) =>
-            `${row.club}: median ${fmt(row.band.median)} m` +
+            `${row.club}: median ${fmt(matched ? row.bandMedian : row.band.median)} m` +
             (row.band.p10 !== null && row.band.p90 !== null
               ? `, middle 80% ${fmt(row.band.p10)}–${fmt(row.band.p90)} m`
               : ', P10–P90 needs 10 shots') +
@@ -184,10 +187,10 @@ export function GappingChart({
             (row.potential !== null
               ? `, strong-strike potential ${fmt(row.potential)} m`
               : '') +
-            `, ${row.n} shots`,
+            `, ${row.n} selected shots, ${row.bandN} for spread and P80`,
         )
         .join('. '),
-    [rows],
+    [rows, matched],
   );
 
   const chartLabel =
@@ -222,14 +225,14 @@ export function GappingChart({
               <p>
                 Every club shares one distance axis in each view. The band is
                 the middle 80% (P10–P90) of measured carries from the broader
-                all-shots cohort — it does not change with the performance
+                full-swing cohort excluding assessed mishits — it does not change with the performance
                 mode — with the inner band as the middle half (IQR) and the
                 solid line as the median of the selected cohort (
                 {medianLabel(settings.contact).toLowerCase()}).
               </p>
               <p>
                 The dashed marker is the strong-strike potential (P80 carry)
-                from all full swings; it needs{' '}
+                from that same group. Potential bars use its median too. P80 needs{' '}
                 {GAP_THRESHOLDS.minSamples}+ measured carries and stays a gap
                 below that. Fewer than {GAP_THRESHOLDS.minSamples} shots is
                 sample-limited: the P10–P90 band then reads “P10–P90 needs 10
@@ -317,8 +320,8 @@ export function GappingChart({
           </div>
           <p className="chart-legend muted" aria-hidden="true">
             <span className="legend-dot primary" /> band: P10–P90 + IQR,
-            line: median
-            <span className="legend-dot compare" /> dashed: P80 potential
+            line: selected median
+            <span className="legend-dot compare" /> dashed: P80 · band and P80 exclude assessed mishits
           </p>
         </>
       )}
@@ -363,7 +366,7 @@ export function GappingChart({
               />
               <Bar
                 dataKey="median"
-                name={medianLabel(settings.contact)}
+                name={barLabel}
                 fill="var(--data)"
                 radius={[0, 6, 6, 0]}
                 isAnimationActive={!reduced}
@@ -382,10 +385,10 @@ export function GappingChart({
             </BarChart>
           </ChartContainer>
           <p className="chart-legend muted" aria-hidden="true">
-            <span className="legend-dot primary" /> {medianLabel(settings.contact)}
+            <span className="legend-dot primary" /> {barLabel}
             {chartView === 'potential' && (
               <>
-                <span className="legend-dot compare" /> Strong-strike potential (P80)
+                <span className="legend-dot compare" /> P80 · same swings, independent of contact filters
               </>
             )}
           </p>
@@ -409,10 +412,10 @@ export function GappingChart({
           </div>
           <MetricGrid>
             <Metric
-              label={medianLabel(settings.contact)}
-              value={fmt(selected.band.median)}
+              label={barLabel}
+              value={fmt(matched ? selected.bandMedian : selected.band.median)}
               unit="m"
-              delta={`${selected.n} ${selected.n === 1 ? 'shot' : 'shots'}${selected.reliable ? '' : ' · sample limited'}`}
+              delta={matched ? `${selected.bandN} shots` : `${selected.n} ${selected.n === 1 ? 'shot' : 'shots'}${selected.reliable ? '' : ' · sample limited'}`}
             />
             <Metric
               label="Strong-strike potential (P80)"
@@ -421,7 +424,7 @@ export function GappingChart({
               delta={
                 selected.potential === null
                   ? `needs ${GAP_THRESHOLDS.minSamples}+ measured`
-                  : 'from all full swings'
+                  : `${selected.bandN} full swings · assessed mishits excluded`
               }
             />
             <Metric
@@ -452,7 +455,7 @@ export function GappingChart({
               label={
                 selected.gap === null
                   ? 'Gap to next longer club'
-                  : `Gap vs ${rows[rows.indexOf(selected) - 1]?.club ?? ''}`
+                  : `Selected gap vs ${rows[rows.indexOf(selected) - 1]?.club ?? ''}`
               }
               value={
                 selected.gap === null

@@ -10,7 +10,9 @@ import { sharedBandScale, type DistributionBand } from './charts';
 /** One club's gapping row, ready for the shared-scale chart and the gap list. */
 export type GappingRow = {
   club: string;
-  /** Carry distribution of the mode-invariant band cohort: P10–P90 + IQR + median. */
+  bandN: number;
+  bandMedian: number;
+  /** Mode-invariant P10–P90 and IQR with the selected mode's median marker. */
   band: DistributionBand;
   /** Strong-strike potential (P80 carry, ADR-0002); null below 10 measured. */
   potential: number | null;
@@ -52,6 +54,8 @@ export function gappingView(
 ): GappingView {
   const rows: GappingRow[] = clubGaps(data, basis, query).map((row) => ({
     club: row.club,
+    bandN: row.bandN,
+    bandMedian: row.bandMedian,
     band: {
       p10: row.low,
       q1: row.q1,
@@ -88,6 +92,7 @@ export function gappingView(
 /** One adjacent pair: the longer club above versus the club below it. */
 export type GapPair = {
   upper: string;
+  matched: { median: number; p80: number; upperN: number; lowerN: number } | null;
   lower: string;
   /**
    * Signed median-carry gap (upper minus lower). Preserved as null when the
@@ -106,6 +111,12 @@ export function gapPairs(rows: readonly GappingRow[]): GapPair[] {
     const upper = rows[i]!;
     return {
       upper: upper.club,
+      matched: upper.potential === null || lower.potential === null ? null : {
+        median: upper.bandMedian - lower.bandMedian,
+        p80: upper.potential - lower.potential,
+        upperN: upper.bandN,
+        lowerN: lower.bandN,
+      },
       lower: lower.club,
       gap: lower.gap,
       flag: lower.flag,
