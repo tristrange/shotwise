@@ -332,6 +332,8 @@ export default function App() {
         identity.current = user;
         generation.current++;
         setData(emptyDataset);
+        setError('');
+        setLoading(user !== null);
         setGoalsPending(false);
         setAnalysisSettings(initialAnalysisSettings);
         setSession(next);
@@ -436,7 +438,7 @@ export default function App() {
         <p role="status">Loading Shotwise…</p>
       </div>
     );
-  if (!session) return <Login client={backend.client} error={error} />;
+  if (!session) return <Login client={backend.client} />;
   const repository = backend.repository;
   const client = backend.client;
   return (
@@ -539,7 +541,7 @@ export default function App() {
         <div className="main-content">
           {loading && (
             <div className="loading" role="status">
-              Refreshing your data…
+              Loading your sessions…
             </div>
           )}
           {error && (
@@ -554,9 +556,6 @@ export default function App() {
               Your sessions are available. Automatic carry goals are waiting to sync.{' '}
               <button onClick={() => void refresh()}>Retry goal sync</button>
             </p>
-          )}
-          {loading && !error && (
-            <div className="panel">Loading your sessions…</div>
           )}
           <div key={session.user.id} hidden={!!error || loading}>
             {page === 'overview' && (
@@ -680,14 +679,12 @@ function Brand() {
 }
 function Login({
   client,
-  error: initialError,
 }: {
   client: Extract<typeof backend, { kind: 'configured' }>['client'];
-  error: string;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState(initialError);
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
     <div className="auth-shell">
@@ -705,8 +702,9 @@ function Login({
               .signInWithPassword({ email, password })
               .then(({ error }) => {
                 if (error) setError(error.message);
-                setBusy(false);
-              });
+              })
+              .catch(() => setError('Could not sign in. Check your connection and try again.'))
+              .finally(() => setBusy(false));
           }}
         >
           <label>
@@ -792,7 +790,9 @@ function Backup({
     data.events.length === 0 &&
     data.equipment.length === 0 &&
     data.equipmentAssignments.length === 0 &&
-    data.userReferenceValues.length === 0;
+    data.userReferenceValues.length === 0 &&
+    data.automaticGoalHistory.length === 0 &&
+    data.sessionWeather.length === 0;
   return (
     <Card className="backup-card">
       <SectionHeader
@@ -800,11 +800,12 @@ function Backup({
         sub="Download a private JSON backup containing your original imports, sessions, reviews, and equipment. Keep this file somewhere safe; it contains your personal data."
       />
       <div className="actions">
-        <Button onClick={download}>Download backup</Button>
+        <Button disabled={busy} onClick={download}>Download backup</Button>
       </div>
       <p className="muted">
-        Refresh any other open Shotwise tabs before downloading so the backup
-        includes the latest equipment and assignments.
+        The backup uses the data in this tab. If you made changes elsewhere,
+        refresh this tab before downloading. Export the private reference
+        library separately from this browser.
       </p>
       <Divider />
       <h3>Restore a backup</h3>
