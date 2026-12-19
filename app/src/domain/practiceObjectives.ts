@@ -15,6 +15,7 @@ import {
 import { clubShotGroups, recapCohorts, HIGHLIGHT_RULES } from './recap';
 import { quantile } from './statistics';
 
+export const minimumPracticeCarries = 10;
 export const spreadTarget = 0.25;
 // Only absorb arithmetic noise at inclusive decimal thresholds.
 const tolerance = 1e-10;
@@ -54,7 +55,9 @@ function comparableDays(series: Series) {
   for (const [date, visits] of [...series.dates].sort(([a], [b]) =>
     a.localeCompare(b),
   )) {
-    const eligible = visits.filter((v) => v.shotIds.length >= 10);
+    const eligible = visits.filter(
+      (v) => v.shotIds.length >= minimumPracticeCarries,
+    );
     const wide = eligible.filter((v) => v.ratio > spreadTarget);
     if (!eligible.length || (wide.length && wide.length !== eligible.length)) {
       unassessed = date;
@@ -150,7 +153,29 @@ function assess(series: Series, today: string) {
   };
 }
 
-export function practiceSeries(data: Dataset, basis: Basis, today: string) {
+type SetEvidence =
+  | { kind: 'equipment' | 'mixed-targets' }
+  | {
+      kind: 'set';
+      key: string;
+      target: number | null;
+      measured: number;
+      missing: number;
+    };
+
+function practiceVenue(session: Session) {
+  return session.venueId
+    ? 'id:' + session.venueId
+    : 'text:' + venueKey(session);
+}
+
+function collectSeries(
+  data: Dataset,
+  basis: Basis,
+  today: string,
+  selectedId?: string,
+) {
+  const selected = new Map<string, SetEvidence>();
   const start = shiftDate(today, -59);
   const resolved = resolveShots(data.shots, data.sessions, basis);
   const groups = clubShotGroups(data);
@@ -180,14 +205,21 @@ export function practiceSeries(data: Dataset, basis: Basis, today: string) {
         bag.needsReview ||
         bag.equipment.length > 1 ||
         (physical && (bag.unassigned || physical.status === 'retired'))
-      )
+      ) {
+        if (session.id === selectedId)
+          selected.set(club, { kind: 'equipment' });
         continue;
+      }
       const targets = new Set(cohort.map((s) => s.measurements.target));
-      if (targets.size !== 1) continue;
+      if (targets.size !== 1) {
+        if (session.id === selectedId)
+          selected.set(club, { kind: 'mixed-targets' });
+        continue;
+      }
       const id = JSON.stringify([
         club,
         physical?.id ?? null,
-        session.venueId ? 'id:' + session.venueId : 'text:' + venueKey(session),
+        practiceVenue(session),
         ...targets,
       ]);
       const group: Series = series.get(id) ?? {
@@ -199,6 +231,14 @@ export function practiceSeries(data: Dataset, basis: Basis, today: string) {
       };
       const visits = group.dates.get(session.date) ?? [];
       const measured = cohort.filter((s) => (s.measurements[key] ?? 0) > 0);
+      if (session.id === selectedId)
+        selected.set(club, {
+          kind: 'set',
+          key: id,
+          target: group.target,
+          measured: measured.length,
+          missing: cohort.length - measured.length,
+        });
       const stats = metricStats(measured, key);
       if (stats.iqr !== null && stats.median !== null)
         visits.push({
@@ -216,7 +256,11 @@ export function practiceSeries(data: Dataset, basis: Basis, today: string) {
       series.set(id, group);
     }
   }
-  return [...series.values()];
+  return { series: [...series.values()], selected };
+}
+
+export function practiceSeries(data: Dataset, basis: Basis, today: string) {
+  return collectSeries(data, basis, today).series;
 }
 
 export function practiceObjectives(data: Dataset, basis: Basis, today: string) {
@@ -241,6 +285,28 @@ function rank(series: Series[], today: string) {
     .slice(0, 2);
 }
 
+function withheldReason(
+  set: SetEvidence | undefined,
+  objective: ReturnType<typeof rank>[number],
+  session: Session,
+) {
+  if (!set) return { kind: 'no-set' } as const;
+  if (set.kind !== 'set') return set;
+  if (practiceVenue(session) !== practiceVenue(objective.baseline[0]!.session))
+    return { kind: 'venue' } as const;
+  if (set.target !== objective.target)
+    return { kind: 'target', actual: set.target } as const;
+  if (set.key !== objective.key) return { kind: 'equipment' } as const;
+  if (set.measured < minimumPracticeCarries)
+    return {
+      kind: 'sparse',
+      measured: set.measured,
+      missing: set.missing,
+    } as const;
+  // A matching, sufficiently large set can only be withheld on a split date.
+  return { kind: 'conflict' } as const;
+}
+
 // Replay at the start of this date using the same rolling window as Home.
 // Later dates cannot affect classification. Keep the prior selection fixed even
 // when a new pattern would displace a completed objective from the top two.
@@ -250,7 +316,7 @@ export function practiceFollowUps(
   session: Session,
 ) {
   const date = session.date;
-  const series = practiceSeries(data, basis, date);
+  const { series, selected } = collectSeries(data, basis, date, session.id);
   const prior = series.map((group) => {
     const dates = new Map(group.dates);
     dates.delete(date);
@@ -262,20 +328,28 @@ export function practiceFollowUps(
       const group = series.find((s) => s.key === o.key)!;
       const updated = assess(group, date);
       const visit = updated?.followup.find((v) => v.session.id === session.id);
-      return {
+      const context = {
         club: o.club,
         equipment: o.equipment,
+        venue: o.baseline[0]!.session.venue,
         target: o.target,
-        result:
-          visit && updated
-            ? {
-                visit,
-                status: updated.status,
-                narrower: updated.narrower,
-                checkpoint: updated.checkpoint,
-                count: updated.count,
-              }
-            : null,
+      };
+      if (!updated || !visit)
+        return {
+          ...context,
+          withheld: withheldReason(selected.get(o.club), o, session),
+          result: null,
+        };
+      return {
+        ...context,
+        withheld: null,
+        result: {
+          visit,
+          status: updated.status,
+          narrower: updated.narrower,
+          checkpoint: updated.checkpoint,
+          count: updated.count,
+        },
       };
     });
 }
