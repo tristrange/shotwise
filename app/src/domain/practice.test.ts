@@ -254,3 +254,17 @@ it('treats unreviewed pitching-wedge shots as iron-style full swings, but not pa
   }));
   expect(insights(sessions, partials)).toEqual([]);
 });
+
+it('requires ten positive linked carries per club and preserves independent curves', () => {
+  const sessions = [first, second];
+  const sample = (n: number) => sessions.flatMap((session) => [
+    ...group(session, '5i', [...repeated(140).slice(0, n), 0, -1], repeated(2)),
+    ...group(session, '6i', repeated(135)),
+  ]);
+  const sparse = insights(sessions, sample(9));
+  expect(sparse).toHaveLength(1);
+  expect(sparse[0]?.evidence[0]).toMatchObject({ kind: 'direction', count: 10 });
+  const gap = insights(sessions, sample(10)).find((i) => i.evidence[0].kind === 'gapping');
+  expect(gap?.evidence[0]).toMatchObject({ longer: { median: 140, missing: 2 } });
+  expect(gap?.evidence[0].shotIds).toHaveLength(20);
+});

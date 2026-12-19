@@ -506,6 +506,12 @@ export function WedgePractice({
             are grouped by shot intent.
           </p>
           <h3>Recorded targets</h3>
+          {targetGroups.length > 0 && (
+            <p className="context">
+              To check repeatability, use the same wedge, recorded target and
+              intended effort on another date. Check the effort mix before comparing spread.
+            </p>
+          )}
           {targetGroups.length > 0 ? (
             <TargetComparison groups={targetGroups} />
           ) : (
