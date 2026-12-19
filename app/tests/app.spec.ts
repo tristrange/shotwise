@@ -2333,7 +2333,9 @@ test('imports, reviews, corrects, undoes and syncs without losing originals', as
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/^shotwise-backup-/);
   const dataset = await account.repository.load();
-  const roundTrip = await parseBackup(serializeBackup(dataset));
+  const roundTrip = await parseBackup(await readFile(await file.path(), 'utf8'));
+  await expect(page.locator('.backup-card')).toContainText('refresh this tab');
+  await expect(page.locator('.backup-card')).toContainText('library separately');
   expect(roundTrip.shots.map((s) => s.id).sort()).toEqual(
     dataset.shots.map((s) => s.id).sort(),
   );
@@ -5741,4 +5743,35 @@ test('recap practice follow-up uses this visit and links to the measured set', a
   await expect(
     page.getByRole('region', { name: 'Next practice' }),
   ).toContainText('Met on two visits');
+});
+
+test('clears a failed account load at sign-out and shows one loading state on return', async ({ page, account }) => {
+  await login(page, account);
+  const endpoint = '**/rest/v1/rpc/dataset_version';
+  await page.route(endpoint, (route) => route.fulfill({
+    status: 400,
+    json: { message: 'Previous account error' },
+  }));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: 'Couldn’t load your data' })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await expect(page.getByLabel('Email', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.unroute(endpoint);
+  let resume!: () => void;
+  const gate = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route(endpoint, async (route) => {
+    await gate;
+    await route.continue();
+  });
+  await page.getByLabel('Email', { exact: true }).fill(account.email);
+  await page.getByLabel('Password', { exact: true }).fill(account.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  try {
+    await expect(page.getByRole('status')).toHaveText('Loading your sessions…');
+    await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeHidden();
+  } finally {
+    resume();
+  }
+  await expect(page.getByRole('heading', { name: 'Overview', exact: true })).toBeVisible();
 });
