@@ -1212,7 +1212,7 @@ test('shows non-authoritative automatic assessment badges in review', async ({
   // Summary pill: the short+slow 7i is a likely mishit, and the short+slow SW is
   // both a likely partial and a likely mishit (intent and contact are independent).
   await expect(
-    page.getByText(/auto: 2 likely mishits · 1 likely partials/),
+    page.getByText(/auto: 2 likely mishits · 1 likely partial/),
   ).toBeVisible();
   await page.getByRole('button', { name: 'All shots', exact: true }).click();
   await expect(page.getByText('auto: likely mishit').first()).toBeVisible();
@@ -1226,7 +1226,7 @@ test('shows non-authoritative automatic assessment badges in review', async ({
     .selectOption('typical');
   await page.getByRole('button', { name: 'Save review', exact: true }).click();
   await expect(
-    page.getByText(/auto: 1 likely mishits · 1 likely partials/),
+    page.getByText(/auto: 1 likely mishit · 1 likely partial/),
   ).toBeVisible();
   await expect(mishitShot.getByText('auto: likely mishit')).toHaveCount(0);
 });
@@ -1536,9 +1536,22 @@ test('explores progress through one interactive chart with sparse and missing da
   await potentialToggle.click();
   await expect(potentialToggle).toHaveAttribute('aria-pressed', 'true');
   await expect(trend.locator('.chart-legend')).toContainText(
-    'Strong-strike potential (P80)',
+    'Strong-strike potential (P80) unavailable for these visits',
   );
+  await expect(trend).toContainText('P80 uses full swings excluding assessed mishits');
+  await page.getByLabel('Inspect session', { exact: true }).selectOption({ index: 1 });
+  await expect(trend).toContainText('P80 unavailable · 4 measured · 0 missing');
+  await trend.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await expect(chart.locator('circle.trend-dot')).toHaveCount(2);
+  await trend.screenshot({
+    path: testInfo.outputPath('progress-overlay.png'),
+    style: '.bottom-nav { visibility: hidden !important; }',
+    animations: 'disabled',
+  });
+  await page.getByLabel('Inspect session', { exact: true }).selectOption({ index: 3 });
+  await expect(trend).toContainText('P80 unavailable · 0 measured · 1 missing');
   await potentialToggle.click();
+  await expect(trend).not.toContainText('P80 unavailable');
   // Concise cross-club comparison on compatible session measurements (median
   // carry, first vs latest measured session), with the no-proof caveat.
   const crossClub = page.getByRole('list', { name: 'Carry trend by club' });
@@ -1843,9 +1856,10 @@ test('explains unusual iron shots and keeps review decisions explicit and revers
     exact: true,
   });
   await expect(
-    page.getByText('Likely mishit · experimental', { exact: false }),
+    page.getByText('Unusual shot · low carry and speed', { exact: false }),
   ).toBeVisible();
   const target = page.locator('.shot').filter({ hasText: 'Row 21 · Shot #21' });
+  await expect(target).toContainText('This does not confirm a mishit');
   await expect(target).toContainText('40.0 m');
   await expect(target).toContainText('90.0 kph');
   await expect(target).toContainText('20 earlier paired shots');
@@ -1869,7 +1883,7 @@ test('explains unusual iron shots and keeps review decisions explicit and revers
     'Row 21 · Shot #21',
   );
   await expect(target).toContainText('unknown · typical · included');
-  await expect(target).not.toContainText('Likely mishit · experimental');
+  await expect(target).not.toContainText('Unusual shot · low carry and speed');
   await page.getByRole('button', { name: 'All shots', exact: true }).click();
   await expect(target).toBeVisible();
   await expect(target).toContainText('unknown · typical · included');
@@ -1887,7 +1901,7 @@ test('explains unusual iron shots and keeps review decisions explicit and revers
     .click();
   await expect(target).toContainText('unknown · uncertain · included');
   await page.getByRole('button', { name: 'Open flags', exact: true }).click();
-  await expect(target).toContainText('Likely mishit · experimental');
+  await expect(target).toContainText('Unusual shot · low carry and speed');
   const restored = await account.repository.load();
   expect(restored.shots.map((shot) => ({ ...shot, revision: 0 }))).toEqual(
     before.shots.map((shot) => ({ ...shot, revision: 0 })),

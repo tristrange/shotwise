@@ -31,7 +31,7 @@ const METRICS: readonly SegmentedOption<TrendMetric>[] = [
   {
     value: 'p80',
     label: 'Potential',
-    title: 'Strong-strike potential (P80 carry) per session — from all full swings, needs 10+ measured in a session',
+    title: 'Strong-strike potential (P80 carry) per session — needs 10+ measured full swings excluding assessed mishits',
   },
   {
     value: 'iqr',
@@ -164,7 +164,7 @@ export function PerformanceTrendCard({
           detail: `${visitLabel(point.session)} · ${reading.n} measured · ${reading.missing} missing`,
           compareDetail:
             metric === 'median' && showPotential
-              ? `${potential.n} measured full swings`
+              ? `${potential.n} measured full swings · ${potential.missing} missing`
               : undefined,
           // Same-day visits whose order is not chronologically known get no
           // connecting segment: the chart must not imply a within-day
@@ -230,6 +230,7 @@ export function PerformanceTrendCard({
       : seriesName;
   const chartLabel = `${effectiveClub} ${seriesName.toLowerCase()} per session`;
   const compareActive = metric === 'median' && showPotential;
+  const hasPotential = points.some((point) => point.compare != null);
   // The inspected point is looked up by session id; when the selected session
   // leaves the series (club/window change) the selection simply clears.
   const inspectedPoint =
@@ -267,11 +268,12 @@ export function PerformanceTrendCard({
                 shown when the first or latest day has unordered visits. Tap a point
                 (or use the Inspect session picker) to select that exact visit.
               </p>
-              {metric === 'median' && (
+              {(metric === 'median' || metric === 'p80') && (
                 <p>
-                  The optional potential line is the strong-strike potential (P80 carry)
-                  of each session's full swings — it needs 10+ measured carries in a
-                  session and stays a gap below that.
+                  P80 needs ten positive carries in that session. It keeps the
+                  window, intent and basis, and ignores contact and unusual-shot
+                  filters. A Strong-strike median can exceed this P80 because
+                  it describes only the selected upper tail.
                 </p>
               )}
               {metric === 'iqr' && (
@@ -308,7 +310,7 @@ export function PerformanceTrendCard({
             title="Overlay each session's strong-strike potential (P80 carry) on the median carry line"
             onClick={() => setShowPotential((current) => !current)}
           >
-            Potential (P80) series: {showPotential ? 'shown' : 'hidden'}
+            Potential (P80) series · {showPotential ? 'on' : 'off'}
           </button>
         )}
       </div>
@@ -330,11 +332,18 @@ export function PerformanceTrendCard({
       <p className="muted" style={{ margin: '4px 0 12px' }}>
         Over {measured.length} of {points.length} sessions · {BASES[basis].label}
       </p>
+      {(compareActive || metric === 'p80') && (
+        <p className="context">
+          {compareActive && 'Median follows your filters. '}
+          P80 uses full swings excluding assessed mishits, regardless of contact filters.
+          Each visit needs 10 measured carries for P80.
+        </p>
+      )}
       <ChartSummary label={`${chartLabel} summary`}>
         {measured.length
           ? summary?.deltaReason === 'ambiguous'
-            ? `${seriesName} across ${measured.length} of ${points.length} sessions. Same-day visits at one end of this window have no recorded order.${compareActive ? ' Dashed line: strong-strike potential (P80) per session.' : ''}`
-            : `${seriesName} from ${first ? fmt(first.value, metric) : '—'} to ${fmt(headline?.value ?? null, metric)} ${unit} across ${measured.length} of ${points.length} sessions.${compareActive ? ' Dashed line: strong-strike potential (P80) per session.' : ''}`
+            ? `${seriesName} across ${measured.length} of ${points.length} sessions. Same-day visits at one end of this window have no recorded order.${hasPotential ? ' Dashed line: strong-strike potential (P80) per session.' : ''}`
+            : `${seriesName} from ${first ? fmt(first.value, metric) : '—'} to ${fmt(headline?.value ?? null, metric)} ${unit} across ${measured.length} of ${points.length} sessions.${hasPotential ? ' Dashed line: strong-strike potential (P80) per session.' : ''}`
           : 'No measured values in this window.'}
       </ChartSummary>
       <TrendChart
@@ -347,9 +356,13 @@ export function PerformanceTrendCard({
         onSelect={(point) => setInspectedId(point.id ?? null)}
       />
       {compareActive && (
-        <p className="chart-legend muted" aria-hidden="true">
-          <span className="legend-dot primary" /> {seriesName}
-          <span className="legend-dot compare" /> Strong-strike potential (P80)
+        <p className="chart-legend muted">
+          {hasPotential ? (
+            <>
+              <span><span className="legend-dot primary" /> {headlineLabel}</span>
+              <span><span className="legend-dot compare" /> Strong-strike potential (P80)</span>
+            </>
+          ) : 'Strong-strike potential (P80) unavailable for these visits'}
         </p>
       )}
       <div className="trend-inspect">
@@ -372,6 +385,14 @@ export function PerformanceTrendCard({
             Selected S{inspectedIndex + 1} · {visitLabel(inspectedSession.session)} —{' '}
             {fmt(inspectedReading.value, metric)} {unit} · {inspectedReading.n} measured ·{' '}
             {inspectedReading.missing} missing ·{' '}
+            {compareActive && (
+              <>
+                P80 {inspectedSession.p80.value === null
+                  ? 'unavailable'
+                  : `${fmt(inspectedSession.p80.value, 'p80')} m`}
+                {' · '}{inspectedSession.p80.n} measured · {inspectedSession.p80.missing} missing ·{' '}
+              </>
+            )}
             <a href={sessionHref(inspectedSession.session.id)}>open session recap</a>
           </>
         ) : (

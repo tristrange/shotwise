@@ -36,7 +36,6 @@ function lineWithGaps(props: LineDrawShapeProps, data: readonly ChartPoint[]) {
 type TrendDotProps = {
   cx?: number;
   cy?: number;
-  value?: number | null;
   payload?: ChartPoint;
 };
 
@@ -45,7 +44,6 @@ type Series = 'value' | 'compare';
 function TrendPoint({
   cx,
   cy,
-  value,
   payload,
   series,
   tabLabel,
@@ -55,7 +53,10 @@ function TrendPoint({
   tabLabel?: string;
   onSelect?: (point: ChartPoint) => void;
 }) {
-  if (!payload || value == null) return null;
+  // Recharts can supply an area value tuple for a missing reading.
+  // An absent SVG coordinate otherwise draws a selectable dot at the edge.
+  if (!payload || payload[series] == null || !Number.isFinite(cx) || !Number.isFinite(cy))
+    return null;
   return (
     <circle
       cx={cx}
@@ -108,7 +109,7 @@ export function TrendChart({
 }) {
   const reduced = usePrefersReducedMotion();
   const hasCompare =
-    compare !== undefined && data.some((point) => point.compare !== undefined);
+    compare !== undefined && data.some((point) => point.compare != null);
   const values = data
     .flatMap((point) => [point.value, hasCompare ? point.compare : null])
     .filter((v): v is number => v !== null && v !== undefined);
