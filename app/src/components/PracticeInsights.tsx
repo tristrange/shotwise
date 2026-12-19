@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { currentSnapshotForSession } from '../data/weatherService';
 import {
+  minimumPracticeCarries,
   practiceInstruction,
   practiceObjectives,
 } from '../domain/practiceObjectives';
@@ -104,11 +105,11 @@ function title(sample: PracticeEvidence) {
 function task(sample: PracticeEvidence) {
   switch (sample.kind) {
     case 'gapping':
-      return `Alternate ${sample.longer.club} and ${sample.shorter.club} at the same aim line and compare their median carries.`;
+      return `Check the gap. Alternate short blocks of ${sample.longer.club} and ${sample.shorter.club} for 12 full swings each. Keep the same aim and target setting. Repeat on another date.`;
     case 'inconsistency':
-      return `Hit a set of ${sample.carry.club} shots to one target with the same setup and record the carry spread.`;
+      return `Check the spread. Repeat 12 full swings with ${sample.carry.club} at the same aim point and target setting. Compare the middle half of carries.`;
     case 'direction':
-      return `Hit a set of ${sample.club} shots along one aim line and tally how many bend ${sample.side}.`;
+      return `Check the shape. Repeat 12 full swings with ${sample.club} along one aim line. A ${sample.side} curve alone cannot tell you where the ball finished.`;
   }
 }
 
@@ -154,7 +155,7 @@ function PracticeAction({
   return (
     <li className="insight">
       <h3>{title(latest)}</h3>
-      <p>{task(latest)}</p>
+      <p>{insight.improving ? 'Two newer dates cleared this threshold.' : task(latest)}</p>
       <p className="insight-context">
         {insight.dates} dates · {insight.shots} measured shots
         {latest.session.venue && ` · ${latest.session.venue}`}
@@ -162,9 +163,6 @@ function PracticeAction({
       <p>
         {visitLabel(latest)} · {measurements(latest)}.
       </p>
-      {insight.improving && (
-        <p>Two newer comparable dates cleared this threshold.</p>
-      )}
       <a href={practiceHref(insight.id, latest.session.id, settings)}>
         View latest supporting shots
       </a>
@@ -227,6 +225,14 @@ function CarryObjective({
         <strong>{o.status}</strong>
         {o.narrower ? ' · Narrower spread' : ''}
       </p>
+      {!o.met && (
+        <p className="context">
+          {o.status === 'One visit met the objective'
+            ? 'Repeat on one more date to confirm.'
+            : 'Meet the target on two qualifying dates in a row.'}
+          {' '}Same club and venue · {minimumPracticeCarries}+ measured carries per visit.
+        </p>
+      )}
       {differs && (
         <p className="insight-context">
           Conditions differed · context only
@@ -244,7 +250,7 @@ function CarryObjective({
           Changing venue, equipment or recorded target starts a separate series.
         </p>
         <p className="insight-context">
-          Derived checkpoint {o.checkpoint} ·{' '}
+          Baseline through {o.checkpoint} ·{' '}
           {o.equipment ?? 'Equipment unverified'} ·{' '}
           {latest.session.venue || 'Venue unverified'} ·{' '}
           {o.target === null
@@ -264,7 +270,7 @@ function CarryObjective({
             return (
               <li key={v.session.id}>
                 <a href={link}>
-                  {v.session.date}
+                  {i < o.baseline.length ? 'Baseline' : 'Follow-up'} · {v.session.date}
                   {v.session.time
                     ? ' · ' + v.session.time.slice(0, 5)
                     : ''} · {v.shotIds.length} shots
@@ -325,8 +331,9 @@ function NextPractice({ data, settings }: Props) {
         </ol>
       ) : (
         <p>
-          No recurring practice patterns yet. Carry spread needs 10 full swings
-          on each of two comparable dates in 60 days.
+          No recurring practice patterns yet. To check carry spread, repeat the
+          same club, venue, aim and target setting on two dates within 60 days.
+          Import at least {minimumPracticeCarries} measured full swings each time.
         </p>
       )}
     </section>
@@ -357,8 +364,12 @@ export function PracticeInsights({
       <div className="panel-heading">
         <div>
           <h2 id="practice-insights">Practice insights</h2>
-          {/* Window, basis and filters are already shown by the controls above
-              this panel — the active population is not restated here. */}
+          {shown.length > 0 && (
+            <p className="insight-context">
+              These checks exclude assessed mishits. Home tracks
+              carry spread separately with full-swing mishits included.
+            </p>
+          )}
         </div>
       </div>
       {shown.length ? (

@@ -3121,7 +3121,7 @@ test('shows a carry objective and opens measured shots from Home and Gapping', a
   if (testInfo.project.name === 'phone-webkit') {
     for (const width of [320, 375, 390]) {
       await page.setViewportSize({ width, height: 844 });
-      await practice.scrollIntoViewIfNeeded();
+      await practice.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await expect
         .poll(() =>
           page.evaluate(

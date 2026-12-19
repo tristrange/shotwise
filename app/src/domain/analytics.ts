@@ -854,20 +854,20 @@ export function practiceInsights(
     const carries = new Map<string, PracticeCarry>();
     for (const [club, shots] of groups) {
       shots.sort((a, b) => a.rowIndex - b.rowIndex || a.id.localeCompare(b.id));
-      const carry = metricStats(shots, key);
+      // Use exactly the carries linked as evidence. Curve coverage is independent.
+      const positive = shots.filter((shot) => (shot.measurements[key] ?? 0) > 0);
+      const carry = metricStats(positive, key);
       if (
         carry.n >= MIN_INSIGHT_SHOTS &&
         carry.median !== null &&
         carry.iqr !== null
       ) {
-        const shotIds = shots
-          .filter((shot) => (shot.measurements[key] ?? 0) > 0)
-          .map(({ id }) => id);
+        const shotIds = positive.map(({ id }) => id);
         const measured = {
           club,
           median: carry.median,
           iqr: carry.iqr,
-          missing: carry.missing,
+          missing: shots.length - positive.length,
           shotIds,
         };
         carries.set(club, measured);

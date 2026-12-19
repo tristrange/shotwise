@@ -191,6 +191,20 @@ describe('Next practice carry objective card', () => {
     expect(filtered).toBe(unfiltered);
   });
 
+  it('distinguishes collecting evidence, confirming and completing a set', () => {
+    expect(renderOverview(emptyDataset)).toContain('two dates within 60 days');
+    const active = renderOverview(datasetWithVisits(40, 40));
+    expect(active).toContain('two qualifying dates in a row');
+    expect(active).toContain('10+ measured carries');
+    const first = renderOverview(datasetWithVisits(40, 40, 20));
+    expect(first).toContain('one more date to confirm');
+    expect(first).toContain('Baseline ·');
+    expect(first).toContain('Follow-up ·');
+    const completed = renderOverview(datasetWithVisits(40, 40, 20, 20));
+    expect(completed).not.toContain('Hit 12');
+    expect(completed).not.toContain('one more date');
+  });
+
   it('marks a completed episode distinctly from an active one', () => {
     const data = datasetWithVisits(40, 40, 20, 20);
     const [o] = practiceObjectives(data, basis, localToday());
