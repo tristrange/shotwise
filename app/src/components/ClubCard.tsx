@@ -174,7 +174,7 @@ export function ClubCard({
                   {data.total} shots in this view · measured: speed {data.speed.n}/{data.total} ·
                   launch {data.launch.n}/{data.total} ·
                   apex {data.apex.n}/{data.total} · carry {data.n}/{data.total}
-                  {data.potential !== null && ` · P80 from ${data.potentialN} full swings`}
+                  {data.potential !== null && ` · P80 from ${data.potentialN} full swings excluding assessed mishits`}
                 </p>
                 <p>
                   Missing measurements stay missing on the {basisLabel} basis — they are shown as —,
@@ -254,12 +254,12 @@ export function ClubCard({
             <div className="club-card-row">
               {data.benchmark.compatible ? (
                 <BenchmarkBar
-                  label={`Typical carry vs reference (${basisLabel})`}
+                  label={data.benchmark.label}
                   value={data.benchmark.value}
                   reference={data.benchmark.reference}
                 />
               ) : (
-                <p className="context">Reference not comparable on this basis — {data.benchmark.reason}.</p>
+                <p className="context">Not compared: {data.benchmark.reason}.</p>
               )}
             </div>
           )}
@@ -267,7 +267,7 @@ export function ClubCard({
             <div className="club-card-row">
               <span className="ds-field-label">
                 {data.direction.label} · {data.direction.detail}
-                {data.direction.launchOnly && ' · no finishing-position data'}
+                {data.direction.launchOnly && ' · From Centre unavailable'}
               </span>
               {data.direction.counts && <DirectionBar counts={data.direction.counts} />}
             </div>

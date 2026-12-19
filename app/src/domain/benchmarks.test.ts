@@ -270,15 +270,22 @@ describe('reference comparisons (C2)', () => {
       ...overrides,
     });
 
-  it('compares typical and strong values with delta and percent on a matching basis', () => {
-    const c = compareWithReference(
-      ref({ basis: 'premium' }),
-      { typical: 140, strong: 158 },
-      'premium-flat',
-    );
-    expect(c.compatible).toBe(true);
-    expect(c.typical).toEqual({ value: 140, delta: -10, pct: 140 / 150 });
-    expect(c.strong).toEqual({ value: 158, delta: 8, pct: 158 / 150 });
+  const measurements = {
+    selected: { mean: 134, median: 140, n: 24 },
+    potential: { value: 158, n: 18 },
+  };
+
+  it.each([
+    ['mean', 134, 24],
+    ['median', 140, 24],
+    ['p80', 158, 18],
+  ] as const)('compares only the declared %s with its own sample', (statistic, value, n) => {
+    const c = compareWithReference(ref({ basis: 'premium', statistic }), measurements, 'premium-flat');
+    expect(c).toMatchObject({ compatible: true, value, reference: 150, label: expect.stringContaining('n = ' + n) });
+  });
+
+  it('withholds direct comparisons for unspecified statistics', () => {
+    expect(compareWithReference(ref({ basis: 'premium' }), measurements, 'premium-flat').compatible).toBe(false);
   });
 
   it('matches range references with range bases only', () => {
@@ -302,19 +309,18 @@ describe('reference comparisons (C2)', () => {
   it('never silently compares an unknown-basis (legacy) reference', () => {
     const c = compareWithReference(
       ref({ basis: 'unknown' }),
-      { typical: 140, strong: 158 },
+      measurements,
       'premium-flat',
     );
     expect(c.compatible).toBe(false);
     expect(c.reason).toMatch(/unknown/i);
-    expect(c.typical.value).toBeNull();
-    expect(c.strong.value).toBeNull();
+    expect(c).not.toHaveProperty('value');
   });
 
   it('never silently compares a range reference on a premium view', () => {
     const c = compareWithReference(
       ref({ basis: 'range' }),
-      { typical: 140, strong: 158 },
+      measurements,
       'premium-flat',
     );
     expect(c.compatible).toBe(false);
@@ -323,12 +329,12 @@ describe('reference comparisons (C2)', () => {
 
   it('handles missing measured values without inventing numbers', () => {
     const c = compareWithReference(
-      ref({ basis: 'premium' }),
-      { typical: null, strong: null },
+      ref({ basis: 'premium', statistic: 'p80' }),
+      { ...measurements, potential: { value: null, n: 9 } },
       'premium-flat',
     );
     expect(c.compatible).toBe(true);
-    expect(c.typical).toEqual({ value: null, delta: null, pct: null });
+    expect(c).toMatchObject({ value: null, label: expect.stringContaining('n = 9') });
   });
 });
 

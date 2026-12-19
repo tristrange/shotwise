@@ -250,61 +250,44 @@ export function referenceBasisCompatible(
   return false;
 }
 
-export type ReferenceComparisonRow = {
-  value: number | null;
-  delta: number | null;
-  pct: number | null;
-};
-
-export type ReferenceComparison = {
-  compatible: boolean;
-  /** Why no comparison is shown, when incompatible. */
-  reason: string | null;
-  typical: ReferenceComparisonRow;
-  strong: ReferenceComparisonRow;
-};
-
-function comparisonRow(
-  referenceM: number,
-  measured: number | null,
-): ReferenceComparisonRow {
-  if (measured === null) return { value: null, delta: null, pct: null };
-  return {
-    value: measured,
-    delta: measured - referenceM,
-    pct: referenceM > 0 ? measured / referenceM : null,
-  };
-}
-
-/**
- * Compare measured typical and strong-strike (P80) values against a personal
- * reference. Only call with matching metric semantics — a 'carry' reference
- * against carry stats; a 'total' reference must never be compared with carry
- * numbers. Incompatible bases yield compatible:false with a reason, never a
- * silent comparison.
- */
+/** Display-only comparison. Ratings keep their own fixed basis and goal rules. */
 export function compareWithReference(
   reference: UserReferenceValueRecord,
-  measured: { typical: number | null; strong: number | null },
+  measured: {
+    selected: { mean: number | null; median: number | null; n: number };
+    potential: { value: number | null; n: number };
+  },
   basis: Basis,
-): ReferenceComparison {
+) {
+  const { statistic, valueM } = reference;
+  if (reference.metric !== 'carry')
+    return { compatible: false as const, reason: 'Only carry references can be compared with carry' };
   if (!referenceBasisCompatible(reference.basis, basis))
     return {
-      compatible: false,
-      reason:
-        reference.basis === 'unknown'
-          ? 'Reference basis unknown — set it when editing so it can be compared safely'
-          : `Reference is ${reference.basis}-ball; current view is ${isRangeBallBasis(basis) ? 'range' : 'premium'}-ball`,
-      typical: { value: null, delta: null, pct: null },
-      strong: { value: null, delta: null, pct: null },
+      compatible: false as const,
+      reason: reference.basis === 'unknown'
+        ? 'Reference basis unknown — set it when editing so it can be compared safely'
+        : `Reference basis is ${reference.basis}, current view is ${basis}`,
     };
+  if (statistic === 'other')
+    return {
+      compatible: false as const,
+      reason: 'Choose median, mean or P80 in the reference editor for a matching comparison',
+    };
+  const strong = statistic === 'p80';
+  const value = strong ? measured.potential.value : measured.selected[statistic];
+  const n = strong ? measured.potential.n : measured.selected.n;
+  const family = reference.basis !== basis ? ' · family-level basis' : '';
+  const label = strong ? 'Strong-strike P80' : `Selected carry ${statistic}`;
   return {
-    compatible: true,
-    reason: null,
-    typical: comparisonRow(reference.valueM, measured.typical),
-    strong: comparisonRow(reference.valueM, measured.strong),
+    compatible: true as const,
+    label: `${label} · n = ${n} vs ${REFERENCE_TYPE_LABEL[reference.referenceType].toLowerCase()}${family}`,
+    value,
+    reference: valueM,
   };
 }
+
+export type ReferenceComparison = ReturnType<typeof compareWithReference>;
 
 /** Validate a user-entered reference value before storing it. */
 export function validateUserReferenceValue(

@@ -246,7 +246,7 @@ export function DirectionBar({ counts }: { counts: DirectionCounts }) {
   );
 }
 
-/** Dispersion plot where both carry and lateral finishing position are measured. */
+/** Dispersion plot where both carry and From Centre are measured. */
 function DispersionSection({
   view,
 }: {
@@ -263,8 +263,8 @@ function DispersionSection({
         onSelect={setSelectedId}
       />
       <p className="context">
-        Only shots with both carry and lateral finishing position measured are plotted — missing
-        lateral data is never drawn as zero. The dashed funnel is the ±
+        Each point pairs measured carry with recorded From Centre. The export
+        does not establish a landing location. The dashed funnel is the ±
         {Math.round(view.corridorHalfWidth * 100)}% × carry corridor for this club’s role.
       </p>
     </Disclosure>
@@ -941,25 +941,22 @@ export function ClubProfileCard({
             <p>
               Your personal reference is compared on the current {basisLabel} basis only — a
               range-ball reference never compares with premium-ball measurements and vice versa.
-              External references below are link-outs only, never embedded numbers.
+              Mean and median use the selected shots. P80 uses eligible full swings
+              excluding assessed mishits. Reference conditions may differ. Ratings
+              use their own premium-flat goal rules.
             </p>
           </HelpPopover>
         </span>
-        {view.benchmark?.comparison.compatible ? (
+        {view.benchmark?.compatible ? (
           <div className="profile-benchmark-bars">
             <BenchmarkBar
-              label={`Typical carry vs personal reference (${REFERENCE_TYPE_LABEL[view.benchmark.referenceType].toLowerCase()}${view.benchmark.referenceStatistic !== 'other' ? ` · ${REFERENCE_STATISTIC_LABEL[view.benchmark.referenceStatistic].toLowerCase()}` : ''})`}
-              value={view.benchmark.comparison.typical.value}
-              reference={view.benchmark.referenceValueM}
-            />
-            <BenchmarkBar
-              label="Strong-strike carry (P80) vs personal reference"
-              value={view.benchmark.comparison.strong.value}
-              reference={view.benchmark.referenceValueM}
+              label={view.benchmark.label}
+              value={view.benchmark.value}
+              reference={view.benchmark.reference}
             />
           </div>
         ) : view.benchmark ? (
-          <p className="context">Not compared: {view.benchmark.comparison.reason}.</p>
+          <p className="context">Not compared: {view.benchmark.reason}.</p>
         ) : (
           <p className="context">
             Add a custom carry reference below to compare measurements on this display basis.
@@ -981,7 +978,7 @@ export function ClubProfileCard({
       <section className="profile-section">
         <span className="ds-field-label">
           Direction{view.direction ? ` · ${view.direction.detail}` : ''}
-          {view.direction?.launchOnly && ' · no finishing-position data'}
+          {view.direction?.launchOnly && ' · From Centre unavailable'}
         </span>
         {view.direction ? (
           <>

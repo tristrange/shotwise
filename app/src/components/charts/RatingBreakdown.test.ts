@@ -70,11 +70,11 @@ describe('RatingBreakdown withheld reasons (coverage audit)', () => {
     const few = clubRating(clubDataset(3, { fromCentre: [3, 4] }), query, '7i', [])!;
     expect(few.directionalControl.measurementBasis).toBe('lateral');
     expect(few.directionalControl.score).toBeNull();
-    expect(renderBreakdown(few)).toContain('insufficient lateral finishing-position measurements');
+    expect(renderBreakdown(few)).toContain('insufficient From Centre measurements');
     const launchOnly = clubRating(clubDataset(12, { launchOnly: true }), query, '7i', [])!;
     expect(launchOnly.directionalControl.measurementBasis).toBe('launch');
     expect(launchOnly.directionalControl.score).toBeNull();
-    expect(renderBreakdown(launchOnly)).toContain('insufficient lateral finishing-position measurements');
+    expect(renderBreakdown(launchOnly)).toContain('insufficient From Centre measurements');
   });
 
   it('attributes a withheld direction score to missing carries when lateral samples suffice', () => {
@@ -109,7 +109,7 @@ describe('RatingBreakdown withheld reasons (coverage audit)', () => {
       html.match(/rating-label">Direction<\/span>[\s\S]*?rating-sub">([\s\S]*?)<\/span>/)?.[1] ?? '';
     // The blocker is the carry denominator, not the lateral sample count.
     expect(dirRow).toContain('insufficient eligible carry measurements');
-    expect(dirRow).not.toContain('insufficient lateral finishing-position measurements');
+    expect(dirRow).not.toContain('insufficient From Centre measurements');
   });
 
   it('offers the personal-reference configuration when no compatible distance reference exists', () => {

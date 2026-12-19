@@ -451,7 +451,7 @@ describe('comparison details', () => {
       { kind: 'reviewed' | 'broader' }
     >;
     expect(typical.kind).toBe('reviewed');
-    expect(typical.label).toContain('reviewed full swings');
+    expect(typical.label).toContain('assessed full swings');
     expect(typical.reference.n).toBe(MIN_TYPICAL_MEASURED + 2);
     expect(typical.comparison.n).toBe(MIN_TYPICAL_MEASURED + 2);
     expect(typical.reference.median).toBe(111);

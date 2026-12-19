@@ -29,8 +29,6 @@ import {
   type Basis,
   type Dataset,
   type MetricKey,
-  type ReferenceStatistic,
-  type ReferenceType,
   type Shot,
 } from '../domain/model';
 import { quantile } from '../domain/statistics';
@@ -87,16 +85,11 @@ export type ClubProfileView = {
     counts: DirectionCounts | null;
     launchOnly: boolean;
   } | null;
-  /** Shots with both carry and lateral finishing position measured, for the dispersion plot. */
+  /** Shots with both carry and From Centre measured, for the dispersion plot. */
   dispersion: DispersionPoint[] | null;
   corridorHalfWidth: number | null;
   /** Personal carry-reference comparison (null when no carry reference exists). */
-  benchmark: {
-    comparison: ReferenceComparison;
-    referenceValueM: number;
-    referenceType: ReferenceType;
-    referenceStatistic: ReferenceStatistic;
-  } | null;
+  benchmark: ReferenceComparison | null;
 };
 
 /** Carry distribution band (P10–P90 + IQR + median) of a shot set, missing-safe. Shared by profile and wedge-practice views. */
@@ -216,7 +209,7 @@ export function clubProfileViews(
           : null;
 
     // Dispersion graphics only where the data supports them: shots with both
-    // carry and lateral finishing position measured. Never fabricated.
+    // carry and From Centre measured. Never fabricated.
     const corridorHalfWidth = CORRIDOR_HALF_WIDTH[clubRole(club)];
     const dispersion: DispersionPoint[] = [];
     for (const shot of reliability) {
@@ -276,19 +269,7 @@ export function clubProfileViews(
       dispersion: dispersion.length ? dispersion : null,
       corridorHalfWidth,
       benchmark: ref
-        ? {
-            comparison: compareWithReference(
-              ref,
-              {
-                typical: profile.recent.typical.median,
-                strong: profile.recent.potential.value,
-              },
-              basis,
-            ),
-            referenceValueM: ref.valueM,
-            referenceType: ref.referenceType,
-            referenceStatistic: ref.statistic,
-          }
+        ? compareWithReference(ref, { selected: selectedCarry, potential: profile.recent.potential }, basis)
         : null,
     };
   });
