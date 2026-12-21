@@ -51,6 +51,7 @@ import {
   Metric,
   MetricGrid,
   SectionHeader,
+  Select,
 } from './ds';
 import {
   BenchmarkBar,
@@ -97,31 +98,45 @@ function gapFlag(gap: ClubProfile['gap']) {
         : null;
 }
 
-/** Compact horizontal club selection — deep links to each profile. */
 function ClubPicker({ clubs, active }: { clubs: string[]; active?: string }) {
   return (
-    <nav className="club-picker" aria-label="Select a club profile">
-      <a
-        href="#clubs"
-        className={active ? '' : 'active'}
-        aria-current={active ? undefined : 'true'}
-      >
-        All clubs
-      </a>
-      {clubs.map((club) => (
+    <>
+      <div className="club-profile-select">
+        <Select
+          label="Club profile"
+          value={active ? clubHref(active) : '#clubs'}
+          onChange={(href) => {
+            window.location.hash = href;
+          }}
+          options={[
+            { value: '#clubs', label: 'All clubs' },
+            ...clubs.map((club) => ({ value: clubHref(club), label: clubDisplayName(club) })),
+          ]}
+        />
+      </div>
+      <nav className="club-picker" aria-label="Select a club profile">
         <a
-          key={club}
-          href={clubHref(club)}
-          className={club === active ? 'active' : ''}
-          aria-current={club === active ? 'true' : undefined}
+          href="#clubs"
+          className={active ? '' : 'active'}
+          aria-current={active ? undefined : 'true'}
         >
-          <span className="club-badge" aria-hidden="true">
-            {club.toUpperCase()}
-          </span>
-          <span className="club-picker-name">{clubDisplayName(club)}</span>
+          All clubs
         </a>
-      ))}
-    </nav>
+        {clubs.map((club) => (
+          <a
+            key={club}
+            href={clubHref(club)}
+            className={club === active ? 'active' : ''}
+            aria-current={club === active ? 'true' : undefined}
+          >
+            <span className="club-badge" aria-hidden="true">
+              {club.toUpperCase()}
+            </span>
+            <span className="club-picker-name">{clubDisplayName(club)}</span>
+          </a>
+        ))}
+      </nav>
+    </>
   );
 }
 
@@ -1258,7 +1273,10 @@ export function ClubProfiles({
           }
         />
         {views.length > 0 && (
-          <ClubPicker clubs={views.map((view) => view.profile.club)} active={focusClub} />
+          <ClubPicker
+            clubs={views.map((view) => view.profile.club)}
+            active={focused?.profile.club}
+          />
         )}
         {library.controls}
         <Disclosure summary="How these profiles are derived">
