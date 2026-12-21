@@ -3889,6 +3889,106 @@ test('keeps private populations temporary until saved and isolates the library b
   await expect(panel).toHaveCount(0);
 });
 
+test('keeps trend controls together and makes every club profile selectable', async ({
+  page,
+  account,
+}, testInfo) => {
+  const clubs = ['Driver', '4H', '4i', '5i', '6i', '7i', '8i', '9i', 'PW', 'SW', '60°'];
+  const rows = [...clubs].reverse().map((Club, index) => ({
+    Club,
+    'Flat Carry Dist. Premium (m)': String(70 + 12 * index),
+  }));
+  await account.repository.importCsv({
+    filename: 'mobile-club-picker.csv',
+    date: localToday(),
+    time: null,
+    venue: 'Synthetic range',
+    notes: '',
+    confirmedFull: true,
+    allowSameDay: false,
+    preview: await parseCsv(new TextEncoder().encode(csvFixture(rows))),
+  });
+  await login(page, account);
+
+  const isPhone = testInfo.project.name === 'phone-webkit';
+  const widths = isPhone ? [390, 320] : [1280, 320];
+  const trend = page.locator('.performance-trend');
+  const trendClub = trend.getByRole('combobox', { name: 'Club', exact: true });
+  const help = trend.getByRole('button', { name: 'How to read this chart' });
+  const popover = trend.getByRole('region', { name: 'How to read this chart' });
+  const picker = page.getByRole('combobox', { name: 'Club profile', exact: true });
+  const links = page.getByRole('navigation', { name: 'Select a club profile' });
+  const focusedHash = '#clubs/60%C2%B0';
+
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const screen of ['Overview', 'Progress']) {
+      await nav(page, screen);
+      await expect(page.getByRole('heading', { name: screen, exact: true })).toBeVisible();
+      await expect(trendClub).toBeVisible();
+      await trendClub.selectOption('4i');
+      await expect(trendClub).toHaveValue('4i');
+      const selectBox = (await trendClub.boundingBox())!;
+      const helpBox = (await help.boundingBox())!;
+      expect(helpBox.x).toBeGreaterThanOrEqual(selectBox.x + selectBox.width);
+      expect(helpBox.y).toBeLessThan(selectBox.y + selectBox.height);
+      expect(helpBox.y + helpBox.height).toBeGreaterThan(selectBox.y);
+      expect(helpBox.x + helpBox.width).toBeLessThanOrEqual(width);
+      expect(selectBox.x).toBeGreaterThanOrEqual(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (width <= 700) {
+        expect(selectBox.height).toBeGreaterThanOrEqual(44);
+        expect(helpBox.width).toBeGreaterThanOrEqual(44);
+        expect(helpBox.height).toBeGreaterThanOrEqual(44);
+      }
+      if (isPhone) await help.tap();
+      else await help.click();
+      await expect(popover).toContainText('Each point is one session');
+      const popoverBox = (await popover.boundingBox())!;
+      expect(popoverBox.x).toBeGreaterThanOrEqual(0);
+      expect(popoverBox.x + popoverBox.width).toBeLessThanOrEqual(width);
+      await page.keyboard.press('Escape');
+      await expect(popover).toBeHidden();
+    }
+
+    await nav(page, 'Clubs');
+    if (width <= 700) {
+      await expect(links).toBeHidden();
+      await expect(picker).toHaveValue('#clubs');
+      await expect(picker.locator('option')).toHaveText([
+        'All clubs', 'Driver', '4 hybrid', '4 iron', '5 iron', '6 iron',
+        '7 iron', '8 iron', '9 iron', 'Pitching wedge', 'Sand wedge', '60° wedge',
+      ]);
+      expect((await picker.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await picker.selectOption(focusedHash);
+      await expect(picker).toHaveValue(focusedHash);
+    } else {
+      await expect(picker).toBeHidden();
+      await expect(links.getByRole('link')).toHaveCount(clubs.length + 1);
+      await links.getByRole('link', { name: '60° wedge' }).click();
+      await expect(links.getByRole('link', { name: '60° wedge' })).toHaveAttribute('aria-current', 'true');
+    }
+    await expect(page).toHaveURL(new RegExp(`${focusedHash}$`));
+    await expect(page.getByRole('heading', { name: 'Profile: 60° wedge' })).toBeVisible();
+    await expect(page.locator('.club-profile')).toHaveCount(1);
+    await page.goBack();
+    await expect(page.locator('.club-profile')).toHaveCount(clubs.length);
+    if (width <= 700) await expect(picker).toHaveValue('#clubs');
+    await page.goForward();
+    await expect(page.locator('.club-profile')).toHaveCount(1);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'Profile: 60° wedge' })).toBeVisible();
+    if (width <= 700) {
+      await expect(picker).toHaveValue(focusedHash);
+      await picker.selectOption('#clubs');
+    } else {
+      await links.getByRole('link', { name: 'All clubs' }).click();
+    }
+    await expect(page.locator('.club-profile')).toHaveCount(clubs.length);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+});
+
 test('shows derived read-only club profiles that agree with the recap and fit a phone', async ({
   page,
   account,
@@ -4009,14 +4109,6 @@ test('shows derived read-only club profiles that agree with the recap and fit a 
       .locator('xpath=..');
   await expect(card).toContainText('Premium · flat (estimate)');
   await expect(card).toContainText('2 sessions · 26 shots');
-  // Compact club selection: the picker deep-links to every profile.
-  const picker = page.getByRole('navigation', {
-    name: 'Select a club profile',
-  });
-  await expect(picker.getByRole('link', { name: '7 iron' })).toHaveAttribute(
-    'href',
-    '#clubs/7i',
-  );
   // Prominent overall rating ring in the header, with the readable club name
   // alongside the abbreviated badge.
   await expect(
