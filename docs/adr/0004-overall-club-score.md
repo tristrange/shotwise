@@ -2,7 +2,7 @@
 
 Status: **superseded by ADR-0005 (accepted 2026-11-25)** — raw-metric within-bag standings removed on implementation; underlying measurements retained.
 Date: 2026-11-26
-Related: `docs/ROADMAP.md` §8.3, `app/src/domain/standings.ts`, ADR-0003
+Related: `docs/ROADMAP.md` §8.3, [historical standings.ts](https://github.com/tristrange/shotwise/blob/744ce3df7fd9e9a5fd3f485bc77e790aa833b3ba/app/src/domain/standings.ts), ADR-0003
 
 ## Context
 
@@ -16,7 +16,7 @@ unrelated numbers into a rating out of 100.
 
 **No composite 0–100 overall club score is introduced.** Instead, each club
 gets a within-bag standing per category (`bagStandings()` in
-`app/src/domain/standings.ts`): its rank among the golfer's own clubs that
+[historical standings.ts](https://github.com/tristrange/shotwise/blob/744ce3df7fd9e9a5fd3f485bc77e790aa833b3ba/app/src/domain/standings.ts)): its rank among the golfer's own clubs that
 have sufficient data for that category on the same basis and window, with
 ties sharing a rank. The profile UI shows e.g. "2nd of 7 clubs" next to each
 category.

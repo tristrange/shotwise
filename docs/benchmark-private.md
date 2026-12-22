@@ -18,7 +18,7 @@ compatible (or no file is loaded), the section says so with reasons and the exis
 - Not an external benchmark overlay: the public registry (`BENCHMARK_SOURCES`) stays
   link-only; no third-party numbers are embedded.
 - Not a goal: a private reference is never the denominator of the adaptive personal distance
-  goal and never enters `ratings-2`.
+  goal and never enters [club ratings](ANALYTICS.md#personal-ratings-and-goals).
 - Not a handicap estimate: comparing with a population never implies "you are" that handicap;
   the UI states this next to the provenance.
 - The library stays separate from personal data backups and hosted services.

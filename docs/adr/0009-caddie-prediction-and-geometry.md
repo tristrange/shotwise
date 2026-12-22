@@ -19,7 +19,7 @@ Shotwise ratings and carry goals measure established practice populations. Strat
 
 ## Consequences
 
-The pilot exercises pre-round planning on virtual and mapped holes and provides a low-friction assessment of evidence gaps. The same candidate evaluator can later support Practice Intelligence scenario comparisons. Vendor endpoint validation, a comparable confirmed practice population, field-checked geometry and held-out on-course outcomes remain separate requirements. See the [phased roadmap](../ROADMAP.md#14-caddie-lab-and-pre-round-strategy).
+The pilot exercises pre-round planning on virtual and mapped holes and provides a low-friction assessment of evidence gaps. The same candidate evaluator can later support Practice Intelligence scenario comparisons. Vendor endpoint validation, a comparable confirmed practice population, field-checked geometry and held-out on-course outcomes remain separate requirements. See the [active roadmap](../ROADMAP.md#intelligent-caddie).
 
 ## Aerial pilot refinement
 

@@ -3,12 +3,13 @@
 Vocabulary for shot data and assessment. See `docs/adr/0001-shot-assessment-precedence.md`
 for the precedence policy these terms rely on.
 
-- **Recorded club** — the club label exactly as exported by Inrange. Immutable.
+- **Recorded club** — immutable trimmed import label, with `?` for blank. The raw Club cell preserves the exact export.
 - **Effective club** — the club used by manual-only views: the manual
   correction if present, otherwise the recorded club (`effectiveClub()`).
 - **Inferred club** — a provisional club proposed by the automatic classifier
   (e.g. from sequence context). Never overwrites the recorded label; always
   shown as provisional.
+- **Resolved club** — the analysis identity after manual decisions and applicable provisional inference. Suspected wrong labels can be withheld from club benchmarks.
 - **Shot intent** — `full` / `partial` / `unknown`; whether the golfer meant a
   full swing. Independent of contact quality.
 - **Contact** — `typical` / `mishit` / `uncertain`; strike quality.
@@ -16,8 +17,8 @@ for the precedence policy these terms rely on.
 - **Exclusion** — whether a shot is included in analytics, with a reason.
   Independent of the other dimensions.
 - **Full-swing candidate** — a shot eligible for full-swing benchmarks:
-  explicitly reviewed `full`, or unreviewed on a non-wedge club (PW counts as
-  iron-style since #58; higher wedges need explicit `full`).
+  resolved `full`, or unknown intent on a known non-wedge club (PW counts as
+  iron-style since #58; higher wedges need resolved `full`).
 - **Conventional wedge** — GW/SW/LW and equivalent wedge labels (everything
   `isWedge` matches except PW). Excluded by default from automatic full-swing
   goals, numerical ratings/composites and default full-swing gapping (ADR-0007
@@ -25,7 +26,7 @@ for the precedence policy these terms rely on.
 - **Measurement basis** — which Inrange columns are read (range/premium ×
   flat/raw); see `BASES` in `app/src/domain/model.ts`.
 - **Assessment provenance** — `recorded` (Inrange), `manual` (user review),
-  or `automatic` (versioned classifier). Manual > automatic > recorded.
+  or `automatic` (versioned classifier). See [resolution and exceptions](docs/ANALYTICS.md#from-shot-to-sample).
 - **Classifier version** — version string stamped on automatic assessments so
   algorithms can be compared and manual decisions stay stable across upgrades.
 - **Venue** — a registry entry (`app/src/domain/venues.ts`) with coordinates,
@@ -45,3 +46,8 @@ for the precedence policy these terms rely on.
   simulatedActual` from a versioned flight model; an independent dimension that
   preserves the measured value and carries model version and uncertainty. Not in
   production.
+
+- **Visit** — one imported session. Multiple visits can share a calendar date.
+- **Execution** — full-swing performance including mishits. **Potential** uses the upper tail of eligible non-mishit carries.
+- **P80** — 80th percentile. **IQR** — width of the middle half of a distribution.
+- **Reference** — a comparison value with a declared basis and purpose. A personal goal, an automatic ledger value and a browser-local population are separate sources.
