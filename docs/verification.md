@@ -1,14 +1,45 @@
-# Release verification — 16 November 2026
+# Verification and release
 
-Verified locally with Node 26, PostgreSQL 17 and the real Supabase Auth/PostgREST services:
+Run from `app/` after [setup](../README.md#run-locally). For documentation alone check changed claims, links, paths, command names and the diff. For application changes use the first block and add the affected integration checks.
 
-- 14 domain/data unit tests pass; typecheck, lint and production build pass.
-- Database tests pass for ownership, raw-data immutability, malformed input, CSV provenance, duplicate imports, review conflicts, undo, backup restoration and competing transactions.
-- Eight browser scenarios pass in desktop Chromium and phone-sized WebKit: imports, review and undo, independent browser sign-ins, backup round-trips, responsive layout, draft preservation through failed loads, conflict retry, metadata locking during saves and duplicate import retry.
-- The supplied 123-shot CSV passes byte-preservation, order, missingness and trusted database validation. Its local database import was rolled back. Personal measurements were not uploaded to the hosted project or committed.
-- The independent whole-implementation review found backup key-order and session draft-recovery defects. Regression tests reproduced these failures before the fixes. Server import/restore validation now binds measurements and raw rows to the original CSV. The date suggestion also handles four-digit years.
-- The hosted schema was applied to a separate project. Personal account sign-in and authenticated RPC access were verified. Public signup and anonymous sign-in are disabled.
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run build -- --base=/shotwise/
+```
 
-The hosted security advisor reports no database findings. Its remaining Auth warning is disabled leaked-password checking; the account uses a generated random password. Credentials are kept in an ignored local file and are not part of any source or deployment artifact.
+For persistence or browser flows use Docker, psql and a **local** Supabase stack. Keep port 4173 free since Playwright can reuse a running server outside CI. Do not point local tests at a hosted database or a tunnel. Keep logs, traces and screenshots private.
 
-Physical devices, screen readers, near-limit files and large histories were not profiled. Automated club-label suggestions are conservative starting rules, not a validated classifier. Hosting remains subject to free-tier limits. CI is configured; no GitHub-hosted run is claimed.
+```sh
+npx supabase start
+npx supabase migration up
+npm run test:db
+npx playwright install chromium webkit
+npm run test:e2e
+```
+
+Use `npx playwright install --with-deps chromium webkit` on Linux hosts needing browser libraries. The [SQL runner](../app/scripts/test-db.mjs) defaults to loopback port 54322 and accepts a local `SHOTWISE_DB_URL`. SQL fixtures roll back. Concurrency checks commit temporary records and clean up. Browser fixtures use local Auth administration. For large imports add [restore verification](database.md#large-import-and-restore-verification).
+
+## What the suites establish
+
+| Evidence | Covered behavior |
+| --- | --- |
+| [Domain tests](../app/src/domain/) | Small and missing samples, quantiles, P80 and gap thresholds, basis isolation, classification abstention and overrides, sequence ambiguity, rating evidence and goal transitions. Practice fixtures check protocol, recurrence, expiry and follow-up. |
+| [Data tests](../app/src/data/data.test.ts) and [weather tests](../app/src/data/weatherService.test.ts) | Paging retries and exhaustion, legacy collections, original-file tampering, backup generations, weather request handling and cache behavior. |
+| [SQL](../app/tests/db.sql) and runner | Canonical hash and normalized payload checks, duplicate/version behavior, owner separation, concurrent imports and reviews, stale writes, goal transitions, weather binding and transactional restore. Selected shared cases check TypeScript/SQL agreement without proving universal parser equivalence. |
+| [Browser flows](../app/tests/app.spec.ts) | Auth changes, retries, corrections and undo, restored IDs, profile/recap agreement, linked practice rows, sparse progress, Explorer paired counts, narrow navigation and private-library isolation. [Scroll regressions](../app/tests/filter-ratings-scroll.spec.ts) and [lab tests](../app/tests/caddie.spec.ts) run against Vite development. |
+| [PWA fixtures](../app/src/pwa.test.ts) and [postbuild](../app/scripts/check-production.mjs) | Manifest scope, icons and HTML metadata. Every npm build scans emitted files for known lab and geodata markers. Check new public assets and experiment entry points separately. |
+
+## CI and release
+
+[Workflow](../.github/workflows/ci.yml) uses Node 26 and npm ci. PRs run application checks and the default build, followed by local SQL and Playwright on desktop Chromium and emulated iPhone WebKit. Inspect failure artifacts before retrying. Main pushes and manual dispatch run application checks without the integration job. Non-PR main runs additionally require both Pages variables, rebuild under `/shotwise/`, upload `app/dist` and deploy. Green main alone cannot establish browser coverage.
+
+For schema changes complete [database-first verification](database.md#migration-sequencing) before merge. After authorized deployment check the Actions result, subpath assets, manifest and sign-in surface. Opening a live account may trigger automatic goal or weather writes. Use an authorized environment for signed-in checks. Record revision, environment, outcomes and remaining limits.
+
+## Device acceptance
+
+For shell or navigation changes use a physical phone with a safe test account. Install from the intended base path, launch standalone, rotate, open the keyboard and inspect insets, tabs, disclosures, table scrolling and chart selection. Follow a deep link and return. Background and resume, interrupt connectivity during a local test edit, reconnect and verify draft and saved state. Record device, OS, browser and installed mode. Emulation cannot confirm these results.
+
+Two focused automation gaps remain. The browser suite does not launch the built Pages artifact under its subpath or exercise a mocked weather request through metadata edit and stale-result rejection in the UI. Add those checks when touching deployment or enrichment. Existing marker, hook and SQL tests cover parts of both paths. Classifier accuracy and usefulness of practice advice require [real evidence](ROADMAP.md#evidence-still-needed).

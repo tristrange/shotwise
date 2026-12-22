@@ -32,7 +32,7 @@ Derive the checkpoint and follow-up from the currently saved evidence. Revisions
 - **Contact reliability** can become a candidate once repeatable typical/mishit counts and assessment coverage support an objective. Keep provisional classifier observations separate from manually reviewed contact. Uncertain shots do not become failed attempts.
 - **Full-swing distance development** can use a compatible personal target, demonstrated P80 and valid later attainment. Pin the goal and equipment at the checkpoint. Prefer a repeated deficit on eligible visits over a low distance score. Withhold independence claims where the ledger lacks fit provenance.
 - **Wedge distance control** can become a separate candidate for an exact recorded target, effective wedge, intent and carry basis. Compare carry spread across the same group. Keep target and measured carry side by side while the export's target reference is unresolved. Full-swing wedge goals and comparison with longer clubs use their existing eligibility rules.
-- **Caddie landing evidence** can support later scenario comparisons once paired endpoints, equipment and aim protocol are verified. Share visit-balanced populations, counts and chronological evaluation. Use the same candidate evaluator to compare whether a longer club offsets increased dispersion and whether reducing carry or lateral spread would change landing outcomes. Run those comparisons across representative approach scenarios, including leave-one-visit-out and tail sensitivity. Preserve the observed pairs and describe any adjusted pairs as counterfactuals. Comparable future visits can measure actual change. [Caddie roadmap](ROADMAP.md#14-caddie-lab-and-pre-round-strategy).
+- **Caddie landing evidence** can support later scenario comparisons once paired endpoints, equipment and aim protocol are verified. Share visit-balanced populations, counts and chronological evaluation. Use the same candidate evaluator to compare whether a longer club offsets increased dispersion and whether reducing carry or lateral spread would change landing outcomes. Run those comparisons across representative approach scenarios, including leave-one-visit-out and tail sensitivity. Preserve the observed pairs and describe any adjusted pairs as counterfactuals. Comparable future visits can measure actual change. [Caddie roadmap](ROADMAP.md#intelligent-caddie).
 - Later releases can record objectives the golfer saw, support explicit requests and improve prioritization with fresh usage. Ball-flight measurements support descriptions of outcomes. Swing-mechanical diagnoses require separate evidence.
 
 ## Acceptance criteria
@@ -43,79 +43,7 @@ Derive the checkpoint and follow-up from the currently saved evidence. Revisions
 - An unrelated import keeps an objective awaiting comparable evidence. A qualifying follow-up updates the observed result automatically. Two qualifying dates meeting the objective lower its priority. Recurrent regression can surface it again.
 - Synthetic tests cover thresholds, ties, improvement, regression and abstention. Fresh private sessions can check usefulness without claiming a measured accuracy rate. Verify the Home card and linked visit details in desktop Chromium and phone-sized WebKit.
 
-## Historical proposals for weather and benchmarking (superseded by ADR 0011)
-
-After the current stabilization tracks (A1 weather, A2 inverse modelling, B0–B3
-benchmarks), the first Practice Intelligence slice should read three new
-evidence layers — all supplemental, none causal by itself:
-
-1. **Environmental context** (Weather Intelligence, ADR-0010 + A1/A2). Session
-   weather snapshots give conditions near each visit (temperature, pressure,
-   humidity, wind vs the venue bearing — estimates). A recommendation must
-   show the contributing visits' conditions when they differ materially, and
-   must **not** attribute a performance change to weather causally: the A2
-   study shows environmental corrections carry unresolved uncertainty
-   (wind height/gusts dominate; the Inrange measurement contract is unconfirmed,
-   so double-correction is possible). Weather is context and a stratification
-   hint ("compare like-with-like conditions"), never an automatic explanation
-   and never an adjustment to raw measurements. No normalized value enters
-   Practice Intelligence until a separate ADR + validation + owner approval
-   (docs/weather-normalization.md §7).
-2. **External reference differences** (Benchmark Intelligence, B0–B2). When a
-   lawfully usable external reference exists for a compatible metric/statistic
-   (B1 compatibility rules: same metric, same statistic, same ball basis,
-   same venue), the UI may show the *difference* between the personal
-   measurement and the population reference, labelled descriptive. It must
-   never imply that matching a handicap group's average establishes the
-   owner's handicap, and an external reference never becomes the denominator
-   of the adaptive personal distance goal. With today's link-only registry, no
-   numerical overlay exists; the layer stays "unavailable" rather than
-   showing fabricated tables.
-3. **Evidence strength and strategic relevance.** Every recommendation already
-   carries sample counts, dates and basis. Extend it to grade evidence
-   strength (measured counts, weather coverage, classifier coverage) and to
-   rank by strategic relevance (Caddie landing evidence where verified), so a
-   well-evidenced small deficit outranks a noisy large one.
-
-### What each signal can and cannot say
-
-| Signal | Can say | Cannot say |
-| --- | --- | --- |
-| Personal deficit (own history, same basis/club) | "Your carry spread widened vs your own comparable visits" | Why — no causal claim |
-| External reference difference | "Your mean premium carry is X m below this population's mean (descriptive)" | That you "are" that handicap; anything about cause |
-| Environmental context | "These visits were in materially different conditions (wind/temp shown)" | That weather caused the difference (unvalidated; A2) |
-| Lateral errors | Meaningful lateral error vs intended aim is a deficit | A consistent draw/fade curvature is inherently poor — flight shape is context, not a defect |
-
-The existing focus is preserved: **meaningful lateral errors** (signed finish
-vs a stable intended aim) drive recommendations; consistent draw or fade
-curvature is shown as flight-shape context and can meet the target, exactly as
-in the first-slice table above.
-
-### First-slice implementation plan (after A1/A2/B0–B3 land)
-
-1. Keep the existing two-candidate Home card and follow-up gates unchanged.
-2. Add a per-recommendation "context" line: contributing visits with weather
-   chips (A1 `currentSnapshotForSession`) when conditions differ beyond a
-   documented threshold (e.g. >3 m/s wind difference or >8 °C), labelled
-   "conditions differed — context only".
-3. Add an optional external-reference row in the same card only when B1
-   coverage exists for the club/metric/statistic and is compatible; otherwise
-   show "no compatible external reference". No handicap-relative composite
-   score until compatible reference data exists for all contributing
-   categories (B2 rule).
-4. Rank candidates by evidence strength first (sample count, weather
-   coverage, assessment coverage), then strategic relevance, then the existing
-   recency rules.
-5. Imported Inrange strokes-gained (B3.0) may appear only as a clearly
-   labelled "imported Inrange strokes gained" descriptive field, never as
-   on-course strokes gained and never aggregated across incompatible scoring
-   contexts.
-
-Acceptance additions: no recommendation may cite weather or an external
-reference as a cause; context lines are hidden when conditions match; missing
-benchmark categories render as unavailable, not as zero; all existing
-abstention rules still hold. Verify in desktop Chromium and phone-sized
-WebKit as before.
+[Superseded weather and benchmark proposals](https://github.com/tristrange/shotwise/blob/4b2309adf6c2e09fe71226ffad601da386e53ea7/docs/practice-intelligence.md#historical-proposals-for-weather-and-benchmarking-superseded-by-adr-0011) remain available for rationale.
 
 ## Second objective readiness · December review
 
@@ -136,17 +64,7 @@ Keep [private replay](private-audit.md#replay-home-objectives) separate from rel
 
 ### Potential and execution
 
-Use descriptive readings before considering labels. Carry comparisons use the displayed basis except the separately labelled premium-flat ratings and automatic goals.
-
-| Surface | Population and limits |
-| --- | --- |
-| Profile distribution | Same eligible full swings for the median, P80 and IQR. Include mishits even when hidden elsewhere. Show missing carries and contact coverage separately. Confirmed mishits use only full swings with manual intent and contact decisions. |
-| Profile headline | Typical carry follows the selected filters and prefers ten measured full swings assessed as typical, falling back to the broader non-mishit estimate. Assessments may be automatic. [Strong-strike P80](adr/0002-strong-strike-carry.md) uses positive full-swing carries excluding assessed mishits, independently of contact filters. Do not subtract these headlines as an execution deficit. |
-| Gapping | Potential bars compare median and P80 on the same strong-strike base before tail selection. Matched differences subtract the shorter club from the nominally longer club for each statistic. Require ten positive measurements per club. This matches populations within a club, without requiring the clubs to share visits or physical equipment. The existing selected-median flags remain separate. |
-| Progress and recap | Progress uses the selected median and IQR, with a separately computed per-visit strong-strike P80. Recap compares medians and whole-set spread with earlier visits. Missing or unordered endpoints can withhold changes. |
-| Personal references | The display bar compares the selected mean or median, or strong-strike P80, to the corresponding declared statistic. No bar for an unspecified statistic. This does not verify equivalent practice conditions or change [rating policy](adr/0005-ratings-proposal.md). |
-
-The middle-half width needs four measurements. P80 needs ten. Unknown contact is not a diagnosed miss. A genuine poor full swing remains part of the execution distribution. A recommendation needs separate evidence under ADR 0011.
+See [distance and dispersion](ANALYTICS.md#distance-and-dispersion) for the different samples. Do not subtract the two profile headlines as an execution deficit. Compare matched populations before interpreting any difference.
 
 | Repeated observations | Interpretation to test |
 | --- | --- |

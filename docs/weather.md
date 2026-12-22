@@ -122,7 +122,7 @@ loads make zero provider requests.
   weather; imports and analytics are unaffected. Archived sessions are skipped
   by the automatic hook (explicit backfill/refresh still covers them).
 - **Backfill**: `backfillReadiness` (domain) + `WeatherBackfill` card (UI) +
-  `npx tsx app/scripts/backfill-readiness.ts <backup.json>` report classify every
+  `cd app && npx tsx scripts/backfill-readiness.ts <backup.json>` report classify every
   session (ready / missing-time / approximate-time / missing-venue /
   unrecognized-venue / enriched / unavailable) without guessing metadata, and
   bulk-enrich eligible sessions sequentially (500 ms apart) with dedup.
@@ -135,49 +135,6 @@ key, no account. Stored snapshots are owner-scoped with RLS; backups (v4) carry
 them and restore validates references. Attribution "Weather data by Open-Meteo,
 CC BY 4.0" is shown in the session conditions details.
 
-## Backup/restore compatibility
+## Persistence and release
 
-Backup format **v4** adds the required `sessionWeather` array; v1–v3 backups
-restore with an empty weather collection. `dataset_page('sessionWeather')` is
-an optional collection for old databases (`OPTIONAL_TABLES`), and the
-`session_weather` table is only written through the RPC — direct table writes
-remain denied. Database-first release order applies: apply
-`20261211093000_venue_registry.sql` and `20261211120000_session_weather.sql` to
-hosted Supabase before merging the client (owner approval required).
-
-## A1.1 migration — deployment instructions (owner action, not yet applied to hosted Supabase)
-
-`20261212090000_session_weather_input_binding.sql` recreates
-`private.valid_weather_snapshot` (accepts the optional `venueId` field) and
-`private.save_session_weather` (adds the session-metadata binding check). It is
-replacement-only: no rows are rewritten, and restoring older v4 backups — whose
-snapshots may lack `venueId` — keeps working, because the field is optional in
-validation and the binding check applies only to RPC writes, not to restore.
-Local: `npx supabase migration up` from `app/`, then `npm run test:db`.
-Hosted (owner, database-first, before merging the A1 client):
-
-```sh
-npx --prefix app supabase migration list --remote="$SHOTWISE_PROJECT_REF"   # confirm pending
-npx --prefix app supabase db push --remote="$SHOTWISE_PROJECT_REF"           # after review
-# then verify for an authenticated account that save_session_weather rejects a
-# snapshot whose sessionLocal/venueId no longer match the session row
-```
-
-Owner isolation is unchanged: RLS owner policies, the per-owner advisory lock,
-the owner-scoped `Unknown session` check and the new binding check all key off
-`auth.uid()`; session deletion still cascades to snapshots (`on delete cascade`),
-archival keeps them (they stay hidden only if inputs stop matching), and
-restore validates snapshot structure and session references as before.
-
-## A1.3 release verification status
-
-- Migrations `20261211093000_venue_registry.sql` and `20261211120000_session_weather.sql`
-  are merged on `main`; whether they are applied to the **hosted** project could
-  not be verified from this environment (no hosted credentials here). Owner-side
-  check: `npx --prefix app supabase migration list --remote="$SHOTWISE_PROJECT_REF"`.
-  The previously unconfirmed goal-transition validation migration
-  (`20261205162126_validate_goal_transitions.sql`) is likewise listed there.
-- Backup v4 export/restore of `sessionWeather` is covered by `tests/db.sql`
-  (create/update/conflict/restore assertions, run with `npm run test:db`
-  against the local stack — see docs/database.md; the local Supabase CLI was
-  unavailable in the authoring environment, so this run is pending owner-side).
+See [backup compatibility](database.md#backup-and-restore) and [migration sequencing](database.md#migration-sequencing). The repository includes input binding after the venue and weather migrations. Verify the target independently before release.

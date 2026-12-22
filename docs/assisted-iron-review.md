@@ -1,6 +1,6 @@
 # Automatic likely-mishit filter — experimental rule
 
-The review queue and optional stats filter share rule `low-flight-2`. A flag is
+The review queue and optional stats filter share rule `low-flight-3`. A flag is
 an unusually short, slow shot, not a confirmed contact diagnosis. “Hide likely
 mishits” is off by default, changes only the current analysis view, and never
 writes reviews, changes measurements or permanently excludes shots.
@@ -8,7 +8,7 @@ writes reviews, changes measurements or permanently excludes shots.
 ## Rule
 
 - Support recognised drivers, woods, hybrids, irons and wedges, using effective
-  labels. Unknown/unrecognised clubs abstain. Only included, non-archived shots count.
+  labels. Wedges including PW require manual full intent here. Unknown/unrecognised clubs abstain. Only included, non-archived shots count.
 - Assess uncertain contact. A reviewed typical decision overrides an automatic
   flag; reviewed typical shots can contribute baseline evidence. Existing reviewed
   partials and mishits are not evidence. The stats filter also hides reviewed
@@ -18,7 +18,7 @@ writes reviews, changes measurements or permanently excludes shots.
   substitute premium estimates or combine disjoint measurement samples.
 - Require 20 earlier paired shots of exactly the same effective club within 60
   calendar days ending on the shot date. Target the latest 50, retaining the full
-  cutoff date. Unknown intent and unreviewed contact contribute.
+  cutoff date. Unknown intent can contribute for non-wedges. Unreviewed contact can contribute.
 - Earlier means an earlier date, an earlier source row in the same session, or a
   strictly earlier known time in another session on the same date. Equal/missing
   times, import order, shot numbers and UUIDs do not establish cross-session order.
@@ -44,7 +44,7 @@ byte/shot preservation, input-order independence and earlier-assessment invarian
 when later sessions are added, printing aggregate counts only. It writes no
 exports and contacts no database. Filename dates are assumed only for this check.
 
-On 17 November 2026, five supplied exports parsed without warnings: 517 shots,
+Historical evaluation under the earlier rule, before the current wedge gate. On 17 November 2026, five supplied exports parsed without warnings: 517 shots,
 510 eligible known-club shots, 312 assessed, 198 abstained and 34 flagged. Seven
 unknown-club shots remained outside assessment. Exploratory sensitivity checks
 flagged 25 with 60% carry / 75% speed and 38 with 70% / 80%. The selected 65% / 80%

@@ -1,12 +1,13 @@
-# T3 orchestration
+# Optional T3 orchestration
 
-The parent thread uses Codex (`gpt-6.2-sol`, `reasoningEffort: high`). It breaks down the work, makes decisions, and owns final review and verification.
+Work directly for a small or tightly coupled change. Delegate when a bounded implementation or independent review will materially improve the result.
 
-1. Before the first delegation in a thread, call `orchestrator_capabilities` to confirm the configured provider, model, and options. Use `delegate_task` for child work with the explicit `target` below. If a route is unavailable, report it and get the user's choice before substituting.
-2. Give each child a self-contained brief with the goal, scope, relevant files or diff, constraints, and acceptance criteria. Children receive no parent conversation history. Include a way to find the exact code under review when delegating a review.
-3. Personally review each result and run `npm test`, `npm run typecheck`, `npm run lint`, and `npm run build` from `app/` before accepting it. Follow [repository verification](../../AGENTS.md#verification) for any additional checks. The parent runs the acceptance checks itself, even if the child ran checks during development.
+1. Respect the owner's provider and usage preferences. Before the first T3 delegation check `orchestrator_capabilities` for current providers, models and options. Mistral Vibe can implement a scoped brief and OpenCode can handle mechanical work. Neither is required. Report an unavailable requested route before substituting.
+2. Use `delegate_task` with `isolation: "worktree"` for concurrent project work. Give the child a self-contained goal, accessible base commit or diff, scope, constraints, non-goals, relevant docs, acceptance tests and requested report. Never send secrets or private exports.
+3. The parent owns decisions, reviews the returned diff against the brief and independently runs [applicable checks](../verification.md) on the final result. Report unresolved findings and verification limits.
 
-| Work | `target.providerInstanceId` | `target.model` | `target.options` |
-| --- | --- | --- | --- |
-| Mechanical edits, formatting, simple tests, and straightforward documentation | `opencode` | `opencode/hy4-flash-free` | `{ "variant": "high" }` |
-| Implementation, debugging, design tradeoffs, reviews, and work of ambiguous difficulty | `mistral_vibe` | `mistral-large-4-0-3` | `{ "thinking": "high", "mode": "accept-edits" }` |
+## Skill maintenance
+
+The repository's `.agents/skills/` catalog is available for selective use. A host may advertise descriptions at startup or expose only a subset. That does not load every SKILL.md as standing instructions. Check the active host and any nearer AGENTS.md before applying a workflow.
+
+Prefer one workflow per task. Review, debugging and TDD have direct engineering uses. Planning, interviewing, handoff and writing skills overlap, and setup or migration helpers are occasional tools. Global plugin copies can duplicate local names. Check the selected path before updating either copy. Preserve the issue tracker, triage and domain pointers in AGENTS.md when updating skills.
