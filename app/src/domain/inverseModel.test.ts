@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   CALM_WIND,
   GOLF_BALL,
@@ -48,9 +48,18 @@ function observationFor(
 }
 
 describe('runInverseStudy', () => {
+  // Three assertions use the same read-only 468-candidate study.
+  let withApex: ReturnType<typeof runInverseStudy>;
+  beforeAll(() => {
+    withApex = runInverseStudy(
+      observationFor(2500),
+      { densityKgM3: ACTUAL_DENSITY, wind: HEADWIND },
+      TEST_GRID,
+    );
+  });
+
   it('narrows the correction range dramatically when conditioning on carry+apex', () => {
-    const obs = observationFor(2500);
-    const result = runInverseStudy(obs, { densityKgM3: ACTUAL_DENSITY, wind: HEADWIND }, TEST_GRID);
+    const result = withApex;
     expect(result.gridSize).toBe(13 * 4 * 3 * 3);
     expect(result.retained.length).toBeGreaterThan(0);
     expect(result.correction).not.toBeNull();
@@ -70,7 +79,6 @@ describe('runInverseStudy', () => {
 
   it('conditions on carry only (wider range) when apex is null, with a withhold note', () => {
     const obs = observationFor(2500);
-    const withApex = runInverseStudy(obs, { densityKgM3: ACTUAL_DENSITY, wind: HEADWIND }, TEST_GRID);
     const carryOnly = runInverseStudy(
       { ...obs, apexM: null },
       { densityKgM3: ACTUAL_DENSITY, wind: HEADWIND },
@@ -93,8 +101,7 @@ describe('runInverseStudy', () => {
   });
 
   it('retains the true spin as one of the compatible spins (equifinality: not unique)', () => {
-    const obs = observationFor(2500);
-    const result = runInverseStudy(obs, { densityKgM3: ACTUAL_DENSITY, wind: HEADWIND }, TEST_GRID);
+    const result = withApex;
     const spinRange = retainedSpinRange(result)!;
     expect(spinRange.min).toBeLessThanOrEqual(2500);
     expect(spinRange.max).toBeGreaterThanOrEqual(2500);

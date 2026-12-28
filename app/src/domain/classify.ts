@@ -1,4 +1,4 @@
-import { quantile } from './statistics';
+import { sortedQuantile } from './statistics';
 import {
   assessmentMeasurement,
   isUnknownClub,
@@ -181,8 +181,12 @@ function baselineBefore(
   }
   // Walk backwards collecting the BASELINE_CAP most recent eligible shots —
   // identical to the previous sort-descending + slice(0, BASELINE_CAP).
-  const candidates: Shot[] = [];
-  for (let i = lo - 1; i >= 0 && candidates.length < BASELINE_CAP; i--) {
+  const carries: number[] = [];
+  const speeds: number[] = [];
+  const launches: number[] = [];
+  const apexes: number[] = [];
+  const carryShares: number[] = [];
+  for (let i = lo - 1; i >= 0 && carries.length < BASELINE_CAP; i--) {
     const s = bucket[i]!;
     const session = sessionMap.get(s.sessionId)!;
     if (session.date < cutoff) break; // bucket is date-ascending
@@ -197,25 +201,31 @@ function baselineBefore(
         continue;
     }
     if (s.sessionId === shot.sessionId && s.rowIndex >= shot.rowIndex) continue;
-    candidates.push(s);
-  }
-  const carries = candidates.flatMap((s) => assessmentMeasurement(s, 'carry') ?? []);
-  const speeds = candidates.flatMap((s) => assessmentMeasurement(s, 'speed') ?? []);
-  const launches = candidates.flatMap((s) => assessmentMeasurement(s, 'launch') ?? []);
-  const apexes = candidates.flatMap((s) => assessmentMeasurement(s, 'apex') ?? []);
-  const carryShares = candidates.flatMap((s) => {
-    const carry = assessmentMeasurement(s, 'carry');
+    // The index only contains shots with positive carry and speed.
+    const carry = assessmentMeasurement(s, 'carry')!;
+    carries.push(carry);
+    speeds.push(assessmentMeasurement(s, 'speed')!);
+    const launch = assessmentMeasurement(s, 'launch');
+    const apex = assessmentMeasurement(s, 'apex');
     const total = assessmentMeasurement(s, 'total');
-    return carry !== null && total !== null && total > 0 ? [carry / total] : [];
-  });
+    if (launch !== null) launches.push(launch);
+    if (apex !== null) apexes.push(apex);
+    if (total !== null && total > 0) carryShares.push(carry / total);
+  }
+  // These buffers belong to this baseline. Sort once, including for the
+  // two carry percentiles, without copying or mutating the source shots.
+  const ascending = (a: number, b: number) => a - b;
+  carries.sort(ascending);
+  const median = (values: number[]) =>
+    values.length >= 5 ? sortedQuantile(values.sort(ascending), 0.5) : null;
   return {
-    n: candidates.length,
-    carryMedian: quantile(carries, 0.5),
-    carryP75: quantile(carries, 0.75),
-    speedP75: quantile(speeds, 0.75),
-    launchMedian: launches.length >= 5 ? quantile(launches, 0.5) : null,
-    apexMedian: apexes.length >= 5 ? quantile(apexes, 0.5) : null,
-    carryShareMedian: carryShares.length >= 5 ? quantile(carryShares, 0.5) : null,
+    n: carries.length,
+    carryMedian: sortedQuantile(carries, 0.5),
+    carryP75: sortedQuantile(carries, 0.75),
+    speedP75: sortedQuantile(speeds.sort(ascending), 0.75),
+    launchMedian: median(launches),
+    apexMedian: median(apexes),
+    carryShareMedian: median(carryShares),
   };
 }
 

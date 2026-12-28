@@ -24,6 +24,10 @@ export function makeSession(overrides: Partial<Session> = {}): Session {
     ...overrides,
   };
 }
+const emptyMeasurements = measurementsSchema.parse(
+  Object.fromEntries(metricKeySchema.options.map((k) => [k, null])),
+);
+
 export function makeShot(
   overrides: Omit<Partial<Shot>, 'measurements' | 'review'> & {
     measurements?: Partial<Measurements>;
@@ -40,9 +44,7 @@ export function makeShot(
     raw: {},
     revision: 0,
     measurements: {
-      ...measurementsSchema.parse(
-        Object.fromEntries(metricKeySchema.options.map((k) => [k, null])),
-      ),
+      ...emptyMeasurements,
       flatCarryPremium: 100,
       ...measurements,
     },

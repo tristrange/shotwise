@@ -1,10 +1,13 @@
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 export function localStack() {
+  // Invoke the installed CLI directly in each Playwright worker.
+  const cli = fileURLToPath(import.meta.resolve('supabase/dist/supabase.js'));
   const result = execFileSync(
-    'npx',
-    ['supabase', 'status', '--output', 'json'],
+    process.execPath,
+    [cli, 'status', '--output', 'json'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
   );
   const status = z

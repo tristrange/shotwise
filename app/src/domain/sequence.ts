@@ -1,4 +1,3 @@
-import { quantile } from './statistics';
 import {
   assessmentMeasurement,
   clubOrder,
@@ -66,24 +65,24 @@ const RECENT_DAYS = 60;
 
 type Profile = { n: number; carryMedian: number; speedMedian: number };
 
-type ClubMeasurements = { id: string; carry: number; speed: number }[];
+type Measurement = { v: number; id: string };
 /** A club group with its carry/speed values pre-sorted, for O(group) median lookups. */
 type SortedClubGroup = {
-  carries: { v: number; id: string }[];
-  speeds: { v: number; id: string }[];
+  carries: Measurement[];
+  speeds: Measurement[];
 };
 
 /**
- * Group the shots of a date window by club, applying the same eligibility
- * predicates as profiles(). Built once per visit so that every per-run and
+ * Group eligible shots by club for both session and reference profiles.
+ * Build once per requested window so that every per-run and
  * per-block reference below is an O(club group) derivation instead of a fresh
  * O(window) scan — switch detection stays near-linear as history grows.
  */
 function groupMeasurements(
   shots: Shot[],
   sessionMap: Map<string, Session>,
-): Map<string, ClubMeasurements> {
-  const out = new Map<string, ClubMeasurements>();
+): Map<string, SortedClubGroup> {
+  const out = new Map<string, SortedClubGroup>();
   for (const shot of shots) {
     const session = sessionMap.get(shot.sessionId);
     if (!session || session.archived) continue;
@@ -95,34 +94,26 @@ function groupMeasurements(
     const carry = assessmentMeasurement(shot, 'carry');
     const speed = assessmentMeasurement(shot, 'speed');
     if (carry === null || speed === null || carry <= 0 || speed <= 0) continue;
-    const group = out.get(club) ?? [];
-    group.push({ id: shot.id, carry, speed });
-    out.set(club, group);
+    let group = out.get(club);
+    if (!group) {
+      group = { carries: [], speeds: [] };
+      out.set(club, group);
+    }
+    group.carries.push({ id: shot.id, v: carry });
+    group.speeds.push({ id: shot.id, v: speed });
   }
-  return out;
-}
-
-function sortGroups(
-  groups: Map<string, ClubMeasurements>,
-): Map<string, SortedClubGroup> {
-  const out = new Map<string, SortedClubGroup>();
-  for (const [club, group] of groups) {
-    const carries = group
-      .map((m) => ({ v: m.carry, id: m.id }))
-      .sort((a, b) => a.v - b.v);
-    const speeds = group
-      .map((m) => ({ v: m.speed, id: m.id }))
-      .sort((a, b) => a.v - b.v);
-    out.set(club, { carries, speeds });
+  for (const { carries, speeds } of out.values()) {
+    carries.sort((a, b) => a.v - b.v);
+    speeds.sort((a, b) => a.v - b.v);
   }
   return out;
 }
 
 /** Median of an already-sorted array — identical to quantile(values, 0.5). */
-function sortedMedian(sorted: number[]): number {
+function sortedMedian(sorted: Measurement[]): number {
   const offset = (sorted.length - 1) * 0.5;
-  const left = sorted[Math.floor(offset)]!;
-  const right = sorted[Math.ceil(offset)]!;
+  const left = sorted[Math.floor(offset)]!.v;
+  const right = sorted[Math.ceil(offset)]!.v;
   return left + (right - left) * (offset % 1);
 }
 
@@ -132,10 +123,8 @@ function profileFromGroup(
   exclude?: Set<string>,
 ): Profile | undefined {
   if (!group) return undefined;
-  const carries: number[] = [];
-  const speeds: number[] = [];
-  for (const c of group.carries) if (!exclude?.has(c.id)) carries.push(c.v);
-  for (const s of group.speeds) if (!exclude?.has(s.id)) speeds.push(s.v);
+  const carries = exclude ? group.carries.filter((m) => !exclude.has(m.id)) : group.carries;
+  const speeds = exclude ? group.speeds.filter((m) => !exclude.has(m.id)) : group.speeds;
   if (!carries.length) return undefined;
   return {
     n: carries.length,
@@ -151,40 +140,6 @@ function profilesFromGroups(
   for (const [club, group] of groups) {
     const profile = profileFromGroup(group);
     if (profile) out.set(club, profile);
-  }
-  return out;
-}
-
-function profiles(
-  shots: Shot[],
-  sessionMap: Map<string, Session>,
-  sessionId?: string,
-): Map<string, Profile> {
-  const out = new Map<string, Profile>();
-  const byClub = new Map<string, Shot[]>();
-  for (const shot of shots) {
-    if (sessionId && shot.sessionId !== sessionId) continue;
-    const session = sessionMap.get(shot.sessionId);
-    if (!session || session.archived) continue;
-    if (shot.review.exclusion.kind !== 'included') continue;
-    // Reviewed mishits and partials never train reference profiles.
-    if (shot.review.contact === 'mishit' || shot.review.intent === 'partial') continue;
-    const club = effectiveClub(shot);
-    if (isUnknownClub(club)) continue;
-    const carry = assessmentMeasurement(shot, 'carry');
-    const speed = assessmentMeasurement(shot, 'speed');
-    if (carry === null || speed === null || carry <= 0 || speed <= 0) continue;
-    const group = byClub.get(club) ?? [];
-    group.push(shot);
-    byClub.set(club, group);
-  }
-  for (const [club, group] of byClub) {
-    const carries = group.flatMap((s) => assessmentMeasurement(s, 'carry') ?? []);
-    const speeds = group.flatMap((s) => assessmentMeasurement(s, 'speed') ?? []);
-    const carryMedian = quantile(carries, 0.5);
-    const speedMedian = quantile(speeds, 0.5);
-    if (carryMedian === null || speedMedian === null) continue;
-    out.set(club, { n: group.length, carryMedian, speedMedian });
   }
   return out;
 }
@@ -276,48 +231,46 @@ export function assessSequences(
 
   for (const [sessionId, sessionShots] of bySession) {
     const session = sessionMap.get(sessionId)!;
-    const cutoff = shiftDate(session.date, -RECENT_DAYS);
-    // The reference window is grouped by club once per visit; the per-run and
-    // per-block references below derive from these groups, so the window is
-    // scanned once per visit, not once per run.
-    const windowShots = datedShots
-      .slice(lowerBound(cutoff), upperBound(session.date))
-      .map((d) => d.shot);
-    const windowGroups = sortGroups(groupMeasurements(windowShots, sessionMap));
-    const referenceProfiles = profilesFromGroups(windowGroups);
     const ordered = [...sessionShots].sort((a, b) => a.rowIndex - b.rowIndex);
-    const sessionProfiles = profiles(ordered, sessionMap, sessionId);
+    // Short labelled runs cannot trigger a switch. Only build the historical
+    // window for a viable run or a missing label without enough local evidence.
+    const buildWindow = () => {
+      const cutoff = shiftDate(session.date, -RECENT_DAYS);
+      const windowShots = datedShots
+        .slice(lowerBound(cutoff), upperBound(session.date))
+        .map((d) => d.shot);
+      const groups = groupMeasurements(windowShots, sessionMap);
+      return { groups, profiles: profilesFromGroups(groups) };
+    };
+    let window: ReturnType<typeof buildWindow> | undefined;
+    const reference = () => (window ??= buildWindow());
+    let sessionProfiles: Map<string, Profile> | undefined;
     // The minimum sample is enforced on whichever source actually supplies the
     // profile — a one-shot reference fallback is never enough.
     const profileFor = (club: string) => {
+      sessionProfiles ??= profilesFromGroups(groupMeasurements(ordered, sessionMap));
       const local = sessionProfiles.get(club);
       if (local && local.n >= MIN_PROFILE) return { profile: local, source: 'session' as const };
-      const ref = referenceProfiles.get(club);
+      const ref = reference().profiles.get(club);
       if (ref && ref.n >= MIN_PROFILE) return { profile: ref, source: 'reference' as const };
       return null;
     };
 
+    // Each missing-label block shares its two nearest labelled neighbours.
+    let prev: Shot | undefined;
+    let nextIndex = 0;
     for (let i = 0; i < ordered.length; i++) {
       const shot = ordered[i]!;
-      const club = effectiveClub(shot);
-      if (!isUnknownClub(club)) continue;
-      // Nearest labelled neighbours in this session.
-      let prev: Shot | undefined;
-      for (let j = i - 1; j >= 0; j--) {
-        const candidate = ordered[j]!;
-        if (!isUnknownClub(effectiveClub(candidate))) {
-          prev = candidate;
-          break;
-        }
+      if (!isUnknownClub(effectiveClub(shot))) {
+        prev = shot;
+        continue;
       }
-      let next: Shot | undefined;
-      for (let j = i + 1; j < ordered.length; j++) {
-        const candidate = ordered[j]!;
-        if (!isUnknownClub(effectiveClub(candidate))) {
-          next = candidate;
-          break;
-        }
+      if (nextIndex <= i) {
+        nextIndex = i + 1;
+        while (nextIndex < ordered.length && isUnknownClub(effectiveClub(ordered[nextIndex]!)))
+          nextIndex++;
       }
+      const next = ordered[nextIndex];
       const candidates = [...new Set([prev, next].filter(Boolean).map((s) => effectiveClub(s!)))];
       if (!candidates.length) {
         out.set(shot.id, {
@@ -418,6 +371,8 @@ export function assessSequences(
       }
     }
     for (const run of runs) {
+      if (run.shots.length < MIN_ADVISORY_RUN) continue;
+      const { groups: windowGroups, profiles: referenceProfiles } = reference();
       // A forgotten tablet switch shows up as a contiguous sub-block of the
       // labelled run whose measurements match another club, not the label.
       const others = [...referenceProfiles.entries()].filter(
@@ -450,6 +405,7 @@ export function assessSequences(
           }
         }
         for (const block of blocks) {
+          if (block.length < MIN_ADVISORY_RUN) continue;
           const blockIds = new Set(block.map((s) => s.id));
           const own =
             ownRun ?? profileFromGroup(windowGroups.get(run.club), blockIds);
