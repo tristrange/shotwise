@@ -65,11 +65,11 @@ const RECENT_DAYS = 60;
 
 type Profile = { n: number; carryMedian: number; speedMedian: number };
 
-type ClubMeasurements = { id: string; carry: number; speed: number }[];
+type Measurement = { v: number; id: string };
 /** A club group with its carry/speed values pre-sorted, for O(group) median lookups. */
 type SortedClubGroup = {
-  carries: { v: number; id: string }[];
-  speeds: { v: number; id: string }[];
+  carries: Measurement[];
+  speeds: Measurement[];
 };
 
 /**
@@ -81,8 +81,8 @@ type SortedClubGroup = {
 function groupMeasurements(
   shots: Shot[],
   sessionMap: Map<string, Session>,
-): Map<string, ClubMeasurements> {
-  const out = new Map<string, ClubMeasurements>();
+): Map<string, SortedClubGroup> {
+  const out = new Map<string, SortedClubGroup>();
   for (const shot of shots) {
     const session = sessionMap.get(shot.sessionId);
     if (!session || session.archived) continue;
@@ -94,34 +94,26 @@ function groupMeasurements(
     const carry = assessmentMeasurement(shot, 'carry');
     const speed = assessmentMeasurement(shot, 'speed');
     if (carry === null || speed === null || carry <= 0 || speed <= 0) continue;
-    const group = out.get(club) ?? [];
-    group.push({ id: shot.id, carry, speed });
-    out.set(club, group);
+    let group = out.get(club);
+    if (!group) {
+      group = { carries: [], speeds: [] };
+      out.set(club, group);
+    }
+    group.carries.push({ id: shot.id, v: carry });
+    group.speeds.push({ id: shot.id, v: speed });
   }
-  return out;
-}
-
-function sortGroups(
-  groups: Map<string, ClubMeasurements>,
-): Map<string, SortedClubGroup> {
-  const out = new Map<string, SortedClubGroup>();
-  for (const [club, group] of groups) {
-    const carries = group
-      .map((m) => ({ v: m.carry, id: m.id }))
-      .sort((a, b) => a.v - b.v);
-    const speeds = group
-      .map((m) => ({ v: m.speed, id: m.id }))
-      .sort((a, b) => a.v - b.v);
-    out.set(club, { carries, speeds });
+  for (const { carries, speeds } of out.values()) {
+    carries.sort((a, b) => a.v - b.v);
+    speeds.sort((a, b) => a.v - b.v);
   }
   return out;
 }
 
 /** Median of an already-sorted array — identical to quantile(values, 0.5). */
-function sortedMedian(sorted: number[]): number {
+function sortedMedian(sorted: Measurement[]): number {
   const offset = (sorted.length - 1) * 0.5;
-  const left = sorted[Math.floor(offset)]!;
-  const right = sorted[Math.ceil(offset)]!;
+  const left = sorted[Math.floor(offset)]!.v;
+  const right = sorted[Math.ceil(offset)]!.v;
   return left + (right - left) * (offset % 1);
 }
 
@@ -131,10 +123,8 @@ function profileFromGroup(
   exclude?: Set<string>,
 ): Profile | undefined {
   if (!group) return undefined;
-  const carries: number[] = [];
-  const speeds: number[] = [];
-  for (const c of group.carries) if (!exclude?.has(c.id)) carries.push(c.v);
-  for (const s of group.speeds) if (!exclude?.has(s.id)) speeds.push(s.v);
+  const carries = exclude ? group.carries.filter((m) => !exclude.has(m.id)) : group.carries;
+  const speeds = exclude ? group.speeds.filter((m) => !exclude.has(m.id)) : group.speeds;
   if (!carries.length) return undefined;
   return {
     n: carries.length,
@@ -249,7 +239,7 @@ export function assessSequences(
       const windowShots = datedShots
         .slice(lowerBound(cutoff), upperBound(session.date))
         .map((d) => d.shot);
-      const groups = sortGroups(groupMeasurements(windowShots, sessionMap));
+      const groups = groupMeasurements(windowShots, sessionMap);
       return { groups, profiles: profilesFromGroups(groups) };
     };
     let window: ReturnType<typeof buildWindow> | undefined;
@@ -258,7 +248,7 @@ export function assessSequences(
     // The minimum sample is enforced on whichever source actually supplies the
     // profile — a one-shot reference fallback is never enough.
     const profileFor = (club: string) => {
-      sessionProfiles ??= profilesFromGroups(sortGroups(groupMeasurements(ordered, sessionMap)));
+      sessionProfiles ??= profilesFromGroups(groupMeasurements(ordered, sessionMap));
       const local = sessionProfiles.get(club);
       if (local && local.n >= MIN_PROFILE) return { profile: local, source: 'session' as const };
       const ref = reference().profiles.get(club);
