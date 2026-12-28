@@ -23,13 +23,24 @@ jobs:
       - run: npm ci
       - run: npm run typecheck && npm run lint && npm test && npm run build
 
-  # The browser suite needs local Supabase and Playwright's system libraries.
-  # Run it on pull requests only: a push to main carries the same code that
-  # already passed its PR, and re-installing browsers there just adds a slow,
-  # flaky apt step in front of the Pages deploy.
-  browser-tests:
+  # WebKit accounted for ~70% of browser time on #163. Each shard has
+  # its own database, Vite server and failure evidence.
+  browser-shard:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: desktop, shard: '1/3', sql: true }
+          - { project: desktop, shard: '2/3' }
+          - { project: desktop, shard: '3/3' }
+          - { project: phone-webkit, shard: '1/6' }
+          - { project: phone-webkit, shard: '2/6' }
+          - { project: phone-webkit, shard: '3/6' }
+          - { project: phone-webkit, shard: '4/6' }
+          - { project: phone-webkit, shard: '5/6' }
+          - { project: phone-webkit, shard: '6/6' }
     timeout-minutes: 25
     defaults:
       run:
@@ -49,22 +60,31 @@ jobs:
           set -e
           npx supabase start -x realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/shotwise-supabase.log" 2>&1 &
           SUPABASE_PID=$!
-          npx playwright install --with-deps chromium webkit
+          npx playwright install --with-deps "${{ matrix.project == 'desktop' && 'chromium-headless-shell' || 'webkit' }}"
           if ! wait "$SUPABASE_PID"; then
             cat "$RUNNER_TEMP/shotwise-supabase.log"
             exit 1
           fi
-      - run: npm run test:db
-      - run: npm run test:e2e
+      - if: matrix.sql
+        run: npm run test:db
+      - run: npm run test:e2e -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
-          name: browser-failure-evidence
+          name: browser-failure-evidence-${{ matrix.project }}-${{ strategy.job-index }}
           path: app/test-results/
           retention-days: 7
       - name: Stop local services
         if: always()
         run: npx supabase stop
+
+  # Keep a stable PR check and propagate failures even if a shard is cancelled.
+  browser-tests:
+    if: always() && github.event_name == 'pull_request'
+    needs: browser-shard
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.browser-shard.result }}" = success
 
   build-pages:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
