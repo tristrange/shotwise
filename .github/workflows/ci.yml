@@ -67,7 +67,9 @@ jobs:
           fi
       - if: matrix.sql
         run: npm run test:db
-      - run: npm run test:e2e -- --project=${{ matrix.project }} --shard=${{ matrix.shard }}
+      # Parallelize across runners. Four concurrent browsers on a single
+      # runner pushed the WebKit profile flow over its 60-second limit.
+      - run: npm run test:e2e -- --workers=2 --project=${{ matrix.project }} --shard=${{ matrix.shard }}
       - uses: actions/upload-artifact@v6
         if: failure()
         with:
