@@ -22,7 +22,7 @@ npm run test:e2e
 
 Use `npx playwright install --with-deps chromium webkit` on Linux hosts needing browser libraries. The [SQL runner](../app/scripts/test-db.mjs) defaults to loopback port 54322 and accepts a local `SHOTWISE_DB_URL`. SQL fixtures roll back. Concurrency checks commit temporary records and clean up. Browser fixtures use local Auth administration. For large imports add [restore verification](database.md#large-import-and-restore-verification).
 
-Playwright schedules individual tests across four workers. Each signed-in test provisions a separate local account. For local debugging or a resource-constrained machine use `npm run test:e2e -- --workers=1`.
+Locally, Playwright schedules individual tests across four workers by default. Each signed-in test provisions a separate local account. For local debugging or a resource-constrained machine use `npm run test:e2e -- --workers=1`.
 
 Run `npm run verify:performance` to time synthetic histories of 500–12,000 shots. Compare repeated runs on the same machine with browser tests idle. Cold resolution includes classification and sequence inference. Warm resolution reuses the same shot array across display bases. The separate sequence timings cover a long missing-label block, alternating labels and sustained runs eligible for switch checks. These are diagnostics without hardware-specific pass thresholds.
 
@@ -38,7 +38,11 @@ Run `npm run verify:performance` to time synthetic histories of 500–12,000 sho
 
 ## CI and release
 
-[Workflow](../.github/workflows/ci.yml) uses Node 26 and npm ci. PRs run application checks and the default build in parallel with a separate job running local SQL then Playwright on desktop Chromium and emulated iPhone WebKit. Inspect failure artifacts before retrying. Main pushes and manual dispatch run application checks without the integration job. Non-PR main runs additionally require both Pages variables, rebuild under `/shotwise/`, upload `app/dist` and deploy. Green main alone cannot establish browser coverage.
+[Workflow](../.github/workflows/ci.yml) uses Node 26 and npm ci. PRs run application checks and the default build alongside nine independent Playwright jobs. Three shards cover desktop Chromium and six cover emulated iPhone WebKit. Each runner starts its own local Supabase stack, installs only its assigned browser and runs two workers. Desktop shard 1 runs the SQL suite first. The `browser-tests` check requires the whole matrix to succeed. This reduces elapsed time when runners are available and increases total runner minutes.
+
+To reproduce a shard, use its project and fraction from the job name, for example `npm run test:e2e -- --workers=2 --project=phone-webkit --shard=2/6`. Inspect the failing job’s artifact before retrying. When changing the matrix, compare the combined Playwright `--list` output for all shards with the unsharded list. Every project and test pair should appear exactly once.
+
+Main pushes and manual dispatch run application checks without the integration job. Non-PR main runs additionally require both Pages variables, rebuild under `/shotwise/`, upload `app/dist` and deploy. Green main alone cannot establish browser coverage.
 
 For schema changes complete [database-first verification](database.md#migration-sequencing) before merge. After authorized deployment check the Actions result, subpath assets, manifest and sign-in surface. Opening a live account may trigger automatic goal or weather writes. Use an authorized environment for signed-in checks. Record revision, environment, outcomes and remaining limits.
 
