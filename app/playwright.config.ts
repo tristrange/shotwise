@@ -4,8 +4,8 @@ const stack = localStack();
 export default defineConfig({
   testDir: './tests',
   testMatch: '**/*.spec.ts',
-  fullyParallel: false,
-  workers: 2,
+  fullyParallel: true,
+  workers: 4,
   timeout: 60000,
   expect: { timeout: 10000 },
   reporter: [['list']],

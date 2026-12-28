@@ -29,7 +29,6 @@ jobs:
   # flaky apt step in front of the Pages deploy.
   browser-tests:
     if: github.event_name == 'pull_request'
-    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -43,11 +42,8 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
-      - name: Cache Playwright browsers
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-playwright-${{ hashFiles('app/package-lock.json') }}
+      # This job only runs on PRs. Avoid uploading a browser cache scoped
+      # to each PR's merge ref. Downloads overlap the Supabase startup.
       - name: Start local services and install browsers
         run: |
           set -e

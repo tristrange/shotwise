@@ -47,6 +47,28 @@ describe('sequence-aware club inference (' + SEQUENCE_RULE_VERSION + ')', () => 
     }
   });
 
+  it('updates both neighbours between missing blocks, including the session edges', () => {
+    row = 0;
+    const seven = () => shot('7i', 160, 150);
+    const wedge = () => shot('PW', 90, 100);
+    const missingSeven = () => shot('?', 160, 150);
+    const missingWedge = () => shot('?', 90, 100);
+    const shots = [
+      missingSeven(),
+      ...Array.from({ length: 5 }, seven),
+      missingSeven(), missingWedge(),
+      ...Array.from({ length: 5 }, wedge),
+      missingWedge(), missingSeven(),
+    ];
+    const results = assessSequences([...shots].reverse(), [session]);
+    for (const [index, club] of [[0, '7i'], [6, '7i'], [7, 'PW'], [13, 'PW']] as const) {
+      expect(results.get(shots[index]!.id)).toMatchObject({
+        kind: 'inferred-club', club, source: 'session', evidence: 5,
+      });
+    }
+    expect(results.get(shots[14]!.id)?.kind).toBe('abstained');
+  });
+
   it('abstains when the unknown block matches no neighbouring club', () => {
     const shots = missingLabelBlock(220, 180);
     const out = assessSequences(shots, [session]);

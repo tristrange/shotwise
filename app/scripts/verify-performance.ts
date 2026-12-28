@@ -1,5 +1,6 @@
 import { makeSession, makeShot } from '../src/domain/fixtures';
 import { resolveShots } from '../src/domain/assessment';
+import { assessSequences } from '../src/domain/sequence';
 import { clubRatings } from '../src/domain/ratings';
 import type { Dataset, Session, Shot } from '../src/domain/model';
 
@@ -64,8 +65,8 @@ for (const size of [500, 3000, 6000, 12000]) {
     equipment: [],
     equipmentAssignments: [],
     userReferenceValues: [],
-      automaticGoalHistory: [],
-      sessionWeather: [],
+    automaticGoalHistory: [],
+    sessionWeather: [],
   };
   const ratingStart = performance.now();
   const ratings = clubRatings(data, {
@@ -79,4 +80,33 @@ for (const size of [500, 3000, 6000, 12000]) {
     `${String(size).padStart(6)} shots  cold ${coldMs.toFixed(1).padStart(8)} ms  warm ${warmMs.toFixed(2).padStart(7)} ms  resolved ${resolved.size}` +
       `  ratings ${ratingMs.toFixed(1).padStart(8)} ms  clubs ${ratings.length}`,
   );
+}
+
+// Isolate neighbour lookup, alternating labels and sustained switch detection.
+// These exercise different paths even at the same history size.
+for (const pattern of ['missing', 'alternating', 'runs'] as const) {
+  const missing = pattern === 'missing';
+  const sessions = Array.from({ length: missing ? 1 : 400 }, (_, i) =>
+    makeSession({
+      id: String(i),
+      date: new Date(Date.UTC(2025, 0, i + 1)).toISOString().slice(0, 10),
+    }),
+  );
+  const size = missing ? 3000 : 12000;
+  const shots = Array.from({ length: size }, (_, i) => {
+    const clubIndex = pattern === 'runs' ? Math.floor(i / 10) : i;
+    const label = missing
+      ? i < 6 || i === size - 1 ? '7i' : '?'
+      : ['7i', '8i', '9i', 'PW'][clubIndex % 4]!;
+    return makeShot({
+      id: `s${i}`,
+      sessionId: sessions[Math.floor(i * sessions.length / size)]!.id,
+      rowIndex: i + 1,
+      recordedClub: label,
+      measurements: { flatCarryRange: 100 + (i % 11) * 5, speedRange: 130 + i % 10 },
+    });
+  });
+  const start = performance.now();
+  const results = assessSequences(shots, sessions);
+  console.log(`${size} shots  sequence ${pattern} ${(performance.now() - start).toFixed(1)} ms  assessments ${results.size}`);
 }
